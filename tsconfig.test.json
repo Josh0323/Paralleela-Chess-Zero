@@ -1,0 +1,10 @@
+{
+  // Type-checking configuration for tests, applying the same strict rules to test code
+  // Vitest and Vite declarations reference web globals such as AbortSignal and WebSocket, so DOM is added here only
+  // Library sources are still checked without DOM by tsconfig.json, and both configs inherit skipLibCheck false
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM"]
+  },
+  "include": ["src", "test"]
+}

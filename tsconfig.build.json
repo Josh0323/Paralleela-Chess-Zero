@@ -1,0 +1,14 @@
+{
+  // Build configuration that emits ESM JavaScript and declaration files for src only
+  // Tests are excluded so the published surface matches what the UI and evaluator will import
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true
+  },
+  "include": ["src"]
+}
