@@ -1,0 +1,192 @@
+# Paper and Source Traceability
+
+This file links each algorithmic requirement to the exact source that supports it, the code that implements it, and the test that verifies it. It is meant to support instructor review: every row says whether the behavior comes from a paper, from a library, or from this project's own engineering.
+
+**Status legend**
+
+| Status | Meaning |
+|---|---|
+| **Verified** | Implemented, with a passing automated test |
+| **Implemented (untested)** | Implemented without a dedicated test |
+| **Not implemented** | Planned for a later stage; the source citation is recorded so the implementation can be traced back to it |
+| **Unverified source** | The claim could not be checked against the original text |
+
+**Origin legend**
+
+| Origin | Meaning |
+|---|---|
+| **Paper** | The behavior is stated in a cited paper |
+| **Reference code** | The behavior is taken from a reference implementation |
+| **Library** | The behavior is chess.js |
+| **Project** | Our own decision |
+
+## Sources inspected
+
+| Key | Source | Exactly what was read | Date |
+|---|---|---|---|
+| AZ17 | Silver et al., *Mastering Chess and Shogi by Self-Play with a General Reinforcement Learning Algorithm*, arXiv:1712.01815 | v1, LaTeXML HTML (`arxiv.org/html/1712.01815v1`), full text | 2026-11-08 |
+| AGZ | Silver et al., *Mastering the game of Go without human knowledge*, Nature 550 (2017) | Unformatted author preprint, UCL Discovery `eprint/10045895/1/agz_unformatted_nature.pdf`; text extracted from the PDF, Methods pp. 22–27. Page numbers below refer to this preprint, not the Nature typeset version. | 2026-11-08 |
+| PMCTS | Oren, Vadocz, de Vries, Böhmer, Spaan, Baier, *Particle Monte Carlo Tree Search*, arXiv:2605.08982 | **v4** (6 Oct 2026), HTML; Sections 1–3, 6 and Appendices B, H, I, J read verbatim | 2026-11-08 |
+| AZG | suragnair/alpha-zero-general, `MCTS.py` | `master` at commit `f1a78e0505c614205f8c60eaa82cd644a07a84b3`; `MCTS.py` last modified in `f1c98a9b37e4b3bdddd4595966a7398829795817` (2020-05-05); 136 lines | 2026-11-08 |
+| CJS | chess.js **1.4.0**, npm (`sha512-BBJgrrtKQOzF…` in `package-lock.json`) | Installed `dist/esm/chess.js` and `dist/types/chess.d.ts`; README and docs for v1.4.0 | 2026-11-08 |
+| FIDE | FIDE Laws of Chess, effective 1 January 2023 | `handbook.fide.com/chapter/E012023`, Articles 3–9 | 2026-11-08 |
+| CPW | Chess Programming Wiki, *Perft Results* | `chessprogramming.org/Perft_Results`, served as a read-only recovery; no revision date shown | 2026-11-08 |
+
+AZ17 does **not** itself specify the search equations. Its Methods › Configuration states: *"Unless otherwise specified, the training and search algorithm and parameters are identical to AlphaGo Zero [29]"*. The PUCT equations below are therefore cited to AGZ.
+
+## Stage 0: chess rules layer (implemented)
+
+None of these rows is derived from AlphaZero or PMCTS. They are chess rules, library behavior, or our own engineering.
+
+| # | Requirement | Source and exact location | Implementation | Origin | Verification | Status |
+|---|---|---|---|---|---|---|
+| R1 | Strictly legal move generation | CJS `_moves` (line 2354), legality via `_isKingAttacked`; FIDE Arts. 3.1–3.9 | `src/chess/state.ts` `ChessState.legalMoves` | Library | CPW perft, 7 positions (`test/chess/perft.test.ts`) | Verified |
+| R2 | Castling rules: rights, path, check | FIDE Art. 3.8.2, 3.8.2.1, 3.8.2.2 | chess.js; rights checked against the FEN in `validateAndNormalizeFen` | Library + Project | `special-moves.test.ts` › castling; CPW Kiwipete castles tally | Verified |
+| R3 | En passant, valid only on the next move | FIDE Art. 3.7.3.1–3.7.3.2 | chess.js | Library | `special-moves.test.ts` › en passant; CPW Position 3 e.p. tally | Verified |
+| R4 | Promotion to Q, R, B or N as distinct moves | FIDE Art. 3.7.3.3 | `src/chess/move.ts` `PromotionPiece`, `validateSpec` | Library + Project | `special-moves.test.ts` › promotion; CPW Position 4 promotions tally | Verified |
+| R5 | Move identity is UCI with code-unit ordering | No paper; project decision | `src/chess/move.ts` `MoveId`, `compareMoveIds` | Project | `move-representation.test.ts` | Verified |
+| R6 | Reject a promotion suffix on non-promotion moves | CJS `move()` lines 2516–2518 ignore it | `move.ts` `validateSpec`; `state.ts` `play` and `replay` | Project (mitigates Library) | `special-moves.test.ts` "documents the chess.js behavior…" | Verified |
+| R7 | Checkmate detection | FIDE Art. 5.1.1; CJS `isCheckmate` | `state.ts` `status` | Library | `terminal.test.ts` › checkmate | Verified |
+| R8 | Checkmate takes precedence over a simultaneous draw by rule | FIDE Art. 5.1.1 and the precedence clause of Art. 9.6.2 | `state.ts` `status` (checkmate tested first) | Project | `terminal.test.ts` (mate on the 100th half-move) | Verified |
+| R9 | Stalemate | FIDE Art. 5.2.1; CJS line 2271 | `state.ts` `status` | Library | `terminal.test.ts` › stalemate | Verified |
+| R10 | Fifty-move rule treated as game end with no claim | CJS line 2334; FIDE Art. 9.3 requires a claim | `state.ts` `status`, `DRAW_REASON_FIDE` | Library (deviates from FIDE) | `terminal.test.ts` › fifty-move | Verified |
+| R11 | Threefold repetition treated as game end with no claim | CJS line 2331; FIDE Art. 9.2 requires a claim | `state.ts` `status` | Library (deviates from FIDE) | `terminal.test.ts` › threefold | Verified |
+| R12 | Repetition depends on castling rights | FIDE Art. 9.2.3.2; CJS `_computeHash` includes `_castlingKey` | chess.js | Library | `terminal.test.ts` (identical placement, different rights) | Verified |
+| R13 | Repetition depends on en passant rights only when capture is possible | FIDE Art. 9.2.3 and 9.2.3.1 | chess.js hashes the en passant square when an adjacent enemy pawn exists (lines 2643–2650) | Library (approximates FIDE) | None; documented limitation | Implemented (untested) |
+| R14 | Insufficient material | FIDE Art. 5.2.2, of which CJS detects a subset (lines 2273–2329) | chess.js | Library | `terminal.test.ts` › insufficient material | Verified |
+| R15 | Preserve history needed for repetition | CJS `load()` resets `_positionCount` (lines 1827, 1885) | `state.ts`: state = (startFen, history), copy by replay | Project | `isolation-history.test.ts` (FEN copy versus snapshot) | Verified |
+| R16 | Branch isolation | No paper; required for any tree search | `state.ts`: private chess.js per instance, `Object.freeze` | Project | `isolation-history.test.ts` › branch isolation | Verified |
+| R17 | Strict FEN validation | CJS `validateFen` (line 1598) plus project checks | `state.ts` `validateAndNormalizeFen` | Project | `isolation-history.test.ts` › FEN validation | Verified |
+| R18 | Normalize the en passant field of a loaded FEN | CJS line 1880 (hash uses the field verbatim) versus `fen()` (emits it only when capturable) | `state.ts` `validateAndNormalizeFen` | Project | `isolation-history.test.ts` › normalization | Verified |
+| R19 | Terminal classification agrees with chess.js `isGameOver()` | CJS lines 2336–2344 | `state.ts` `status` runtime assertion | Project | Every `status()` call in the test suite | Verified |
+
+### Paper requirements that Stage 0 prepares for but does not implement
+
+| # | Requirement | Source and exact location | Stage 0 support | Status |
+|---|---|---|---|---|
+| F1 | Rules simulate positions during MCTS | AZ17 Methods › Domain Knowledge, item 2: the rules "are used during MCTS, to simulate the positions resulting from a sequence of moves" | `ChessState.play`, `legalMoves` | Prerequisite ready |
+| F2 | Rules score terminal simulations | AGZ Methods › Domain Knowledge, item 1 (p. 22): rules are used "to score any simulations that reach a terminal state" | `ChessState.status` | Prerequisite ready; the value mapping belongs to Stage 1/2 |
+| F3 | The network input uses a T = 8 step history | AZ17 Table S1 caption: "The first set of features are repeated for each position in a T=8-step history" | `history()` and replay make past positions recoverable | Not implemented; depends on the inference model, which is **unverified** |
+| F4 | Policy over 8×8×73 = 4,672 moves | AZ17 Methods › Representation and Table S2 | `MoveSpec` carries from, to and promotion | Not implemented; the layout depends on the inference model |
+| F5 | Illegal moves masked out of the policy | AZ17 Methods › Representation: "Illegal moves are masked out by setting their probabilities to zero"; AZG `MCTS.py` lines 86–90 (mask and renormalize) | `legalMoveIds()` gives the exact legal support | Not implemented as a policy mapping; the explicit normalization step is Stage 1 S15. AZ17's wording "re-normalising the probabilities for remaining moves" was verified in Stage 1 |
+
+## Stage 1: PUCT mathematical core (implemented)
+
+Stage 1 implements pure functions over immutable edge statistics in `src/search/`. It contains no tree, traversal loop, evaluator, Dirichlet noise, temperature, or PMCTS particle machinery.
+
+### Sources re-verified for Stage 1 (2026-11-08)
+
+| Key | What was inspected for Stage 1 | How |
+|---|---|---|
+| AGZ | Preprint pp. 22–23 (Domain Knowledge, Gaussian-process sentence), p. 25 (edge statistics), p. 26 (Select, Expand and evaluate, Backup) | `pdftotext` extraction of the UCL PDF. The PUCT equation on p. 26 was also rendered to an image and read visually, because text extraction drops the radical sign |
+| PMCTS | v4 PDF (`arxiv.org/pdf/2605.08982v4`, header "arXiv:2605.08982v4 [cs.LG] 6 Oct 2026"): Algorithm 1 (p. 16), Algorithm 2 (p. 17), App. H.1 Eqs. (39)–(40) (p. 28), App. H.3 Eqs. (52)–(54) (p. 30), Table 1 (p. 34) | Each page region was rendered to an image and read visually |
+| AZG | `MCTS.py` on `master` via `raw.githubusercontent.com`, 136 lines, read verbatim | The commit hash recorded above was **not** re-checked in Stage 1 |
+| AZ17 | `arxiv.org/html/1712.01815v1`: Introduction (z ∈ {−1, 0, +1}, v ≈ E[z\|s]), Methods › Configuration, Methods › Representation | Fetched HTML text, read through a fetch tool rather than visually. No PUCT equation and no value-sign convention appear in AZ17 |
+
+### Verified source statements
+
+- **AGZ p. 26, Select:** `a_t = argmax_a (Q(s_t,a) + U(s_t,a))`, with `U(s,a) = c_puct P(s,a) √(Σ_b N(s,b)) / (1 + N(s,a))`. AGZ calls c_puct "a constant determining the level of exploration".
+- **AGZ p. 26, Expand and evaluate:** each new edge is initialized to `{N = 0, W = 0, Q = 0, P = p_a}`.
+- **AGZ p. 26, Backup:** `N(s_t,a_t) = N(s_t,a_t) + 1`, `W(s_t,a_t) = W(s_t,a_t) + v`, `Q(s_t,a_t) = W(s_t,a_t)/N(s_t,a_t)`. No sign or perspective is written.
+- **AGZ p. 23:** "MCTS search parameters were selected by Gaussian process optimisation". No c_puct value is published.
+- **PMCTS v4 App. H.1 Eq. (40):** `π_i^PUCT(s) := argmax_a q_i(s_t,a) + π_θ(a|s_t) (c_init + log((M_i(s) + c_base + 1)/c_base)) √M_i(s_t) / (1 + M_i(s_t,a))`.
+- **PMCTS v4 App. H.3 Eq. (54)** restates the coefficient as `C_i(s_t) := c_init + log((M_i(s_t) + c_base + 1)/c_base)` and calls it "the PUCT formula [17]".
+- **PMCTS v4 App. A** defines `M_i(s_t)` as the "visit count (or effective visit count in PMCTS) in the tree for state s_t at iteration i". This is a node count, not literally Σ_b N(s,b).
+- **PMCTS v4 Table 1:** c_base = 19652 and c_init = 1.25, listed under "PUCT (used by Virtual Means / Losses)". These configure the paper's PUCT baselines.
+- **PMCTS v4 Algorithms 1 and 2** sample trajectories from a stochastic policy π_i (Alg. 2: proposal π̂_i with importance weights). They use running-mean value updates with N(s_t) or ESS(s_t), not argmax PUCT. **Simple PMCTS and PMCTS are therefore not serial PUCT**, and Stage 1 implements neither.
+- **AZG `MCTS.py`:**
+  - Line 112 uses `Qsa + cpuct·Ps·sqrt(Ns)/(1+Nsa)`.
+  - Line 115 uses `cpuct·Ps·sqrt(Ns + EPS)` for unvisited edges, with the comment `# Q = 0 ?`, and line 6 sets `EPS = 1e-8`.
+  - Lines 117–119 break ties with a strict `>` in action-index order.
+  - Lines 81, 102 and 136 return `-v`, and the docstring at lines 67–69 explains: "if v is the value of a state for the current player, then its value is -v for the other player".
+  - Lines 101 and 135 make `Ns[s]` start at 0 at expansion and grow by one per child backup, so `Ns[s] = Σ_a Nsa[(s,a)]`.
+  - Lines 91–98 replace an all-zero masked policy with a uniform one.
+- **AZ17 Methods › Representation:** "Illegal moves are masked out by setting their probabilities to zero, and re-normalising the probabilities for remaining moves."
+
+### Stage 1 traceability
+
+| # | Operation | Mathematical definition | Source and exact location | Implementation | Independent test | Origin |
+|---|---|---|---|---|---|---|
+| S1 | Edge statistics | Store P, N and W; Q is derived and not stored | AGZ p. 25 lists {N, W, Q, P} | `src/search/edge.ts` `EdgeStats`, `createEdgeStats` | `edge.test.ts` › createEdgeStats rejects… | Paper (Q derivation is Project) |
+| S2 | Edge invariants | P ∈ [0,1]; N a safe nonnegative integer; N = 0 ⇒ W = 0; \|W\| ≤ N | Bound follows from values in [−1, 1] (AZ17 z, AZG docstring) | `edge.ts` `assertEdgeStats` | `edge.test.ts`, 12 rejection cases including \|W\| = N + ε | Project |
+| S3 | Edge initialization | N = 0, W = 0, P = p_a | AGZ p. 26, Expand and evaluate | `edge.ts` `initialEdgeStats` | `edge.test.ts` › initialEdgeStats | Paper |
+| S4 | Mean value | Q = W/N for N > 0, and undefined (rejected) for N = 0 | AGZ p. 26, Backup | `edge.ts` `meanActionValue` | `edge.test.ts` › visit-count updates (hand trace 0.5, 0.125, 5/12) | Paper |
+| S5 | Unvisited Q in selection | Caller supplies `unvisitedValue`; 0 reproduces AGZ and AZG | AGZ p. 26 (Q = 0 at expansion); AZG line 115 | `select.ts` `PuctOptions.unvisitedValue` | `select.test.ts` › fixture 10 | Paper (value 0); nonzero values are Project |
+| S6 | Single-edge backup | N ← N + 1, W ← W + v_parent | AGZ p. 26, Backup | `edge.ts` `applyEdgeBackup` | `edge.test.ts` › visit-count updates | Paper |
+| S7 | Constant coefficient | C = c_puct > 0; no default value exported | AGZ p. 26; value unpublished (p. 23) | `exploration.ts` `explorationCoefficient` with `kind: 'constant'` | `exploration.test.ts` › constant schedule | Paper (formula); value always Project |
+| S8 | Dynamic coefficient | C(n) = c_init + ln(1 + (n + 1)/c_base) | PMCTS v4 Eq. (40), Eq. (54) | `exploration.ts` `explorationCoefficient` with `kind: 'pmcts-dynamic'` | `exploration.test.ts` › C(0), C(3), C(c_base), natural-log check, finite coefficients at float64 boundaries | Paper (formula); the natural log, evaluation with n = Σ_b N(s,b), and the overflow-safe branch are Project |
+| S9 | Reported PMCTS values | c_init = 1.25, c_base = 19652 | PMCTS v4 Table 1, p. 34 | `exploration.ts` `PMCTS_V4_TABLE1_PUCT` | `exploration.test.ts` › records the Table 1 values | Paper (citation only, not a project default) |
+| S10 | Parent visit total | n = Σ_b N(s,b) | AGZ p. 26; AZG lines 101 and 135 | `select.ts` `parentVisitCount` | `select.test.ts` › fixture 5a (catches n + 1), 5b (catches edge count), 5c (empty array) | Paper; `parentVisitCount([])` returning the empty sum 0 is Project |
+| S11 | PUCT score | Q + C·P·√n/(1 + N) | AGZ p. 26; PMCTS v4 Eq. (40) | `select.ts` `scorePuctEdges` | `select.test.ts` › fixtures 1, 2, 11 and 15 | Paper; evaluating U as C·(P·√n/(1 + N)) and rejecting nonfinite U or scores are Project |
+| S12 | Argmax and tie-break | Max score; ties go to the larger P, then the smaller MoveId (code-unit order) | No cited paper specifies ties | `select.ts` `selectPuctAction` | `select.test.ts` › fixture 4, all permutations, and a one-ulp non-tie | Project |
+| S13 | First selection at n = 0 | Formula evaluated unchanged (all U = 0, all scores equal), so the tie-break picks the highest prior | AGZ silent; AZG line 115 reaches the same choice through `sqrt(Ns + EPS)` but breaks ties by index | `select.ts` `selectPuctAction` | `select.test.ts` › fixture 3 | Reference code + Project |
+| S14 | Prior validation | Each P finite and in [0, 1]; \|Σ P − 1\| ≤ 1e-6; never rescaled implicitly | Tolerance is not from any source | `priors.ts` `validatePriorDistribution`, `PRIOR_SUM_TOLERANCE` | `priors.test.ts` › 1 ± 9e-7 accepted, 1 ± 1.1e-6 rejected | Project |
+| S15 | Explicit normalization | p_i = w_i / Σ w, summed left to right; an all-zero vector is rejected | AZ17 Representation (mask and re-normalise); AZG lines 86–98 | `priors.ts` `normalizePriors` | `priors.test.ts` › [1, 3] → [1/4, 3/4] | Paper; rejecting the all-zero case **deviates** from AZG's uniform fallback |
+| S16 | Value perspective | Every value is for the player to move at the state it describes; the opponent sees −v | AGZ does not state it; AZG lines 67–69, 81, 102, 136 | `value.ts` `valueForPlayer`, `PerspectiveValue` | `backup.test.ts` › valueForPlayer | Reference code |
+| S17 | Path backup | Edge t gets the leaf value from the perspective of s_t's mover, i.e. (−1)^(L−t) v for alternating players | AGZ p. 26 (update), AZG (sign) | `value.ts` `backupPath` | `backup.test.ts` › fixtures 6–9: depths 1–8, depth 2 with N, W and Q asserted for fresh and accumulated edges, shared edge | Reference code + Project (explicit colors) |
+| S18 | Perspective validation | Path colors must alternate, and the leaf color must be the opponent of the last edge's color | Not from any source | `value.ts` `backupPath` | `backup.test.ts` › invalid backup inputs | Project |
+| S19 | Terminal values | Checkmate gives −1 to the side to move; every draw reason gives +0 | AZ17 Introduction (z ∈ {−1, 0, +1}); AGZ p. 22, item 1; AZG lines 77–81 | `value.ts` `terminalValue` | `backup.test.ts` › real fool's mate [−1, +1, −1, +1] and real stalemate | Paper + Reference code |
+
+### Deliberate deviations and unresolved points
+
+1. **Q is derived, not stored.** AGZ stores Q alongside W and N. Deriving it removes a redundant statistic that could drift; the values are identical.
+2. **The all-zero masked policy is rejected.** AZG substitutes a uniform distribution and logs an error. Stage 1 throws instead, so a broken evaluator or policy mapping cannot be hidden.
+3. **n versus M_i(s): two separate questions.**
+   - **Serial PUCT (settled).** Stage 1 follows AGZ p. 26 and uses n = Σ_b N(s,b), the total visits of the outgoing edges, for both coefficient schedules. It never uses n + 1. AZG tracks the same quantity as `Ns[s]` (lines 101 and 135). Fixture 5a fails if n + 1 is substituted.
+   - **PMCTS visit accounting (unresolved).** PMCTS v4 App. A defines M_i(s_t) as a node "visit count (or effective visit count in PMCTS)". If the backup that expands a node counts toward its own M_i, then M_i(s) = Σ_b M_i(s,b) + 1 rather than Σ_b N(s,b). The paper's text does not say which, and fixture 5a shows that the difference can change the selected action.
+   - **Consequence.** The `pmcts-dynamic` option is Eq. (40)'s coefficient evaluated under AGZ's visit accounting. Stage 1 does not claim to reproduce PMCTS selection, and an exact reproduction would need source-supported visit accounting, for example from the authors' code.
+4. **Base of the logarithm in Eq. (40): unresolved in the source.** PMCTS writes "log" without a base. Stage 1 uses the natural logarithm.
+5. **Values outside [−1, 1] are rejected.** This follows from AZ17's outcome range and AZG's docstring. A future evaluator with another range must be rescaled before backup.
+6. **Claimable draws are scored 0 when `GameStatus` reports them.** Whether search should treat threefold repetition and the fifty-move rule as terminal remains open (P17).
+7. **No default c_puct.** AGZ does not publish one. Every caller must choose a value, and that value will be recorded as a Project choice.
+8. **Finite results are guaranteed or rejected.** These are Project decisions; no cited source addresses floating-point range.
+   - U is computed as C·(P·√n/(1 + N)). The bracketed factor is at most √(2^53) ≈ 9.5e7, so only a U that is itself beyond the float64 range can overflow.
+   - Such a U, and any nonfinite score, raises `non-finite-result` instead of returning `Infinity` (fixture 15).
+   - For the dynamic coefficient, a finite c_base small enough that (n + 1)/c_base overflows switches to ln(n + 1) − ln(c_base), which is equal to within float64 rounding. The coefficient is therefore always finite for validated inputs (exploration "finite coefficients at float64 boundaries").
+9. **`parentVisitCount([])` returns 0.** It is an accounting helper whose empty sum is 0. Deciding whether a state is selectable belongs to `scorePuctEdges` and `selectPuctAction`, which reject an empty action set with `empty-action-set` (fixture 5c).
+
+## Planned CPU search (Stage 2+): not implemented
+
+Rows P1–P10 are now implemented by Stage 1 and keep their original numbering for reference.
+
+| # | Requirement | Source and exact location | Origin | Planned verification | Status |
+|---|---|---|---|---|---|
+| P1 | Each edge stores {N(s,a), W(s,a), Q(s,a), P(s,a)} | AGZ Methods › Search Algorithm, p. 25 | Paper | Unit test of edge initialization | Verified in Stage 1 (S1) |
+| P2 | Expanded edges start at N = W = Q = 0 and P = p_a | AGZ › "Expand and evaluate (Figure 2b)", p. 26 | Paper | Unit test | Verified in Stage 1 (S3, S5) |
+| P3 | Selection `a_t = argmax_a (Q(s_t,a) + U(s_t,a))`, with `U(s,a) = c_puct P(s,a) √(Σ_b N(s,b)) / (1 + N(s,a))` | AGZ › "Select (Figure 2a)", p. 26 | Paper | Hand-computed scores | Verified in Stage 1 (S11) |
+| P4 | The value of c_puct is not published | AGZ Methods › Domain Knowledge, p. 23: "MCTS search parameters were selected by Gaussian process optimisation" | Paper | Not applicable | Confirmed; no default is exported (S7) |
+| P5 | Alternative exploration schedule `c_init + log((M + c_base + 1)/c_base)` with c_init = 1.25 and c_base = 19652 | PMCTS v4 App. H.1 Eq. (40); Table 1 (App. J.3) | Paper | Unit test | Verified in Stage 1 (S8, S9) |
+| P6 | Backup: `N += 1`, `W += v`, `Q = W/N` along the path | AGZ › "Backup (Figure 2c)", p. 26 | Paper | Hand-traced tree | Verified in Stage 1 (S6, S17) |
+| P7 | Value sign flips between plies, with each value seen from the side to move | AGZ is implicit (Domain Knowledge item 4, p. 23: board "from the perspective of the current player"); AZG `MCTS.py` lines 81, 102, 136 negate explicitly | Reference code + Project | Sign tests at path lengths 1, 2 and 3 | Verified in Stage 1 (S16, S17); AGZ's backup text still shows no explicit sign |
+| P8 | Game outcome z ∈ {−1, 0, +1}, with draws counted as 0 | AZ17 Introduction | Paper | Terminal-value tests | Verified in Stage 1 (S19) |
+| P9 | Exact terminal values, cached and backed up without network evaluation | AZG `MCTS.py` lines 77–81 | Reference code | Unit test | Value and backup verified in Stage 1 (S19); caching belongs to the Stage 2 tree |
+| P10 | Unvisited-edge tie handling when Σ_b N = 0 | AZG `MCTS.py` lines 6 and 115 (`sqrt(Ns + EPS)`); AGZ silent | Reference code + Project | Unit test | Verified in Stage 1 (S13) |
+| P11 | Root move choice `π(a|s₀) = N(s₀,a)^{1/τ} / Σ_b N(s₀,b)^{1/τ}` | AGZ › "Play (Figure 2d)", pp. 26–27 | Paper | Unit test for τ = 1 and τ → 0 | Not implemented |
+| P12 | Greedy choice by visit count in evaluation | AZ17 Methods › Configuration | Paper | Unit test | Not implemented |
+| P13 | Root Dirichlet noise `P = (1−ε)p + εη`, η ~ Dir(α), ε = 0.25 | AGZ Methods › Self-Play, p. 24 | Paper | Seeded statistical test | Not implemented |
+| P14 | α = 0.3 for chess | AZ17 Methods › Configuration | Paper | Not applicable | Not implemented; ε = 0.25 for chess specifically is **unverified** (absent from AZ17) |
+| P15 | Tree reuse between moves | AGZ › "Play", pp. 26–27 | Paper | Unit test | Not implemented |
+| P16 | Virtual loss for parallel search | AGZ › "Backup", p. 26; PMCTS v4 App. H.3 ("a return of −1") | Paper | Later GPU stage | Not implemented; not used in the serial baseline |
+| P17 | Whether claimable draws are terminal in search | FIDE Arts. 9.2, 9.3, 9.6; CJS semantics (R10, R11) | Project | Terminal-policy tests | **Open decision** |
+
+### PMCTS differences, for later stages (not implemented)
+
+| # | Concept | Source and exact location |
+|---|---|---|
+| M1 | Stochastic selection from a higher-entropy proposal `π̂ ∝ π^{1/η}`, with sequential-importance-sampling weights | PMCTS v4 §3.3, Eq. (7) |
+| M2 | Particles and the self-normalized estimator | PMCTS v4 §2.3; App. C.3, Eq. (22) |
+| M3 | No resampling ("we leave its investigation in PMCTS to future work") | PMCTS v4 §3.3 |
+| M4 | Deduplication and effective sample size in the backup | PMCTS v4 §3.3, Eqs. (8)–(9) |
+| M5 | Batch-parallel expansion of up to N unique leaves | PMCTS v4 Alg. 2, step 9; App. B.2; App. E.2 |
+| M6 | Root action `argmax_a π̄(a|s₁)` over visited actions | PMCTS v4 App. I.3; App. H.2, Eqs. (50)–(51) |
+| M7 | Q-completion for unvisited actions with v_mix (Gumbel baseline) | PMCTS v4 App. H.2, Eqs. (45)–(47) |
+
+PMCTS v4 does not state plain-PUCT unvisited-Q initialization or a two-player sign convention. Those are **unverified** in that source.
+
+## Unverified or unavailable claims
+
+- AGZ statements are cited from the author preprint; the Nature typeset version was not inspected. In Stage 1, `nature.com/articles/nature24270` redirected to a login endpoint and was not readable.
+- mctx, which PMCTS v4 App. H.3 cites for its unvisited-Q handling, was **not inspected**.
+- The AlphaZero 2018 *Science* paper and its pseudocode, a possible origin of c_base and c_init, were **not inspected**.
+- chess.js npm `latest` = 1.4.0 was confirmed with `npm view` on 2026-11-08. The npm website itself returned HTTP 403.
+- The CPW perft page carries no revision date. Its counts are widely reproduced, but this project transcribed them from that single page.
