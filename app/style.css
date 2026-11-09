@@ -106,3 +106,37 @@ button {
 .moves .num {
   opacity: 0.6;
 }
+
+.board-wrap {
+  position: relative;
+}
+
+.promotion.cg-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  background: rgb(0 0 0 / 35%);
+}
+
+.promotion .choice {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: #ccc;
+  cursor: pointer;
+}
+
+.promotion .choice:hover,
+.promotion .choice:focus-visible {
+  background: #f2c14e;
+}
+
+.promotion.cg-wrap piece {
+  position: static;
+  display: block;
+  width: 100%;
+  height: 100%;
+}

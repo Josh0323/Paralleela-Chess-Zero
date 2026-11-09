@@ -1,4 +1,4 @@
-import { PMCTS_V4_TABLE1_PUCT, hash32, opponent, type Color } from '../src/index.js';
+import { PMCTS_V4_TABLE1_PUCT, hash32, opponent, type ChessState, type Color } from '../src/index.js';
 import type { SearchParams } from '../src/engine/contract.js';
 import { createBoard, drawBoard, type Key } from './board';
 import { createGame, reduce, resultScore, type GameEvent, type GameResult, type GameState } from './controller';
@@ -7,37 +7,45 @@ import type { EngineHost, HostMessage } from './engine/host';
 import { createLocalHost } from './engine/local-host';
 import { log } from './log';
 import type { EngineChoice } from './models';
+import { openPromotionPicker } from './promotion';
 import type { GameSettings } from './settings';
 
 export interface GameOptions {
   readonly settings: GameSettings;
   readonly engine: EngineChoice;
+  readonly start?: ChessState;
   readonly onExit: () => void;
 }
 
-export function renderGame(root: HTMLElement, { settings, engine, onExit }: GameOptions): void {
-  let state = createGame(pickSide(settings));
+export function renderGame(root: HTMLElement, { settings, engine, start, onExit }: GameOptions): void {
+  let state = createGame(pickSide(settings), start);
   let orientation: Color = state.human;
   let gameSeed = randomSeed();
+  let cancelPromotion: (() => void) | null = null;
 
   const boardEl = el('div', { class: 'board' });
+  const boardWrap = el('div', { class: 'board-wrap' }, boardEl);
   const status = el('div', { class: 'status' });
   const moves = el('div', { class: 'moves' });
   const retryButton = button('Retry', () => dispatch({ type: 'retry' }));
-  const resignButton = button('Resign', () => dispatch({ type: 'resign' }));
+  const resignButton = button('Resign', () => {
+    closePicker();
+    dispatch({ type: 'resign' });
+  });
   const buttons = el(
     'div',
     { class: 'buttons' },
     button('New game', newGame),
     resignButton,
     button('Flip board', () => {
+      closePicker();
       orientation = opponent(orientation);
       render();
     }),
     button('Back to setup', exit),
   );
   root.replaceChildren(
-    el('div', { class: 'game' }, boardEl, el('aside', { class: 'panel' }, el('div', { class: 'row' }, status, retryButton), buttons, moves)),
+    el('div', { class: 'game' }, boardWrap, el('aside', { class: 'panel' }, el('div', { class: 'row' }, status, retryButton), buttons, moves)),
   );
 
   const board = createBoard(boardEl, onBoardMove);
@@ -101,20 +109,38 @@ export function renderGame(root: HTMLElement, { settings, engine, onExit }: Game
 
   function onBoardMove(from: Key, to: Key): void {
     const candidates = state.position.legalMoves().filter((move) => move.from === from && move.to === to);
-    const move = candidates.find((candidate) => candidate.promotion === 'q') ?? candidates[0];
-    if (move) dispatch({ type: 'humanMove', move: move.id });
-    else render();
+    const [first] = candidates;
+    if (!first) {
+      render();
+      return;
+    }
+    if (candidates.length === 1) {
+      dispatch({ type: 'humanMove', move: first.id });
+      return;
+    }
+    cancelPromotion = openPromotionPicker(boardWrap, first.to, state.human, orientation, (piece) => {
+      cancelPromotion = null;
+      const chosen = candidates.find((move) => move.promotion === piece);
+      if (chosen) dispatch({ type: 'humanMove', move: chosen.id });
+      else render();
+    });
+  }
+
+  function closePicker(): void {
+    cancelPromotion?.();
   }
 
   function newGame(): void {
+    closePicker();
     gameSeed = randomSeed();
     const human = pickSide(settings);
     orientation = human;
     log(`New game: you play ${colorName(human)}, seed ${gameSeed}`);
-    dispatch({ type: 'newGame', human });
+    dispatch(start ? { type: 'newGame', human, start } : { type: 'newGame', human });
   }
 
   function exit(): void {
+    closePicker();
     host.dispose();
     board.destroy();
     onExit();
@@ -126,9 +152,15 @@ export function renderGame(root: HTMLElement, { settings, engine, onExit }: Game
     retryButton.hidden = state.engine.kind !== 'error';
     resignButton.disabled = state.turn.kind === 'over';
 
+    // A game started from a FEN may begin with Black to move and a later move number
+    const [, side, , , , fullmove] = state.position.startFen.split(' ');
+    const offset = side === 'b' ? 1 : 0;
+    const firstNumber = Number(fullmove) || 1;
     const cells: HTMLElement[] = [];
+    if (offset && state.sans.length > 0) cells.push(el('span', { class: 'num' }, `${firstNumber}.`), el('span', {}, '…'));
     state.sans.forEach((san, ply) => {
-      if (ply % 2 === 0) cells.push(el('span', { class: 'num' }, `${ply / 2 + 1}.`));
+      const index = ply + offset;
+      if (index % 2 === 0) cells.push(el('span', { class: 'num' }, `${firstNumber + index / 2}.`));
       cells.push(el('span', {}, san));
     });
     moves.replaceChildren(...cells);
