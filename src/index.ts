@@ -3,3 +3,4 @@
 // The tree traversal and the evaluator interface are planned for later stages and do not exist yet
 export * from './chess/index.js';
 export * from './search/index.js';
+export * from './engine/index.js';

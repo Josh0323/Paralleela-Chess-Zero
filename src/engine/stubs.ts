@@ -1,0 +1,57 @@
+import { ChessState } from '../chess/state.js';
+import type { Evaluation, Evaluator, Search } from './contract.js';
+import { createRng } from './rng.js';
+
+// Uniform priors and value 0, the same outputs as lc0's `--backend=random --backend-opts=uniform=true`
+export class UniformEvaluator implements Evaluator {
+  async evaluate(states: readonly ChessState[]): Promise<readonly Evaluation[]> {
+    return states.map((state) => {
+      const ids = state.legalMoveIds();
+      const p = ids.length > 0 ? 1 / ids.length : 0;
+      return { priors: new Map(ids.map((id) => [id, p])), wdl: { w: 0.5, d: 0, l: 0.5 } };
+    });
+  }
+
+  async dispose(): Promise<void> {}
+}
+
+export interface RandomMoverConfig {
+  /** Busy-wait this long before answering, to simulate a CPU-heavy search */
+  readonly thinkMs?: number;
+  readonly misbehave?: 'ignore-abort' | 'throw';
+}
+
+export function createRandomMover(config: RandomMoverConfig = {}): Search {
+  return async (start, params, evaluator, options = {}) => {
+    const state = ChessState.fromSnapshot(start);
+    const moves = state.legalMoveIds();
+    if (moves.length === 0) {
+      throw new Error(`No legal moves in ${state.fen()}`);
+    }
+    if (config.misbehave === 'throw') {
+      throw new Error('Stub search crashed on purpose');
+    }
+
+    let aborted = false;
+    const deadline = Date.now() + (config.thinkMs ?? 0);
+    while (Date.now() < deadline) {
+      if (config.misbehave === 'ignore-abort') continue;
+      if (options.signal?.aborted) {
+        aborted = true;
+        break;
+      }
+      await options.yieldNow?.();
+    }
+
+    const [evaluation] = await evaluator.evaluate([state]);
+    const rng = createRng(params.seed);
+    const move = moves[Math.floor(rng() * moves.length)]!;
+    return {
+      move,
+      rootWdl: evaluation?.wdl ?? null,
+      nodes: 0,
+      children: moves.map((id) => ({ move: id, visits: 0, q: 0, prior: evaluation?.priors.get(id) ?? 0 })),
+      stopReason: aborted ? 'aborted' : moves.length === 1 ? 'only-move' : 'budget',
+    };
+  };
+}
