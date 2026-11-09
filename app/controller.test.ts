@@ -36,7 +36,8 @@ describe('turn order', () => {
     const state = run(createGame('w'), ready, { type: 'humanMove', move: 'e2e4' }, { type: 'engineMove', requestId: 1, report: report('e7e5') });
     expect(state.turn.kind).toBe('human');
     expect(state.sans).toEqual(['e4', 'e5']);
-    expect(state.lastReport?.move).toBe('e7e5');
+    expect(state.lastSearch?.report.move).toBe('e7e5');
+    expect(state.lastSearch?.root.ply).toBe(1);
   });
 });
 
@@ -126,7 +127,7 @@ describe('game over', () => {
     const played = run(createGame('w'), ready, { type: 'humanMove', move: 'e2e4' }, { type: 'engineMove', requestId: 1, report: report('c7c5') });
     const fresh = reduce(played, { type: 'newGame', human: 'w' });
     expect(fresh.sans).toEqual([]);
-    expect(fresh.lastReport).toBeNull();
+    expect(fresh.lastSearch).toBeNull();
     expect(fresh.turn.kind).toBe('human');
     expect(fresh.engine.kind).toBe('ready');
   });

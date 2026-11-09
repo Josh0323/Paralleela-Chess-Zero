@@ -43,14 +43,28 @@ export function createRandomMover(config: RandomMoverConfig = {}): Search {
       await options.yieldNow?.();
     }
 
+    // Not a search: draws `nodes` samples from the priors and plays the most-sampled move,
+    // so the result has the same shape as a real one (visits sum to nodes, sorted by visits)
     const [evaluation] = await evaluator.evaluate([state]);
+    const priors = moves.map((id) => evaluation?.priors.get(id) ?? 1 / moves.length);
+    const total = priors.reduce((sum, p) => sum + p, 0);
+    const visits = moves.map(() => 0);
     const rng = createRng(params.seed);
-    const move = moves[Math.floor(rng() * moves.length)]!;
+    const nodes = Math.max(1, params.nodes);
+    for (let n = 0; n < nodes; n++) {
+      let u = rng() * total;
+      let i = 0;
+      while (i < moves.length - 1 && u >= priors[i]!) u -= priors[i++]!;
+      visits[i]!++;
+    }
+    const children = moves
+      .map((id, i) => ({ move: id, visits: visits[i]!, q: 0, prior: priors[i]! }))
+      .sort((a, b) => b.visits - a.visits || b.prior - a.prior);
     return {
-      move,
+      move: children[0]!.move,
       rootWdl: evaluation?.wdl ?? null,
-      nodes: 0,
-      children: moves.map((id) => ({ move: id, visits: 0, q: 0, prior: evaluation?.priors.get(id) ?? 0 })),
+      nodes,
+      children,
       stopReason: aborted ? 'aborted' : moves.length === 1 ? 'only-move' : 'budget',
     };
   };

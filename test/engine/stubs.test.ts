@@ -65,6 +65,15 @@ describe('createRandomMover', () => {
     expect(first.children).toHaveLength(20);
   });
 
+  it('returns visits that sum to the node budget, sorted, with the played move first', async () => {
+    const result = await createRandomMover()(start.snapshot(), { ...params(5), nodes: 200 }, evaluator);
+    const visits = result.children.map((child) => child.visits);
+    expect(result.nodes).toBe(200);
+    expect(visits.reduce((sum, v) => sum + v, 0)).toBe(200);
+    expect(visits).toEqual([...visits].sort((a, b) => b - a));
+    expect(result.move).toBe(result.children[0]!.move);
+  });
+
   it('varies the move across seeds', async () => {
     const search = createRandomMover();
     const moves = new Set<string>();

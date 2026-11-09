@@ -32,6 +32,10 @@ export function createBoard(element: HTMLElement, onMove: (from: Key, to: Key) =
   });
 }
 
+export function drawArrows(board: Api, arrows: readonly { from: string; to: string; best: boolean }[]): void {
+  board.setAutoShapes(arrows.map(({ from, to, best }) => ({ orig: from as Key, dest: to as Key, brush: best ? 'green' : 'blue' })));
+}
+
 export function drawBoard(board: Api, position: ChessState, human: Color, canMove: boolean, orientation: Color): void {
   const last = position.history().at(-1);
   board.set({

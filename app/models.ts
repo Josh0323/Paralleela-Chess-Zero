@@ -17,6 +17,11 @@ export const STUBS: readonly StubOption[] = [
 
 export type EngineChoice = { readonly kind: 'stub'; readonly stub: StubId } | { readonly kind: 'model'; readonly model: ModelEntry };
 
+export function engineName(engine: EngineChoice): string {
+  if (engine.kind === 'model') return engine.model.name;
+  return STUBS.find((stub) => stub.id === engine.stub)?.label ?? engine.stub;
+}
+
 export function availableStubs(): readonly StubOption[] {
   return STUBS.filter((stub) => !stub.devOnly || import.meta.env.DEV);
 }

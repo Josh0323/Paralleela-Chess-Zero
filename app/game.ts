@@ -1,13 +1,15 @@
 import { PMCTS_V4_TABLE1_PUCT, hash32, opponent, type ChessState, type Color } from '../src/index.js';
 import type { SearchParams } from '../src/engine/contract.js';
-import { createBoard, drawBoard, type Key } from './board';
+import { createBoard, drawArrows, drawBoard, type Key } from './board';
 import { createGame, reduce, resultScore, type GameEvent, type GameResult, type GameState } from './controller';
 import { el } from './dom';
-import type { EngineHost, HostMessage } from './engine/host';
+import { errorMessage, type EngineHost, type HostMessage } from './engine/host';
 import { createWorkerHost } from './engine/worker-host';
 import { log } from './log';
-import type { EngineChoice } from './models';
+import { engineName, type EngineChoice } from './models';
+import { toPgn } from './pgn';
 import { openPromotionPicker } from './promotion';
+import { arrowMoves, nodesPerSecond, sanOf, topMoves, wdlForWhite, type WhiteWdl } from './report';
 import type { GameSettings } from './settings';
 
 export interface GameOptions {
@@ -44,8 +46,20 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
     }),
     button('Back to setup', exit),
   );
+  const info = el('section', { class: 'engine-info' });
+  const copyButtons = el(
+    'div',
+    { class: 'buttons' },
+    button('Copy FEN', () => void copy('FEN', state.position.fen())),
+    button('Copy PGN', () => void copy('PGN', toPgn(state, players()))),
+  );
   root.replaceChildren(
-    el('div', { class: 'game' }, boardWrap, el('aside', { class: 'panel' }, el('div', { class: 'row' }, status, retryButton), buttons, moves)),
+    el(
+      'div',
+      { class: 'game' },
+      boardWrap,
+      el('aside', { class: 'panel' }, el('div', { class: 'row' }, status, retryButton), buttons, info, copyButtons, moves),
+    ),
   );
 
   const board = createBoard(boardEl, onBoardMove);
@@ -149,11 +163,26 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
     onExit();
   }
 
+  function players(): { white: string; black: string } {
+    return state.human === 'w' ? { white: 'You', black: engineName(engine) } : { white: engineName(engine), black: 'You' };
+  }
+
+  async function copy(label: string, text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+      log(`Copied ${label}`);
+    } catch (error) {
+      log(`Could not copy ${label} (${errorMessage(error)}). Here it is:\n${text}`, 'error');
+    }
+  }
+
   function render(): void {
     drawBoard(board, state.position, state.human, state.turn.kind === 'human', orientation);
+    drawArrows(board, arrowMoves(state));
     status.textContent = statusText(state);
     retryButton.hidden = state.engine.kind !== 'error';
     resignButton.disabled = state.turn.kind === 'over';
+    info.replaceChildren(el('h3', {}, engineName(engine)), ...engineInfo(state));
 
     // A game started from a FEN may begin with Black to move and a later move number
     const [, side, , , , fullmove] = state.position.startFen.split(' ');
@@ -169,6 +198,60 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
     moves.replaceChildren(...cells);
     moves.scrollTop = moves.scrollHeight;
   }
+}
+
+function engineInfo(state: GameState): HTMLElement[] {
+  const search = state.lastSearch;
+  if (!search) return [el('p', { class: 'muted' }, 'No engine move yet.')];
+  const { root, report } = search;
+  const nps = nodesPerSecond(report);
+  const rows = topMoves(root, report).map((move) =>
+    el(
+      'tr',
+      {},
+      el('td', {}, move.san),
+      el('td', {}, move.share === null ? '–' : percent(move.share)),
+      el('td', {}, signed(move.q)),
+      el('td', {}, percent(move.prior)),
+    ),
+  );
+  return [
+    el('div', {}, 'Played ', el('strong', {}, sanOf(root, report.move))),
+    report.rootWdl ? wdlBar(wdlForWhite(report.rootWdl, root.sideToMove)) : el('div', { class: 'muted' }, 'No W/D/L'),
+    el(
+      'div',
+      { class: 'muted' },
+      `${report.nodes.toLocaleString()} nodes · ${duration(report.timeMs)} · ${nps === null ? '–' : `${Math.round(nps).toLocaleString()} nodes/s`}`,
+    ),
+    el(
+      'table',
+      { class: 'top-moves' },
+      el('thead', {}, el('tr', {}, el('th', {}, 'Move'), el('th', {}, 'Visits'), el('th', {}, 'Q'), el('th', {}, 'P'))),
+      el('tbody', {}, ...rows),
+    ),
+  ];
+}
+
+function wdlBar({ white, draw, black }: WhiteWdl): HTMLElement {
+  const bar = el('div', { class: 'wdl-bar' });
+  for (const [kind, value] of [['white', white], ['draw', draw], ['black', black]] as const) {
+    const segment = el('span', { class: kind });
+    segment.style.width = `${value * 100}%`;
+    bar.append(segment);
+  }
+  return el('div', {}, bar, el('div', { class: 'muted' }, `White ${percent(white)} · Draw ${percent(draw)} · Black ${percent(black)}`));
+}
+
+function percent(value: number): string {
+  return `${Math.round(value * 100)}%`;
+}
+
+function signed(value: number): string {
+  return `${value >= 0 ? '+' : '−'}${Math.abs(value).toFixed(2)}`;
+}
+
+function duration(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
 }
 
 function statusText(state: GameState): string {

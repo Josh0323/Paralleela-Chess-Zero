@@ -25,7 +25,8 @@ export interface GameState {
   readonly human: Color;
   readonly turn: Turn;
   readonly engine: EngineStatus;
-  readonly lastReport: EngineReport | null;
+  /** The engine's last search and the position it searched from */
+  readonly lastSearch: { readonly root: ChessState; readonly report: EngineReport } | null;
   readonly nextRequestId: number;
 }
 
@@ -46,7 +47,7 @@ export function createGame(human: Color, start: ChessState = ChessState.initial(
     human,
     turn: { kind: 'human' },
     engine: { kind: 'loading' },
-    lastReport: null,
+    lastSearch: null,
     nextRequestId: 1,
   });
 }
@@ -83,7 +84,7 @@ export function reduce(state: GameState, event: GameEvent): GameState {
         ...state,
         position: state.position.play(legal.id),
         sans: [...state.sans, legal.san],
-        lastReport: event.report,
+        lastSearch: { root: state.position, report: event.report },
       });
     }
 
@@ -97,7 +98,7 @@ export function reduce(state: GameState, event: GameEvent): GameState {
         position: event.start ?? ChessState.initial(),
         sans: [],
         human: event.human,
-        lastReport: null,
+        lastSearch: null,
       });
   }
 }
