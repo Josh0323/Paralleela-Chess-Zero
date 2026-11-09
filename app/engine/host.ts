@@ -7,7 +7,13 @@ export type HostMessage =
   | { readonly type: 'loading' }
   | { readonly type: 'ready' }
   | { readonly type: 'error'; readonly message: string; readonly requestId?: number }
-  | { readonly type: 'result'; readonly requestId: number; readonly report: EngineReport };
+  | { readonly type: 'result'; readonly requestId: number; readonly report: EngineReport }
+  | { readonly type: 'log'; readonly message: string };
+
+export type WorkerRequest =
+  | { readonly type: 'init'; readonly engine: EngineChoice }
+  | { readonly type: 'search'; readonly requestId: number; readonly start: ChessStateSnapshot; readonly params: SearchParams }
+  | { readonly type: 'stop'; readonly requestId: number };
 
 export interface EngineHost {
   init(engine: EngineChoice): void;

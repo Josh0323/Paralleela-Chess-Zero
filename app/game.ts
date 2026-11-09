@@ -4,7 +4,7 @@ import { createBoard, drawBoard, type Key } from './board';
 import { createGame, reduce, resultScore, type GameEvent, type GameResult, type GameState } from './controller';
 import { el } from './dom';
 import type { EngineHost, HostMessage } from './engine/host';
-import { createLocalHost } from './engine/local-host';
+import { createWorkerHost } from './engine/worker-host';
 import { log } from './log';
 import type { EngineChoice } from './models';
 import { openPromotionPicker } from './promotion';
@@ -49,7 +49,7 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
   );
 
   const board = createBoard(boardEl, onBoardMove);
-  const host: EngineHost = createLocalHost(onHostMessage);
+  const host: EngineHost = createWorkerHost(onHostMessage);
   log(`Game started: you play ${colorName(state.human)}, seed ${gameSeed}`);
   host.init(engine);
   render();
@@ -83,6 +83,9 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
 
   function onHostMessage(message: HostMessage): void {
     switch (message.type) {
+      case 'log':
+        log(message.message);
+        break;
       case 'loading':
         dispatch({ type: 'engineLoading' });
         break;
