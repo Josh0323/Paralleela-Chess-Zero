@@ -6,11 +6,11 @@ Paralleela Chess Zero is a neural-network-guided chess engine built around GPU-p
 
 | Component | Status |
 |---|---|
-| CPU PUCT search tree and correctness reference | **Stage 0 complete:** chess-rules adapter |
+| CPU PUCT search tree and correctness reference | **Stage 0 complete:** chess-rules adapter. **Stage 1 complete:** PUCT mathematical core. The search tree is not started |
 | Pretrained policy and value inference (ONNX Runtime Web) | Not started in this repository |
 | Browser chess UI and diagnostics | Not started in this repository |
 
-## Current scope: Stage 0
+## Current scope: Stages 0 and 1
 
 Stage 0 provides the chess-state foundation for the CPU search:
 
@@ -19,7 +19,17 @@ Stage 0 provides the chess-state foundation for the CPU search:
 - Explicit terminal classification
 - Strict FEN validation
 
-**Not yet implemented:** PUCT, MCTS, any evaluator, neural inference, GPU code and UI. See `docs/PAPER_TRACEABILITY.md` for the planned, source-cited Stage 1+ work.
+Stage 1 provides the pure mathematics of serial AlphaZero-style PUCT in `src/search/`:
+
+- Validated, immutable edge statistics P, N and W, with Q = W/N derived rather than stored
+- PUCT scoring `Q + C·P·√(Σ_b N)/(1 + N)`, with two separately named coefficients:
+  - AlphaGo Zero's constant `c_puct`
+  - The PMCTS v4 Eq. (40) dynamic schedule, evaluated with AlphaGo Zero's visit total; this is not a reproduction of PMCTS
+- Deterministic argmax selection with a documented tie-break and first-visit behavior
+- Alternating-sign backup driven by explicit player colors, plus exact terminal values
+- Prior-distribution validation and an explicit normalization step
+
+**Not yet implemented:** the search tree and traversal loop, any evaluator, neural inference, root noise, temperature, PMCTS particles, GPU code and UI. See `docs/PAPER_TRACEABILITY.md` for the source-cited mapping of every Stage 1 function and the planned Stage 2+ work.
 
 ## Requirements
 
@@ -48,23 +58,32 @@ npm ci
 
 ```
 src/
-  index.ts              package entry point (re-exports the chess layer)
+  index.ts              package entry point (re-exports the chess and search layers)
   chess/
     types.ts            Color, PieceType, PromotionPiece, Square and runtime guards
     move.ts             MoveId (UCI), MoveSpec, LegalMove, parsing and ordering
     state.ts            ChessState, GameStatus, snapshots, FEN validation
     errors.ts           ChessAdapterError and its codes
     index.ts            public surface of the chess layer
+  search/
+    edge.ts             EdgeStats invariants, initialization, Q = W/N, single-edge backup
+    exploration.ts      constant c_puct and PMCTS v4 dynamic coefficient
+    select.ts           PUCT scores, parent visit total, deterministic selection
+    value.ts            value perspective, terminal values, alternating-sign path backup
+    priors.ts           prior validation and explicit normalization
+    errors.ts           SearchError and its codes
+    index.ts            public surface of the search mathematics
 test/
   chess/                Vitest suites (perft, special moves, terminal states, isolation, moves)
+  search/               Vitest suites with hand-derived PUCT, backup and prior fixtures
   fixtures/             perft positions with cited reference counts
-  helpers/              test-only perft and assertion helpers
+  helpers/              test-only perft, assertion and search-fixture helpers
 docs/
   CHESS_ADAPTER.md      adapter design, chess.js semantics, limitations
   PAPER_TRACEABILITY.md requirement → source → code → test table
 ```
 
-Search and evaluator modules will be added as separate directories under `src/` in later stages. Keeping chess rules, search and evaluation in separate modules lets each one be replaced on its own, for example by a GPU rules kernel or an ONNX evaluator.
+The search tree and evaluator modules will be added under `src/` in later stages. Keeping chess rules, search and evaluation in separate modules lets each one be replaced on its own, for example by a GPU rules kernel or an ONNX evaluator.
 
 ## Dependencies
 

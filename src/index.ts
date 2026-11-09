@@ -1,4 +1,5 @@
 // Package entry point for the CPU baseline
-// Stage 0 exposes only the chess-rules layer
-// The search and the evaluator interface are planned as separate modules in later stages and do not exist yet
+// Stage 0 provides the chess-rules layer and Stage 1 provides the pure PUCT mathematics
+// The tree traversal and the evaluator interface are planned for later stages and do not exist yet
 export * from './chess/index.js';
+export * from './search/index.js';

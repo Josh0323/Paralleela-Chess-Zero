@@ -33,7 +33,7 @@ export type MoveId = string & { readonly [moveIdBrand]: 'MoveId' };
  * This is the minimal information a policy-index mapping needs
  * An 8x8x73 plane encoding would derive direction and distance from (from, to) and underpromotions from promotion
  * A flat move-list encoding would look up the UCI identifier directly
- * Neither encoding is assumed here because Gordon's network has not yet been verified
+ * Neither encoding is assumed here because the policy layout of the pretrained inference model has not yet been verified
  */
 export interface MoveSpec {
   readonly from: Square;
