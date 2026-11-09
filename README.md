@@ -72,6 +72,7 @@ npm ci
 | `npm run dev` | Start the UI at http://localhost:5173 |
 | `npm run build:app` | Build the UI into `dist-app/` |
 | `npm run typecheck:app` | Type-check the UI in `app/` (with DOM types) |
+| `npm run fetch-models` | Download each model in `app/public/models.json` from its `source` URL into `app/public/models/` (gitignored) and check its sha256 |
 
 ## Directory structure
 

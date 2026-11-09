@@ -1,4 +1,4 @@
-import type { EngineChoice } from '../models';
+import { absoluteModelUrl, type EngineChoice } from '../models';
 import type { EngineHost, HostMessage, WorkerRequest } from './host';
 
 export function createWorkerHost(onMessage: (message: HostMessage) => void, stopTimeoutMs = 1000): EngineHost {
@@ -29,14 +29,21 @@ export function createWorkerHost(onMessage: (message: HostMessage) => void, stop
   function spawn(): void {
     shutdown();
     const next = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    let started = false;
     next.onmessage = (event: MessageEvent<HostMessage>) => {
+      started = true;
       if (next === worker) receive(event.data);
     };
     next.onerror = (event) => {
       if (next !== worker) return;
       event.preventDefault();
       shutdown();
-      emit({ type: 'error', message: `Engine worker crashed: ${event.message || 'unknown error'}` });
+      emit({
+        type: 'error',
+        message: started
+          ? `Engine worker crashed: ${event.message || 'unknown error'}`
+          : 'Engine worker failed to start (offline, or its script failed to load)',
+      });
     };
     worker = next;
   }
@@ -62,9 +69,9 @@ export function createWorkerHost(onMessage: (message: HostMessage) => void, stop
 
   return {
     init(next) {
-      engine = next;
+      engine = next.kind === 'model' ? { ...next, model: { ...next.model, url: absoluteModelUrl(next.model) } } : next;
       spawn();
-      post({ type: 'init', engine: next });
+      post({ type: 'init', engine });
     },
 
     search(requestId, start, params) {

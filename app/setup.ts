@@ -1,7 +1,8 @@
 import type { ModelEntry } from '../src/engine/contract.js';
 import { el } from './dom';
+import { clearModelCache, isModelCached } from './engine/model-cache';
 import { log } from './log';
-import { availableStubs, loadManifest, resolveEngine, type EngineChoice } from './models';
+import { absoluteModelUrl, availableStubs, loadManifest, resolveEngine, type EngineChoice } from './models';
 import { NODES_MAX, NODES_MIN, loadSettings, saveSettings, type GameSettings, type SideChoice } from './settings';
 
 export interface StartRequest {
@@ -18,9 +19,17 @@ const SIDES: readonly [SideChoice, string][] = [
 export function renderSetup(root: HTMLElement, onStart: (request: StartRequest) => void): void {
   let settings = loadSettings();
   let models: readonly ModelEntry[] = [];
+  let cachedIds = new Set<string>();
 
   const engineList = el('div', { class: 'choices' });
   const modelStatus = el('div', { class: 'muted' });
+  const clearCacheButton = el('button', { type: 'button', hidden: true }, 'Clear cached models');
+  clearCacheButton.addEventListener('click', () => {
+    void clearModelCache().then(() => {
+      log('Cleared cached models');
+      return refreshCached();
+    });
+  });
   const nodesInput = el('input', {
     id: 'nodes',
     name: 'nodes',
@@ -39,7 +48,7 @@ export function renderSetup(root: HTMLElement, onStart: (request: StartRequest) 
     'form',
     { class: 'setup' },
     el('h1', {}, 'Paralleela Chess Zero'),
-    el('fieldset', {}, el('legend', {}, 'Engine'), engineList, modelStatus),
+    el('fieldset', {}, el('legend', {}, 'Engine'), engineList, modelStatus, clearCacheButton),
     el('fieldset', {}, el('legend', {}, 'Play as'), el('div', { class: 'choices row' }, ...sideRadios)),
     el(
       'fieldset',
@@ -55,8 +64,12 @@ export function renderSetup(root: HTMLElement, onStart: (request: StartRequest) 
   function renderEngines(): void {
     const options: [string, string][] = [
       ...availableStubs().map((stub): [string, string] => [`stub:${stub.id}`, stub.label]),
-      ...models.map((model): [string, string] => [`model:${model.id}`, `${model.name} · ${formatMegabytes(model.bytes)}`]),
+      ...models.map((model): [string, string] => [
+        `model:${model.id}`,
+        `${model.name} · ${formatMegabytes(model.bytes)}${cachedIds.has(model.id) ? ' · cached' : ''}`,
+      ]),
     ];
+    clearCacheButton.hidden = models.length === 0;
     const checked = options.some(([id]) => id === settings.engineId) ? settings.engineId : options[0]![0];
     engineList.replaceChildren(
       ...options.map(([id, label]) =>
@@ -78,6 +91,13 @@ export function renderSetup(root: HTMLElement, onStart: (request: StartRequest) 
       retry.addEventListener('click', () => void refreshModels());
       modelStatus.replaceChildren(el('span', { class: 'error' }, `Could not load models: ${message} `), retry);
     }
+    renderEngines();
+    await refreshCached();
+  }
+
+  async function refreshCached(): Promise<void> {
+    const flags = await Promise.all(models.map((model) => isModelCached(absoluteModelUrl(model))));
+    cachedIds = new Set(models.filter((_, i) => flags[i]).map((model) => model.id));
     renderEngines();
   }
 

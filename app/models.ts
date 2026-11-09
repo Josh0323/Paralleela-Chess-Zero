@@ -17,6 +17,11 @@ export const STUBS: readonly StubOption[] = [
 
 export type EngineChoice = { readonly kind: 'stub'; readonly stub: StubId } | { readonly kind: 'model'; readonly model: ModelEntry };
 
+// Page-relative manifest URLs would resolve against the worker script inside the worker
+export function absoluteModelUrl(model: ModelEntry): string {
+  return new URL(model.url, document.baseURI).href;
+}
+
 export function engineName(engine: EngineChoice): string {
   if (engine.kind === 'model') return engine.model.name;
   return STUBS.find((stub) => stub.id === engine.stub)?.label ?? engine.stub;

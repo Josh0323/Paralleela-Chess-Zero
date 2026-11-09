@@ -5,6 +5,7 @@ import type { EngineChoice } from '../models';
 
 export type HostMessage =
   | { readonly type: 'loading' }
+  | { readonly type: 'loadProgress'; readonly loaded: number; readonly total: number }
   | { readonly type: 'ready' }
   | { readonly type: 'error'; readonly message: string; readonly requestId?: number }
   | { readonly type: 'result'; readonly requestId: number; readonly report: EngineReport }

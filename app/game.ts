@@ -24,6 +24,7 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
   let orientation: Color = state.human;
   let gameSeed = randomSeed();
   let cancelPromotion: (() => void) | null = null;
+  let loadPercent: number | null = null;
 
   const boardEl = el('div', { class: 'board' });
   const boardWrap = el('div', { class: 'board-wrap' }, boardEl);
@@ -88,6 +89,7 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
       algorithm: 'puct',
       backend: 'cpu',
       nodes: settings.nodes,
+      // TODO(Ethan): confirm these PUCT defaults (exploration schedule, unvisited Q, move temperature)
       exploration: PMCTS_V4_TABLE1_PUCT,
       unvisitedValue: 0,
       moveTemperature: 0,
@@ -101,9 +103,15 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
         log(message.message);
         break;
       case 'loading':
+        loadPercent = null;
         dispatch({ type: 'engineLoading' });
         break;
+      case 'loadProgress':
+        loadPercent = message.total > 0 ? Math.min(100, Math.floor((100 * message.loaded) / message.total)) : null;
+        render();
+        break;
       case 'ready':
+        loadPercent = null;
         log('Engine ready');
         dispatch({ type: 'engineReady' });
         break;
@@ -179,7 +187,7 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
   function render(): void {
     drawBoard(board, state.position, state.human, state.turn.kind === 'human', orientation);
     drawArrows(board, arrowMoves(state));
-    status.textContent = statusText(state);
+    status.textContent = statusText(state, loadPercent);
     retryButton.hidden = state.engine.kind !== 'error';
     resignButton.disabled = state.turn.kind === 'over';
     info.replaceChildren(el('h3', {}, engineName(engine)), ...engineInfo(state));
@@ -254,11 +262,12 @@ function duration(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
 }
 
-function statusText(state: GameState): string {
+function statusText(state: GameState, loadPercent: number | null): string {
   if (state.turn.kind === 'over') return describeResult(state.turn.result, state.human);
   if (state.engine.kind === 'error') return `Engine error: ${state.engine.message}`;
-  if (state.turn.kind === 'human') return state.engine.kind === 'loading' ? 'Your move (engine loading…)' : 'Your move';
-  return state.engine.kind === 'loading' ? 'Loading engine…' : 'Engine thinking…';
+  const loading = loadPercent === null ? 'engine loading…' : `downloading model ${loadPercent}%`;
+  if (state.turn.kind === 'human') return state.engine.kind === 'loading' ? `Your move (${loading})` : 'Your move';
+  return state.engine.kind === 'loading' ? `${loading[0]!.toUpperCase()}${loading.slice(1)}` : 'Engine thinking…';
 }
 
 function describeResult(result: GameResult, human: Color): string {

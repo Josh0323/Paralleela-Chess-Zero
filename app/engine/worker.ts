@@ -1,6 +1,8 @@
-import { UniformEvaluator, type Evaluator, type Search } from '../../src/index.js';
+import { UniformEvaluator, type Evaluator, type ModelEntry, type Search } from '../../src/index.js';
 import type { EngineChoice } from '../models';
 import { errorMessage, type HostMessage, type WorkerRequest } from './host';
+import { loadModelBytes } from './model-cache';
+import { createEvaluator, modelSearch } from './registry';
 import { searchForStub } from './stubs';
 
 const scope = self as unknown as {
@@ -36,13 +38,30 @@ async function init(engine: EngineChoice): Promise<void> {
     await evaluator?.dispose();
     search = null;
     evaluator = null;
-    if (engine.kind === 'model') throw new Error('Model engines are not supported yet');
-    search = searchForStub(engine.stub);
-    evaluator = new UniformEvaluator();
+    if (engine.kind === 'model') {
+      evaluator = await loadModel(engine.model);
+      search = modelSearch;
+    } else {
+      search = searchForStub(engine.stub);
+      evaluator = new UniformEvaluator();
+    }
     scope.postMessage({ type: 'ready' });
   } catch (error) {
     scope.postMessage({ type: 'error', message: errorMessage(error) });
   }
+}
+
+async function loadModel(model: ModelEntry): Promise<Evaluator> {
+  let lastPost = 0;
+  const { bytes, fromCache } = await loadModelBytes(model, (loaded, total) => {
+    const now = performance.now();
+    if (now - lastPost < 100 && loaded < total) return;
+    lastPost = now;
+    scope.postMessage({ type: 'loadProgress', loaded, total });
+  });
+  const size = `${(bytes.length / 1e6).toFixed(1)} MB`;
+  scope.postMessage({ type: 'log', message: fromCache ? `${model.name} loaded from cache (${size})` : `Downloaded ${model.name} (${size})` });
+  return createEvaluator(model, bytes);
 }
 
 async function runSearch(request: Extract<WorkerRequest, { type: 'search' }>): Promise<void> {

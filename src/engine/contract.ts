@@ -28,6 +28,7 @@ export interface ModelEntry {
   readonly url: string;
   readonly bytes: number;
   readonly sha256: string;
+  // TODO(Gordon): define the keys the evaluator needs here, e.g. input format and policy softmax temperature
   readonly options?: Readonly<Record<string, unknown>>;
 }
 
