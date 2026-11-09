@@ -7,8 +7,8 @@ Paralleela Chess Zero is a neural-network-guided chess engine built around GPU-p
 | Component | Status |
 |---|---|
 | CPU PUCT search tree and correctness reference | **Stage 0 complete:** chess-rules adapter. **Stage 1 complete:** PUCT mathematical core. The search tree is not started |
-| Pretrained policy and value inference (ONNX Runtime Web) | Not started in this repository |
-| Browser chess UI and diagnostics | Not started in this repository |
+| Pretrained policy and value inference (ONNX Runtime Web) | Not started in this repository. The `Evaluator` interface and a uniform placeholder are in `src/engine/` |
+| Browser chess UI and diagnostics | **In progress** in `app/`: setup page, board with promotion picker, engine in a Web Worker, playing against placeholder engines. Next: engine info panel and model loading |
 
 ## Current scope: Stages 0 and 1
 
@@ -29,7 +29,23 @@ Stage 1 provides the pure mathematics of serial AlphaZero-style PUCT in `src/sea
 - Alternating-sign backup driven by explicit player colors, plus exact terminal values
 - Prior-distribution validation and an explicit normalization step
 
-**Not yet implemented:** the search tree and traversal loop, any evaluator, neural inference, root noise, temperature, PMCTS particles, GPU code and UI. See `docs/PAPER_TRACEABILITY.md` for the source-cited mapping of every Stage 1 function and the planned Stage 2+ work.
+**Not yet implemented:** the search tree and traversal loop, neural inference, root noise, temperature, PMCTS particles and GPU code. See `docs/PAPER_TRACEABILITY.md` for the source-cited mapping of every Stage 1 function and the planned Stage 2+ work.
+
+## Engine contract
+
+`src/engine/contract.ts` defines where the UI, the search and the evaluator meet, so each part can be built in parallel:
+
+- `Search` (CPU search): takes the game so far (`ChessStateSnapshot`), the PUCT settings and an `Evaluator`, and returns the chosen move plus per-move visits, Q and prior at the root.
+- `Evaluator` (network inference): `evaluate(states)` is batched and returns, per position, priors over the legal moves only (summing to 1) and a win/draw/loss triple. An `EvaluatorFactory` builds one from a `models.json` entry and the model's bytes.
+- The UI runs both inside a Web Worker.
+
+Rules the types can't express:
+
+- Values and WDL are from the perspective of the side to move.
+- No `Math.random` in the search; use `params.seed` with `createRng` from `src/engine/rng.ts`.
+- The search should check `options.signal.aborted` and call `options.yieldNow()` once per simulation, so the UI can stop it.
+
+Until the real search and evaluator land, `src/engine/stubs.ts` provides placeholders: `createRandomMover` (a `Search` that plays a random legal move) and `UniformEvaluator` (uniform priors, value 0). The UI runs against them today with `npm run dev`. Comments on the contract are welcome.
 
 ## Requirements
 
@@ -53,12 +69,15 @@ npm ci
 | `npm run build` | Emit ESM JavaScript and `.d.ts` files to `dist/` |
 | `npm run check` | Type-check, build and test |
 | `npx vitest run --exclude test/chess/perft.test.ts` | Fast inner loop that skips perft (under 1 s) |
+| `npm run dev` | Start the UI at http://localhost:5173 |
+| `npm run build:app` | Build the UI into `dist-app/` |
+| `npm run typecheck:app` | Type-check the UI in `app/` (with DOM types) |
 
 ## Directory structure
 
 ```
 src/
-  index.ts              package entry point (re-exports the chess and search layers)
+  index.ts              package entry point (re-exports the chess, search and engine layers)
   chess/
     types.ts            Color, PieceType, PromotionPiece, Square and runtime guards
     move.ts             MoveId (UCI), MoveSpec, LegalMove, parsing and ordering
@@ -73,9 +92,15 @@ src/
     priors.ts           prior validation and explicit normalization
     errors.ts           SearchError and its codes
     index.ts            public surface of the search mathematics
+  engine/
+    contract.ts         interfaces shared by the UI, the search and the evaluator
+    rng.ts              seeded counter-based random numbers
+    stubs.ts            placeholder search and evaluator
+app/                    browser UI (Vite): setup and game pages, game controller, Web Worker engine host
 test/
   chess/                Vitest suites (perft, special moves, terminal states, isolation, moves)
   search/               Vitest suites with hand-derived PUCT, backup and prior fixtures
+  engine/               Vitest suites for the stubs and the RNG
   fixtures/             perft positions with cited reference counts
   helpers/              test-only perft, assertion and search-fixture helpers
 docs/
@@ -92,9 +117,10 @@ All versions are pinned exactly: `save-exact=true` in `.npmrc` and lockfile v3.
 | Package | Version | Role |
 |---|---|---|
 | chess.js | 1.4.0 | Runtime: legal moves and game-state predicates |
+| @lichess-org/chessground | 10.5.0 | Runtime: the UI's board. GPL-3.0-or-later, so the built UI is GPL-3.0 |
 | typescript | 7.0.2 | Development: type-checking and build |
 | vitest | 4.1.12 | Development: test runner |
-| vite | 7.3.7 | Development: Vitest's bundler, pinned through `overrides` |
+| vite | 7.3.7 | Development: Vitest's bundler and the UI dev server, pinned through `overrides` |
 
 **Why Vitest 4.1.12 and an explicit vite override.**
 - Vitest 5.0.5 and vite 8.x both pull in optional peer chains (`@vitest/browser-*` and `@vitejs/devtools`) that resolve to the newer Vitest 5.1.0.
@@ -114,13 +140,11 @@ These are detailed in `docs/CHESS_ADAPTER.md`:
 
 ## Integration direction
 
-The following are not implemented, and no dependencies for them are installed.
-
-- **Evaluator (Neural Network Inference).**
-  - The search will consume an asynchronous, batched evaluator interface.
+- **Evaluator (Neural Network Inference).** Not implemented yet, and no inference dependencies are installed.
+  - The search consumes the asynchronous, batched `Evaluator` interface in `src/engine/contract.ts`.
   - `LegalMove`/`MoveSpec` carry everything a policy-index mapping needs.
-  - The mapping itself, input planes, board orientation and value perspective will be defined only after the model is verified.
-- **UI (Browser UI).**
+  - The mapping itself, input planes and board orientation will be defined only after the model is verified. Outputs follow the contract's side-to-move perspective.
+- **UI (Browser UI).** In progress in `app/`; see "Engine contract" above.
   - `ChessState.fromSnapshot({ startFen, moves })` is the entry point that preserves history.
   - `describe()` and `snapshot()` return plain JSON-safe data, suitable for a Web Worker boundary.
   - Moves use UCI identifiers, with SAN available for display.
