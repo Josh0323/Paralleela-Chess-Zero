@@ -1,0 +1,65 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  font-size: 15px;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 1100px;
+  padding: 16px;
+}
+
+h1 {
+  font-size: 1.4rem;
+}
+
+fieldset {
+  border: 1px solid #8884;
+  border-radius: 6px;
+  margin: 0 0 12px;
+}
+
+button {
+  font: inherit;
+  padding: 4px 12px;
+}
+
+.setup {
+  max-width: 480px;
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.setup input[type='range'] {
+  flex: 1;
+}
+
+.muted {
+  opacity: 0.7;
+  font-size: 0.9em;
+}
+
+.error {
+  color: #d33;
+}
+
+#log {
+  margin-top: 16px;
+  height: 120px;
+  overflow-y: auto;
+  font: 12px ui-monospace, monospace;
+  border-top: 1px solid #8884;
+  padding-top: 4px;
+}
