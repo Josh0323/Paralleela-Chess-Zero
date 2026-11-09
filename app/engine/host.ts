@@ -1,0 +1,21 @@
+import type { ChessStateSnapshot } from '../../src/index.js';
+import type { SearchParams } from '../../src/engine/contract.js';
+import type { EngineReport } from '../controller';
+import type { EngineChoice } from '../models';
+
+export type HostMessage =
+  | { readonly type: 'loading' }
+  | { readonly type: 'ready' }
+  | { readonly type: 'error'; readonly message: string; readonly requestId?: number }
+  | { readonly type: 'result'; readonly requestId: number; readonly report: EngineReport };
+
+export interface EngineHost {
+  init(engine: EngineChoice): void;
+  search(requestId: number, start: ChessStateSnapshot, params: SearchParams): void;
+  stop(requestId: number): void;
+  dispose(): void;
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
