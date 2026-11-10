@@ -1,4 +1,4 @@
-import { createRandomMover, type Search } from '../../src/index.js';
+import { createRandomMover, createSerialPuctSearch, type Search } from '../../src/index.js';
 import type { StubId } from '../models';
 
 export function searchForStub(id: StubId): Search {
@@ -11,5 +11,8 @@ export function searchForStub(id: StubId): Search {
       return createRandomMover({ thinkMs: 10_000, misbehave: 'ignore-abort' });
     case 'crash':
       return createRandomMover({ misbehave: 'throw' });
+    case 'puct':
+      // The worker pairs every stub id with UniformEvaluator, so this runs the real search on the placeholder evaluator
+      return createSerialPuctSearch();
   }
 }

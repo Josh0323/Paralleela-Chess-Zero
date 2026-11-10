@@ -1,6 +1,7 @@
 import type { ModelEntry } from '../src/engine/contract.js';
 
-export type StubId = 'random' | 'slow' | 'stubborn' | 'crash';
+// 'puct' is the real serial CPU PUCT search on the placeholder UniformEvaluator, not a stub; it shares the stub path so it needs no model
+export type StubId = 'random' | 'slow' | 'stubborn' | 'crash' | 'puct';
 
 export interface StubOption {
   readonly id: StubId;
@@ -13,6 +14,8 @@ export const STUBS: readonly StubOption[] = [
   { id: 'slow', label: 'Stub: random, thinks 5 s', devOnly: true },
   { id: 'stubborn', label: 'Stub: ignores stop, thinks 10 s', devOnly: true },
   { id: 'crash', label: 'Stub: crashes on every search', devOnly: true },
+  // Opt-in and dev-only until reviewed; the default engine stays stub:random
+  { id: 'puct', label: 'CPU PUCT (uniform evaluator)', devOnly: true },
 ];
 
 export type EngineChoice = { readonly kind: 'stub'; readonly stub: StubId } | { readonly kind: 'model'; readonly model: ModelEntry };
