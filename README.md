@@ -59,6 +59,19 @@ Use `npm ci` so the exact versions in `package-lock.json` are installed:
 npm ci
 ```
 
+## Models
+
+Download T1 256x10 distilled from [lczero.org's best networks page](https://lczero.org/play/networks/bestnets/) and convert it with lc0's `leela2onnx` (developed with lc0 0.32.1):
+
+```sh
+brew install lc0
+curl -LO https://storage.lczero.org/files/networks-contrib/t1-256x10-distilled-swa-2432500.pb.gz
+mkdir -p app/public/models
+lc0 leela2onnx --input=t1-256x10-distilled-swa-2432500.pb.gz --output=app/public/models/t1-256x10.onnx
+```
+
+To add another network, run `lc0 describenet --weights=<file>.pb.gz` first. Only `Input: INPUT_CLASSICAL_112_PLANE` networks are supported. Then convert it the same way and add an entry to `models.json` with its `bytes`, `sha256` and `"options": { "inputFormat": "classical-112" }`.
+
 ## Commands
 
 | Command | Purpose |
