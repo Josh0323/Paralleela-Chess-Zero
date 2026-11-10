@@ -28,7 +28,7 @@ export interface ModelEntry {
   readonly url: string;
   readonly bytes: number;
   readonly sha256: string;
-  // TODO(Gordon): define the keys the evaluator needs here, e.g. input format and policy softmax temperature
+  /** Evaluator-specific settings; the lc0 evaluator's keys are documented on Lc0ModelOptions in src/engine/lc0/options.ts */
   readonly options?: Readonly<Record<string, unknown>>;
 }
 
