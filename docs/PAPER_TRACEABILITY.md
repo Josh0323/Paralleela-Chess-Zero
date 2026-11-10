@@ -137,7 +137,7 @@ Stage 1 implements pure functions over immutable edge statistics in `src/search/
    - **Consequence.** The `pmcts-dynamic` option is Eq. (40)'s coefficient evaluated under AGZ's visit accounting. Stage 1 does not claim to reproduce PMCTS selection, and an exact reproduction would need source-supported visit accounting, for example from the authors' code.
 4. **Base of the logarithm in Eq. (40): unresolved in the source.** PMCTS writes "log" without a base. Stage 1 uses the natural logarithm.
 5. **Values outside [−1, 1] are rejected.** This follows from AZ17's outcome range and AZG's docstring. A future evaluator with another range must be rescaled before backup.
-6. **Claimable draws are scored 0 when `GameStatus` reports them.** Whether search should treat threefold repetition and the fifty-move rule as terminal remains open (P17).
+6. **Claimable draws are scored 0 when `GameStatus` reports them.** Stage 2 resolves P17: the search treats threefold repetition and the fifty-move rule as terminal at chess.js's thresholds (decision D3, row T7).
 7. **No default c_puct.** AGZ does not publish one. Every caller must choose a value, and that value will be recorded as a Project choice.
 8. **Finite results are guaranteed or rejected.** These are Project decisions; no cited source addresses floating-point range.
    - U is computed as C·(P·√n/(1 + N)). The bracketed factor is at most √(2^53) ≈ 9.5e7, so only a U that is itself beyond the float64 range can overflow.
@@ -145,9 +145,41 @@ Stage 1 implements pure functions over immutable edge statistics in `src/search/
    - For the dynamic coefficient, a finite c_base small enough that (n + 1)/c_base overflows switches to ln(n + 1) − ln(c_base), which is equal to within float64 rounding. The coefficient is therefore always finite for validated inputs (exploration "finite coefficients at float64 boundaries").
 9. **`parentVisitCount([])` returns 0.** It is an accounting helper whose empty sum is 0. Deciding whether a state is selectable belongs to `scorePuctEdges` and `selectPuctAction`, which reject an empty action set with `empty-action-set` (fixture 5c).
 
-## Planned CPU search (Stage 2+): not implemented
+## Stage 2: serial MCTS and engine-contract adapter (implemented)
 
-Rows P1–P10 are now implemented by Stage 1 and keep their original numbering for reference.
+`src/mcts/` implements `docs/STAGE2A_MCTS_SPEC.md`: `SerialMcts`, a tree over Stage 1's selection and backup, and `createSerialPuctSearch()`, the engine contract's `Search`. The specification holds the verified source statements (Q1–Q16), decisions D1–D19, invariants I1–I13, and fixtures F1–F13 that the rows below cite.
+
+In this section, F1–F13 are the specification's fixtures (its §13). They are not the Stage 0 paper rows F1–F5 above, which keep their meaning everywhere else in this document.
+
+The search is contract-compatible but not yet active in the UI. `app/engine/registry.ts` still uses `createRandomMover()`, and `app/public/models.json` lists no model (spec §9.6).
+
+| # | Behavior | Source | Origin | Fixture |
+|---|---|---|---|---|
+| T1 | A tree whose nodes have edges for all legal actions | AGZ p. 25 (Q1) | Paper | F1, I1 |
+| T2 | No transposition merging; node identity is the history | AZG keys by board (Q13), not followed; AGZ's TT (Q6) is unspecified | Project | F3, F6 |
+| T3 | Leaves are expanded on the first visit, and edges start at N = W = 0 with P = p_a | AGZ p. 26 (Q3), p. 27 (Q5) | Paper | F1, F5 |
+| T4 | Selection delegates to `selectPuctAction` with n = Σ_b N(s,b) | AGZ p. 26; Stage 1 S10–S13 | Paper + Project | F1, F4, F5, F6 |
+| T5 | Backup over the whole path via `backupPath`, with alternating signs | AGZ p. 26 (Q4); AZG lines 67–69 | Paper + Reference code | F5, I5, I6 |
+| T6 | Rules determine termination and score terminal leaves; no evaluator call | AZ17 item 2 (Q8); AGZ p. 22; AZG lines 77–81 | Paper + Reference code | F2, F3, F4, I9 |
+| T7 | Threefold repetition and the fifty-move rule are terminal draws | AZ17 Representation (Q9); CJS (R10, R11); deviates from FIDE Arts. 9.2, 9.3 | Paper + Library | F2, F3 |
+| T8 | Checkmate takes precedence over a simultaneous fifty-move draw | FIDE Art. 5.1.1; Stage 0 R8 | Project | F2 |
+| T9 | Pre-root history counts toward repetition, including through the snapshot the UI sends | AZ17 Table S1 (Q12) motivates history; mechanism is Stage 0 R15 | Project + Contract | F3 |
+| T10 | The root is evaluated at creation, not as a simulation; `nodes` counts simulations | AZG differs (Q15) | Project | F1, F9, I3 |
+| T11 | A terminal root throws `terminal-root` for simulation and move choice | — | Project | F4, F12 |
+| T12 | Unvisited Q is `unvisitedValue` in selection and `null` in core reports; mapped to a number at the contract boundary | AGZ p. 26 (Q3); Stage 1 S5; `RootChild.q: number` | Paper + Project + Contract | F1, F2, F9 |
+| T13 | Evaluator: contract type, batch of one, exact legal support, validated and never rescaled; WDL validated | AZ17 Representation (mask and renormalize); Stage 1 S14; `contract.ts` | Contract + Project | F7 |
+| T14 | Atomic simulations, including across the awaited evaluation; trace built before a nonthrowing commit | — | Project | F7 (including the backup-failure and successful-commit cases), F8, I10; commit structure by review |
+| T15 | Greedy final move by visit count with a deterministic tie-break | AZ17 Configuration (Q11); AZG breaks ties randomly (Q16); `moveTemperature: 0` | Paper + Project + Contract | F2, F5, F9 |
+| T16 | π at τ = 1 over root visits | AGZ pp. 26–27 | Paper | report tests |
+| T17 | Leaf value v = w − l from the contract's side-to-move WDL | AZ17 z ∈ {−1, 0, +1}, so E[z] = w − l; WDL is Contract | Project + Contract | F5 WDL variant, I13 |
+| T18 | Cooperative cancellation at simulation boundaries; an aborted search still returns a legal move; a zero-simulation abort returns the highest-prior move and runs no simulation (roots with two or more legal moves; one legal move follows U4 and U9) | `contract.ts` `SearchOptions`; `registry.ts` TODO | Contract + Project | F10 (cases a and e) |
+| T19 | Unsupported temperatures, algorithms and backends are rejected, not ignored | — | Project | F12 |
+| T20 | Progress callbacks run after the commit; a throwing `onProgress` or `yieldNow` rejects the search unchanged and stops all further work | `contract.ts` `SearchOptions` | Contract + Project | F13 |
+| T21 | The invariant checker is an independent oracle with its own arithmetic; production traversal has none | — | Project | §10.1, I12, criterion 4 |
+
+## Planned CPU search (Stage 2+)
+
+Rows P1–P10 are implemented by Stage 1, and Stage 2 implements P9's caching, P11 at τ = 1, P12, and the P17 decision. The rows keep their original numbering for reference.
 
 | # | Requirement | Source and exact location | Origin | Planned verification | Status |
 |---|---|---|---|---|---|
@@ -159,15 +191,15 @@ Rows P1–P10 are now implemented by Stage 1 and keep their original numbering f
 | P6 | Backup: `N += 1`, `W += v`, `Q = W/N` along the path | AGZ › "Backup (Figure 2c)", p. 26 | Paper | Hand-traced tree | Verified in Stage 1 (S6, S17) |
 | P7 | Value sign flips between plies, with each value seen from the side to move | AGZ is implicit (Domain Knowledge item 4, p. 23: board "from the perspective of the current player"); AZG `MCTS.py` lines 81, 102, 136 negate explicitly | Reference code + Project | Sign tests at path lengths 1, 2 and 3 | Verified in Stage 1 (S16, S17); AGZ's backup text still shows no explicit sign |
 | P8 | Game outcome z ∈ {−1, 0, +1}, with draws counted as 0 | AZ17 Introduction | Paper | Terminal-value tests | Verified in Stage 1 (S19) |
-| P9 | Exact terminal values, cached and backed up without network evaluation | AZG `MCTS.py` lines 77–81 | Reference code | Unit test | Value and backup verified in Stage 1 (S19); caching belongs to the Stage 2 tree |
+| P9 | Exact terminal values, cached and backed up without network evaluation | AZG `MCTS.py` lines 77–81 | Reference code | Unit test | Value and backup verified in Stage 1 (S19); caching verified in Stage 2 (T6, F2) |
 | P10 | Unvisited-edge tie handling when Σ_b N = 0 | AZG `MCTS.py` lines 6 and 115 (`sqrt(Ns + EPS)`); AGZ silent | Reference code + Project | Unit test | Verified in Stage 1 (S13) |
-| P11 | Root move choice `π(a|s₀) = N(s₀,a)^{1/τ} / Σ_b N(s₀,b)^{1/τ}` | AGZ › "Play (Figure 2d)", pp. 26–27 | Paper | Unit test for τ = 1 and τ → 0 | Not implemented |
-| P12 | Greedy choice by visit count in evaluation | AZ17 Methods › Configuration | Paper | Unit test | Not implemented |
+| P11 | Root move choice `π(a|s₀) = N(s₀,a)^{1/τ} / Σ_b N(s₀,b)^{1/τ}` | AGZ › "Play (Figure 2d)", pp. 26–27 | Paper | Unit test for τ = 1 and τ → 0 | τ = 1 (`visitDistribution`) and greedy τ → 0 implemented in Stage 2 (T15, T16); τ ≠ 0 move sampling not implemented (Stage 2C) |
+| P12 | Greedy choice by visit count in evaluation | AZ17 Methods › Configuration | Paper | Unit test | Implemented in Stage 2 (T15) |
 | P13 | Root Dirichlet noise `P = (1−ε)p + εη`, η ~ Dir(α), ε = 0.25 | AGZ Methods › Self-Play, p. 24 | Paper | Seeded statistical test | Not implemented |
 | P14 | α = 0.3 for chess | AZ17 Methods › Configuration | Paper | Not applicable | Not implemented; ε = 0.25 for chess specifically is **unverified** (absent from AZ17) |
 | P15 | Tree reuse between moves | AGZ › "Play", pp. 26–27 | Paper | Unit test | Not implemented |
 | P16 | Virtual loss for parallel search | AGZ › "Backup", p. 26; PMCTS v4 App. H.3 ("a return of −1") | Paper | Later GPU stage | Not implemented; not used in the serial baseline |
-| P17 | Whether claimable draws are terminal in search | FIDE Arts. 9.2, 9.3, 9.6; CJS semantics (R10, R11) | Project | Terminal-policy tests | **Open decision** |
+| P17 | Whether claimable draws are terminal in search | FIDE Arts. 9.2, 9.3, 9.6; CJS semantics (R10, R11) | Project | Terminal-policy tests | **Resolved in Stage 2** (D3, T7): terminal at chess.js thresholds, deviating from FIDE claim rules |
 
 ### PMCTS differences, for later stages (not implemented)
 
