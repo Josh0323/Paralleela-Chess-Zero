@@ -1,12 +1,13 @@
 import type { ChessStateSnapshot } from '../../src/index.js';
 import type { SearchParams } from '../../src/engine/contract.js';
 import type { EngineReport } from '../controller';
-import type { EngineChoice } from '../models';
+import type { Device, EngineChoice } from '../models';
 
 export type HostMessage =
   | { readonly type: 'loading' }
   | { readonly type: 'loadProgress'; readonly loaded: number; readonly total: number }
-  | { readonly type: 'ready' }
+  /** device is where a model's network actually runs, which is the CPU when WebGPU was asked for but failed */
+  | { readonly type: 'ready'; readonly device?: Device }
   | { readonly type: 'error'; readonly message: string; readonly requestId?: number }
   | { readonly type: 'result'; readonly requestId: number; readonly report: EngineReport }
   | { readonly type: 'log'; readonly message: string };

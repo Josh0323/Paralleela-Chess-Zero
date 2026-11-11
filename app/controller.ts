@@ -14,15 +14,18 @@ export type EngineStatus =
   | { readonly kind: 'error'; readonly message: string };
 
 // requestId is null while it is the engine's turn but the engine cannot take a request yet
+// 'paused' is an engine-vs-engine turn waiting for a 'step' event before the engine searches
 export type Turn =
   | { readonly kind: 'human' }
+  | { readonly kind: 'paused' }
   | { readonly kind: 'engine'; readonly requestId: number | null }
   | { readonly kind: 'over'; readonly result: GameResult };
 
 export interface GameState {
   readonly position: ChessState;
   readonly sans: readonly string[];
-  readonly human: Color;
+  /** null when the engine plays both sides */
+  readonly human: Color | null;
   readonly turn: Turn;
   readonly engine: EngineStatus;
   /** The engine's last search and the position it searched from */
@@ -36,11 +39,12 @@ export type GameEvent =
   | { readonly type: 'engineError'; readonly message: string; readonly requestId?: number }
   | { readonly type: 'retry' }
   | { readonly type: 'humanMove'; readonly move: string }
+  | { readonly type: 'step' }
   | { readonly type: 'engineMove'; readonly requestId: number; readonly report: EngineReport }
   | { readonly type: 'resign' }
-  | { readonly type: 'newGame'; readonly human: Color; readonly start?: ChessState };
+  | { readonly type: 'newGame'; readonly human: Color | null; readonly start?: ChessState };
 
-export function createGame(human: Color, start: ChessState = ChessState.initial()): GameState {
+export function createGame(human: Color | null, start: ChessState = ChessState.initial()): GameState {
   return advance({
     position: start,
     sans: [],
@@ -74,6 +78,10 @@ export function reduce(state: GameState, event: GameEvent): GameState {
       return advance({ ...state, position: state.position.play(legal.id), sans: [...state.sans, legal.san] });
     }
 
+    case 'step':
+      if (state.turn.kind !== 'paused') return state;
+      return withEngine({ ...state, turn: { kind: 'engine', requestId: null } }, state.engine);
+
     case 'engineMove': {
       if (!awaiting(state, event.requestId)) return state;
       const legal = findLegal(state.position, event.report.move);
@@ -89,7 +97,7 @@ export function reduce(state: GameState, event: GameEvent): GameState {
     }
 
     case 'resign':
-      if (state.turn.kind === 'over') return state;
+      if (state.turn.kind === 'over' || state.human === null) return state;
       return { ...state, turn: { kind: 'over', result: { kind: 'resign', winner: opponent(state.human) } } };
 
     case 'newGame':
@@ -133,6 +141,7 @@ function advance(state: GameState): GameState {
   const status = state.position.status();
   if (status.kind === 'checkmate') return { ...state, turn: { kind: 'over', result: status } };
   if (status.kind === 'draw') return { ...state, turn: { kind: 'over', result: status } };
+  if (state.human === null) return { ...state, turn: { kind: 'paused' } };
   if (state.position.sideToMove === state.human) return { ...state, turn: { kind: 'human' } };
   return withEngine({ ...state, turn: { kind: 'engine', requestId: null } }, state.engine);
 }

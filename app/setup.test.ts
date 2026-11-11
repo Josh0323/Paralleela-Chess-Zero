@@ -26,7 +26,8 @@ describe('resolveEngine', () => {
   it('finds stubs and models, and rejects unknown ids', () => {
     const models = parseManifest({ models: [entry] });
     expect(resolveEngine('stub:random', models)).toEqual({ kind: 'stub', stub: 'random' });
-    expect(resolveEngine('model:a', models)).toEqual({ kind: 'model', model: entry });
+    expect(resolveEngine('model:a', models)).toEqual({ kind: 'model', model: entry, device: 'cpu' });
+    expect(resolveEngine('model:a', models, 'gpu')).toEqual({ kind: 'model', model: entry, device: 'gpu' });
     expect(resolveEngine('model:missing', models)).toBeUndefined();
     expect(resolveEngine('nonsense', models)).toBeUndefined();
   });
@@ -42,5 +43,8 @@ describe('sanitizeSettings', () => {
     expect(sanitizeSettings({ nodes: 10_000 }).nodes).toBe(NODES_MAX);
     expect(sanitizeSettings({ nodes: -5 }).nodes).toBe(NODES_MIN);
     expect(sanitizeSettings({ nodes: 12.6 }).nodes).toBe(13);
+    expect(sanitizeSettings({ side: 'engine' }).side).toBe('engine');
+    expect(sanitizeSettings({ device: 'gpu' }).device).toBe('gpu');
+    expect(sanitizeSettings({ device: 'tpu' }).device).toBe('cpu');
   });
 });

@@ -132,3 +132,36 @@ describe('game over', () => {
     expect(fresh.engine.kind).toBe('ready');
   });
 });
+
+describe('engine vs engine', () => {
+  const step: GameEvent = { type: 'step' };
+
+  it('waits for a step before each engine move, for both sides', () => {
+    const start = run(createGame(null), ready);
+    expect(start.turn.kind).toBe('paused');
+    const white = run(start, step, { type: 'engineMove', requestId: 1, report: report('e2e4') });
+    expect(white.turn.kind).toBe('paused');
+    const black = run(white, step, { type: 'engineMove', requestId: 2, report: report('e7e5') });
+    expect(black.sans).toEqual(['e4', 'e5']);
+    expect(black.turn.kind).toBe('paused');
+  });
+
+  it('queues a step taken while the engine loads', () => {
+    const state = run(createGame(null), step);
+    expect(requestIdOf(state)).toBeNull();
+    expect(requestIdOf(run(state, ready))).toBe(1);
+  });
+
+  it('ignores steps during a search, human moves and resigns', () => {
+    const searching = run(createGame(null), ready, step);
+    expect(reduce(searching, step)).toBe(searching);
+    const paused = run(createGame(null), ready);
+    expect(reduce(paused, { type: 'humanMove', move: 'e2e4' })).toBe(paused);
+    expect(reduce(paused, { type: 'resign' })).toBe(paused);
+  });
+
+  it('ignores steps outside engine vs engine', () => {
+    const state = run(createGame('w'), ready);
+    expect(reduce(state, step)).toBe(state);
+  });
+});

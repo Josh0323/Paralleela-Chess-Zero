@@ -15,7 +15,12 @@ export const STUBS: readonly StubOption[] = [
   { id: 'crash', label: 'Stub: crashes on every search', devOnly: true },
 ];
 
-export type EngineChoice = { readonly kind: 'stub'; readonly stub: StubId } | { readonly kind: 'model'; readonly model: ModelEntry };
+/** Where a model's network runs: 'cpu' is ONNX Runtime's WebAssembly backend, 'gpu' its WebGPU backend */
+export type Device = 'cpu' | 'gpu';
+
+export type EngineChoice =
+  | { readonly kind: 'stub'; readonly stub: StubId }
+  | { readonly kind: 'model'; readonly model: ModelEntry; readonly device: Device };
 
 // Page-relative manifest URLs would resolve against the worker script inside the worker
 export function absoluteModelUrl(model: ModelEntry): string {
@@ -31,7 +36,7 @@ export function availableStubs(): readonly StubOption[] {
   return STUBS.filter((stub) => !stub.devOnly || import.meta.env.DEV);
 }
 
-export function resolveEngine(engineId: string, models: readonly ModelEntry[]): EngineChoice | undefined {
+export function resolveEngine(engineId: string, models: readonly ModelEntry[], device: Device = 'cpu'): EngineChoice | undefined {
   const [kind, id] = engineId.split(/:(.*)/s);
   if (kind === 'stub') {
     const stub = availableStubs().find((option) => option.id === id);
@@ -39,7 +44,7 @@ export function resolveEngine(engineId: string, models: readonly ModelEntry[]): 
   }
   if (kind === 'model') {
     const model = models.find((entry) => entry.id === id);
-    return model && { kind: 'model', model };
+    return model && { kind: 'model', model, device };
   }
   return undefined;
 }

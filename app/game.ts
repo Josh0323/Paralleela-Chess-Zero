@@ -6,7 +6,7 @@ import { el } from './dom';
 import { errorMessage, type EngineHost, type HostMessage } from './engine/host';
 import { createWorkerHost } from './engine/worker-host';
 import { log } from './log';
-import { engineName, type EngineChoice } from './models';
+import { engineName, type Device, type EngineChoice } from './models';
 import { toPgn } from './pgn';
 import { openPromotionPicker } from './promotion';
 import { arrowMoves, nodesPerSecond, sanOf, topMoves, wdlForWhite, type WhiteWdl } from './report';
@@ -21,16 +21,18 @@ export interface GameOptions {
 
 export function renderGame(root: HTMLElement, { settings, engine, start, onExit }: GameOptions): void {
   let state = createGame(pickSide(settings), start);
-  let orientation: Color = state.human;
+  let orientation: Color = state.human ?? 'w';
   let gameSeed = randomSeed();
   let cancelPromotion: (() => void) | null = null;
   let loadPercent: number | null = null;
+  let device: Device | null = null;
 
   const boardEl = el('div', { class: 'board' });
   const boardWrap = el('div', { class: 'board-wrap' }, boardEl);
   const status = el('div', { class: 'status' });
   const moves = el('div', { class: 'moves' });
   const retryButton = button('Retry', () => dispatch({ type: 'retry' }));
+  const nextButton = button('Next move', () => dispatch({ type: 'step' }));
   const resignButton = button('Resign', () => {
     closePicker();
     dispatch({ type: 'resign' });
@@ -38,6 +40,7 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
   const buttons = el(
     'div',
     { class: 'buttons' },
+    nextButton,
     button('New game', newGame),
     resignButton,
     button('Flip board', () => {
@@ -65,7 +68,7 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
 
   const board = createBoard(boardEl, onBoardMove);
   const host: EngineHost = createWorkerHost(onHostMessage);
-  log(`Game started: you play ${colorName(state.human)}, seed ${gameSeed}`);
+  log(`Game started: ${sidesText(state.human)}, seed ${gameSeed}`);
   host.init(engine);
   render();
 
@@ -104,6 +107,7 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
         break;
       case 'loading':
         loadPercent = null;
+        device = null;
         dispatch({ type: 'engineLoading' });
         break;
       case 'loadProgress':
@@ -112,7 +116,8 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
         break;
       case 'ready':
         loadPercent = null;
-        log('Engine ready');
+        device = message.device ?? null;
+        log(device === null ? 'Engine ready' : `Engine ready, network on the ${device.toUpperCase()}`);
         dispatch({ type: 'engineReady' });
         break;
       case 'error':
@@ -143,7 +148,7 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
       dispatch({ type: 'humanMove', move: first.id });
       return;
     }
-    cancelPromotion = openPromotionPicker(boardWrap, first.to, state.human, orientation, (piece) => {
+    cancelPromotion = openPromotionPicker(boardWrap, first.to, state.position.sideToMove, orientation, (piece) => {
       cancelPromotion = null;
       const chosen = candidates.find((move) => move.promotion === piece);
       if (chosen) dispatch({ type: 'humanMove', move: chosen.id });
@@ -159,8 +164,8 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
     closePicker();
     gameSeed = randomSeed();
     const human = pickSide(settings);
-    orientation = human;
-    log(`New game: you play ${colorName(human)}, seed ${gameSeed}`);
+    orientation = human ?? 'w';
+    log(`New game: ${sidesText(human)}, seed ${gameSeed}`);
     dispatch(start ? { type: 'newGame', human, start } : { type: 'newGame', human });
   }
 
@@ -172,7 +177,9 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
   }
 
   function players(): { white: string; black: string } {
-    return state.human === 'w' ? { white: 'You', black: engineName(engine) } : { white: engineName(engine), black: 'You' };
+    const name = engineName(engine);
+    if (state.human === null) return { white: name, black: name };
+    return state.human === 'w' ? { white: 'You', black: name } : { white: name, black: 'You' };
   }
 
   async function copy(label: string, text: string): Promise<void> {
@@ -185,12 +192,15 @@ export function renderGame(root: HTMLElement, { settings, engine, start, onExit 
   }
 
   function render(): void {
-    drawBoard(board, state.position, state.human, state.turn.kind === 'human', orientation);
+    drawBoard(board, state.position, state.human ?? 'w', state.turn.kind === 'human', orientation);
     drawArrows(board, arrowMoves(state));
     status.textContent = statusText(state, loadPercent);
     retryButton.hidden = state.engine.kind !== 'error';
+    nextButton.hidden = state.human !== null;
+    nextButton.disabled = state.turn.kind !== 'paused';
+    resignButton.hidden = state.human === null;
     resignButton.disabled = state.turn.kind === 'over';
-    info.replaceChildren(el('h3', {}, engineName(engine)), ...engineInfo(state));
+    info.replaceChildren(el('h3', {}, engineName(engine), device === null ? '' : ` · ${device.toUpperCase()}`), ...engineInfo(state));
 
     // A game started from a FEN may begin with Black to move and a later move number
     const [, side, , , , fullmove] = state.position.startFen.split(' ');
@@ -267,13 +277,18 @@ function statusText(state: GameState, loadPercent: number | null): string {
   if (state.engine.kind === 'error') return `Engine error: ${state.engine.message}`;
   const loading = loadPercent === null ? 'engine loading…' : `downloading model ${loadPercent}%`;
   if (state.turn.kind === 'human') return state.engine.kind === 'loading' ? `Your move (${loading})` : 'Your move';
+  if (state.turn.kind === 'paused') {
+    const toMove = `${colorName(state.position.sideToMove)} to move, press Next move`;
+    return state.engine.kind === 'loading' ? `${toMove} (${loading})` : toMove;
+  }
   return state.engine.kind === 'loading' ? `${loading[0]!.toUpperCase()}${loading.slice(1)}` : 'Engine thinking…';
 }
 
-function describeResult(result: GameResult, human: Color): string {
+function describeResult(result: GameResult, human: Color | null): string {
   const score = resultScore(result);
   switch (result.kind) {
     case 'checkmate':
+      if (human === null) return `Checkmate, ${colorName(result.winner)} wins (${score})`;
       return `Checkmate, ${result.winner === human ? 'you win' : 'engine wins'} (${score})`;
     case 'resign':
       return `You resigned (${score})`;
@@ -282,9 +297,14 @@ function describeResult(result: GameResult, human: Color): string {
   }
 }
 
-function pickSide(settings: GameSettings): Color {
+function pickSide(settings: GameSettings): Color | null {
+  if (settings.side === 'engine') return null;
   if (settings.side !== 'random') return settings.side;
   return Math.random() < 0.5 ? 'w' : 'b';
+}
+
+function sidesText(human: Color | null): string {
+  return human === null ? 'engine plays both sides' : `you play ${colorName(human)}`;
 }
 
 function randomSeed(): number {

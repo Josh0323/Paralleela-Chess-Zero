@@ -2,7 +2,7 @@ import type { ModelEntry } from '../src/engine/contract.js';
 import { el } from './dom';
 import { clearModelCache, isModelCached } from './engine/model-cache';
 import { log } from './log';
-import { absoluteModelUrl, availableStubs, loadManifest, resolveEngine, type EngineChoice } from './models';
+import { absoluteModelUrl, availableStubs, loadManifest, resolveEngine, type Device, type EngineChoice } from './models';
 import { NODES_MAX, NODES_MIN, loadSettings, saveSettings, type GameSettings, type SideChoice } from './settings';
 
 export interface StartRequest {
@@ -10,14 +10,22 @@ export interface StartRequest {
   readonly engine: EngineChoice;
 }
 
+const DEVICES: readonly [Device, string][] = [
+  ['cpu', 'CPU (WebAssembly)'],
+  ['gpu', 'GPU (WebGPU)'],
+];
+const HAS_WEBGPU = 'gpu' in navigator;
+
 const SIDES: readonly [SideChoice, string][] = [
   ['w', 'White'],
   ['b', 'Black'],
   ['random', 'Random'],
+  ['engine', 'Engine vs engine'],
 ];
 
 export function renderSetup(root: HTMLElement, onStart: (request: StartRequest) => void): void {
   let settings = loadSettings();
+  if (!HAS_WEBGPU) settings = { ...settings, device: 'cpu' };
   let models: readonly ModelEntry[] = [];
   let cachedIds = new Set<string>();
 
@@ -40,6 +48,14 @@ export function renderSetup(root: HTMLElement, onStart: (request: StartRequest) 
     value: String(settings.nodes),
   });
   const nodesValue = el('output', { for: 'nodes' }, String(settings.nodes));
+  const deviceRadios = DEVICES.map(([value, label]) =>
+    el(
+      'label',
+      {},
+      el('input', { type: 'radio', name: 'device', value, checked: settings.device === value, disabled: value === 'gpu' && !HAS_WEBGPU }),
+      label,
+    ),
+  );
   const sideRadios = SIDES.map(([value, label]) =>
     el('label', {}, el('input', { type: 'radio', name: 'side', value, checked: settings.side === value }), label),
   );
@@ -49,6 +65,13 @@ export function renderSetup(root: HTMLElement, onStart: (request: StartRequest) 
     { class: 'setup' },
     el('h1', {}, 'Paralleela Chess Zero'),
     el('fieldset', {}, el('legend', {}, 'Engine'), engineList, modelStatus, clearCacheButton),
+    el(
+      'fieldset',
+      {},
+      el('legend', {}, 'Network runs on'),
+      el('div', { class: 'choices row' }, ...deviceRadios),
+      el('p', { class: 'muted' }, HAS_WEBGPU ? 'Models only; stubs have no network' : 'WebGPU is not available in this browser'),
+    ),
     el('fieldset', {}, el('legend', {}, 'Play as'), el('div', { class: 'choices row' }, ...sideRadios)),
     el(
       'fieldset',
@@ -107,6 +130,7 @@ export function renderSetup(root: HTMLElement, onStart: (request: StartRequest) 
       engineId: String(data.get('engine') ?? settings.engineId),
       side: (data.get('side') as SideChoice | null) ?? settings.side,
       nodes: Number(data.get('nodes')),
+      device: (data.get('device') as Device | null) ?? settings.device,
     };
   }
 
@@ -120,7 +144,7 @@ export function renderSetup(root: HTMLElement, onStart: (request: StartRequest) 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     settings = readForm();
-    const engine = resolveEngine(settings.engineId, models);
+    const engine = resolveEngine(settings.engineId, models, settings.device);
     if (!engine) {
       log(`Unknown engine ${settings.engineId}`, 'error');
       return;

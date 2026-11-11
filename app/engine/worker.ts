@@ -1,5 +1,5 @@
 import { UniformEvaluator, type Evaluator, type ModelEntry, type Search } from '../../src/index.js';
-import type { EngineChoice } from '../models';
+import type { Device, EngineChoice } from '../models';
 import { errorMessage, type HostMessage, type WorkerRequest } from './host';
 import { loadModelBytes } from './model-cache';
 import { createEvaluator, modelSearch } from './registry';
@@ -39,19 +39,21 @@ async function init(engine: EngineChoice): Promise<void> {
     search = null;
     evaluator = null;
     if (engine.kind === 'model') {
-      evaluator = await loadModel(engine.model);
+      const loaded = await loadModel(engine.model, engine.device);
+      evaluator = loaded.evaluator;
       search = modelSearch;
+      scope.postMessage({ type: 'ready', device: loaded.device });
     } else {
       search = searchForStub(engine.stub);
       evaluator = new UniformEvaluator();
+      scope.postMessage({ type: 'ready' });
     }
-    scope.postMessage({ type: 'ready' });
   } catch (error) {
     scope.postMessage({ type: 'error', message: errorMessage(error) });
   }
 }
 
-async function loadModel(model: ModelEntry): Promise<Evaluator> {
+async function loadModel(model: ModelEntry, device: Device): Promise<{ evaluator: Evaluator; device: Device }> {
   let lastPost = 0;
   const { bytes, fromCache } = await loadModelBytes(model, (loaded, total) => {
     const now = performance.now();
@@ -61,7 +63,14 @@ async function loadModel(model: ModelEntry): Promise<Evaluator> {
   });
   const size = `${(bytes.length / 1e6).toFixed(1)} MB`;
   scope.postMessage({ type: 'log', message: fromCache ? `${model.name} loaded from cache (${size})` : `Downloaded ${model.name} (${size})` });
-  return createEvaluator(model, bytes);
+  if (device === 'gpu') {
+    try {
+      return { evaluator: await createEvaluator(model, bytes, 'gpu'), device: 'gpu' };
+    } catch (error) {
+      scope.postMessage({ type: 'log', message: `WebGPU failed (${errorMessage(error)}), running on the CPU instead` });
+    }
+  }
+  return { evaluator: await createEvaluator(model, bytes, 'cpu'), device: 'cpu' };
 }
 
 async function runSearch(request: Extract<WorkerRequest, { type: 'search' }>): Promise<void> {
