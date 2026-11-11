@@ -6,11 +6,11 @@ Paralleela Chess Zero is a neural-network-guided chess engine built around GPU-p
 
 | Component | Status |
 |---|---|
-| CPU PUCT search tree and correctness reference | **Stage 0 complete:** chess-rules adapter. **Stage 1 complete:** PUCT mathematical core. The search tree is not started |
+| CPU PUCT search tree and correctness reference | **Stage 0 complete:** chess-rules adapter. **Stage 1 complete:** PUCT mathematical core. **Stage 2 complete:** serial chess-aware MCTS and its engine-contract adapter, not yet active in the UI |
 | Pretrained policy and value inference (ONNX Runtime Web) | Not started in this repository. The `Evaluator` interface and a uniform placeholder are in `src/engine/` |
 | Browser chess UI and diagnostics | **In progress** in `app/`: setup page, board with promotion picker, engine in a Web Worker, playing against placeholder engines. Next: engine info panel and model loading |
 
-## Current scope: Stages 0 and 1
+## Current scope: Stages 0–2
 
 Stage 0 provides the chess-state foundation for the CPU search:
 
@@ -29,7 +29,16 @@ Stage 1 provides the pure mathematics of serial AlphaZero-style PUCT in `src/sea
 - Alternating-sign backup driven by explicit player colors, plus exact terminal values
 - Prior-distribution validation and an explicit normalization step
 
-**Not yet implemented:** the search tree and traversal loop, neural inference, root noise, temperature, PMCTS particles and GPU code. See `docs/PAPER_TRACEABILITY.md` for the source-cited mapping of every Stage 1 function and the planned Stage 2+ work.
+Stage 2 provides the serial chess-aware MCTS in `src/mcts/`, specified in `docs/STAGE2A_MCTS_SPEC.md`:
+
+- `SerialMcts`: a search tree over Stage 1, which delegates every selection, sign and N + 1 to it
+- Node identity by move history, so repetitions, including those before the root, are exact and transpositions stay separate
+- Terminal positions, including threefold repetition and the fifty-move rule, scored by the rules and never by the evaluator
+- Atomic simulations: a failure at any point leaves the tree unchanged
+- Evaluator output validated against the contract, with the value v = w − l
+- `createSerialPuctSearch()`: the engine contract's `Search`, with cancellation, progress, and a deterministic, deep-frozen `SearchResult`
+
+**Not yet implemented:** neural inference, root noise, move-temperature sampling, tree reuse, PMCTS particles and GPU code. The new search is also not yet selectable in the UI (see "Engine contract"). See `docs/PAPER_TRACEABILITY.md` for the source-cited mapping of every Stage 1 and Stage 2 behavior and the planned later work.
 
 ## Engine contract
 
@@ -45,7 +54,9 @@ Rules the types can't express:
 - No `Math.random` in the search; use `params.seed` with `createRng` from `src/engine/rng.ts`.
 - The search should check `options.signal.aborted` and call `options.yieldNow()` once per simulation, so the UI can stop it.
 
-Until the real search and evaluator land, `src/engine/stubs.ts` provides placeholders: `createRandomMover` (a `Search` that plays a random legal move) and `UniformEvaluator` (uniform priors, value 0). The UI runs against them today with `npm run dev`. Comments on the contract are welcome.
+`src/engine/stubs.ts` provides placeholders: `createRandomMover` (a `Search` that plays a random legal move) and `UniformEvaluator` (uniform priors, value 0). The UI runs against them today with `npm run dev`. Comments on the contract are welcome.
+
+`createSerialPuctSearch()` from `src/mcts/` is the real CPU search. It satisfies this contract, and the Node tests check it as a drop-in for `createRandomMover`. It is **not yet active in the UI**: `app/engine/registry.ts` still uses `createRandomMover()`, and `app/public/models.json` lists no model, so turning it on needs a UI change.
 
 ## Requirements
 
@@ -106,6 +117,15 @@ src/
     priors.ts           prior validation and explicit normalization
     errors.ts           SearchError and its codes
     index.ts            public surface of the search mathematics
+  mcts/
+    serial.ts           SerialMcts: the tree, four-phase atomic simulation, root reports
+    node.ts             internal nodes, expansion, frozen copies for the checker
+    evaluation.ts       evaluator-output validation and v = w − l
+    report.ts           root statistics, visit distribution, greedy move, describe()
+    search.ts           createSerialPuctSearch, the engine contract adapter
+    invariants.ts       independent tree-invariant checker
+    errors.ts           MctsError and its codes
+    index.ts            public surface of the MCTS
   engine/
     contract.ts         interfaces shared by the UI, the search and the evaluator
     rng.ts              seeded counter-based random numbers
@@ -115,14 +135,16 @@ test/
   chess/                Vitest suites (perft, special moves, terminal states, isolation, moves)
   search/               Vitest suites with hand-derived PUCT, backup and prior fixtures
   engine/               Vitest suites for the stubs and the RNG
-  fixtures/             perft positions with cited reference counts
+  mcts/                 Vitest suites for the MCTS fixtures F1–F13, failures, invariants and the adapter
+  fixtures/             perft positions with cited reference counts, and MCTS fixture positions and scripts
   helpers/              test-only perft, assertion and search-fixture helpers
 docs/
   CHESS_ADAPTER.md      adapter design, chess.js semantics, limitations
   PAPER_TRACEABILITY.md requirement → source → code → test table
+  STAGE2A_MCTS_SPEC.md  serial MCTS and adapter specification, fixtures and acceptance criteria
 ```
 
-The search tree and evaluator modules will be added under `src/` in later stages. Keeping chess rules, search and evaluation in separate modules lets each one be replaced on its own, for example by a GPU rules kernel or an ONNX evaluator.
+The neural evaluator will be added under `src/` in a later stage. Keeping chess rules, search and evaluation in separate modules lets each one be replaced on its own, for example by a GPU rules kernel or an ONNX evaluator.
 
 ## Dependencies
 
@@ -146,7 +168,7 @@ All versions are pinned exactly: `save-exact=true` in `.npmrc` and lockfile v3.
 
 These are detailed in `docs/CHESS_ADAPTER.md`:
 
-- **Draws are not claimed.** chess.js ends the game on threefold repetition and the fifty-move rule without a claim, but FIDE (2023) Articles 9.2 and 9.3 require one. Whether the search treats these as terminal is an open Stage 2 decision.
+- **Draws are not claimed.** chess.js ends the game on threefold repetition and the fifty-move rule without a claim, but FIDE (2023) Articles 9.2 and 9.3 require one. The Stage 2 search treats them as terminal, following AlphaZero (decision D3 in `docs/STAGE2A_MCTS_SPEC.md`).
 - **Dead positions are partly detected.** Only chess.js's insufficient-material patterns are recognized, which is a subset of FIDE Article 5.2.2 dead positions.
 - **Rare repetition under-count.** chess.js can under-count repetitions after a double pawn push next to an enemy pawn that cannot legally capture en passant. This is untested.
 - **FEN loses earlier history.** A state built from a FEN knows nothing about positions before that FEN. Game history must be passed with `ChessState.fromSnapshot`.

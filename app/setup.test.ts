@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { parseManifest, resolveEngine } from './models';
+import { availableStubs, engineName, parseManifest, resolveEngine } from './models';
 import { DEFAULT_SETTINGS, NODES_MAX, NODES_MIN, sanitizeSettings } from './settings';
 
 const entry = { id: 'a', name: 'A', url: 'models/a.onnx', bytes: 10, sha256: 'ab'.repeat(32) };
@@ -30,6 +30,30 @@ describe('resolveEngine', () => {
     expect(resolveEngine('model:a', models, 'gpu')).toEqual({ kind: 'model', model: entry, device: 'gpu' });
     expect(resolveEngine('model:missing', models)).toBeUndefined();
     expect(resolveEngine('nonsense', models)).toBeUndefined();
+  });
+});
+
+describe('CPU PUCT engine selection', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('keeps the random stub as the default and first engine', () => {
+    expect(DEFAULT_SETTINGS.engineId).toBe('stub:random');
+    expect(availableStubs()[0]!.id).toBe('random');
+  });
+
+  it('is an opt-in choice in development builds', () => {
+    vi.stubEnv('DEV', true);
+    expect(availableStubs().map((stub) => stub.id)).toEqual(['random', 'slow', 'stubborn', 'crash', 'puct']);
+    expect(resolveEngine('stub:puct', [])).toEqual({ kind: 'stub', stub: 'puct' });
+    expect(engineName({ kind: 'stub', stub: 'puct' })).toBe('CPU PUCT (uniform evaluator)');
+  });
+
+  it('is hidden from production builds, like the other dev-only engines', () => {
+    vi.stubEnv('DEV', false);
+    expect(availableStubs().map((stub) => stub.id)).toEqual(['random']);
+    expect(resolveEngine('stub:puct', [])).toBeUndefined();
   });
 });
 
