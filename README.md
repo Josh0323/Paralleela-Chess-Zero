@@ -2,7 +2,7 @@
 
 CIS 565 (GPU Programming), University of Pennsylvania, final project.
 
-Paralleela Chess Zero is a neural-network-guided chess engine built around GPU-parallel Monte Carlo Tree Search. Its design draws on AlphaZero (Silver et al., 2017) and Particle Monte Carlo Tree Search (Oren et al., arXiv:2605.08982). The project has three components:
+Paralleela Chess Zero is a chess engine being built toward neural-network-guided, GPU-parallel Monte Carlo Tree Search. Today it runs a serial CPU search with a placeholder evaluator. Its design draws on AlphaZero (Silver et al., 2017) and Particle Monte Carlo Tree Search (Oren et al., arXiv:2605.08982). The project has three components:
 
 | Component | Status |
 |---|---|
@@ -24,7 +24,7 @@ Stage 1 provides the pure mathematics of serial AlphaZero-style PUCT in `src/sea
 - Validated, immutable edge statistics P, N and W, with Q = W/N derived rather than stored
 - PUCT scoring `Q + C·P·√(Σ_b N)/(1 + N)`, with two separately named coefficients:
   - AlphaGo Zero's constant `c_puct`
-  - The PMCTS v4 Eq. (40) dynamic schedule, evaluated with AlphaGo Zero's visit total; this is not a reproduction of PMCTS
+  - The growing exploration coefficient of AlphaZero (Science 2018) and MuZero (App. B, Eq. (2)), with MuZero's constants c_init = 1.25 and c_base = 19652 and its visit total Σ_b N(s,b). It is applied to values in [−1, 1], which is a project choice. This is not PMCTS
 - Deterministic argmax selection with a documented tie-break and first-visit behavior
 - Alternating-sign backup driven by explicit player colors, plus exact terminal values
 - Prior-distribution validation and an explicit normalization step
@@ -98,7 +98,7 @@ src/
     index.ts            public surface of the chess layer
   search/
     edge.ts             EdgeStats invariants, initialization, Q = W/N, single-edge backup
-    exploration.ts      constant c_puct and PMCTS v4 dynamic coefficient
+    exploration.ts      constant c_puct and the AlphaZero/MuZero growing coefficient
     select.ts           PUCT scores, parent visit total, deterministic selection
     value.ts            value perspective, terminal values, alternating-sign path backup
     priors.ts           prior validation and explicit normalization
