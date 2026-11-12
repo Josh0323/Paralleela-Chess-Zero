@@ -8,19 +8,26 @@
  * To model the browser, the channel below delivers a queued request at a chosen real yield, before the yield resolves
  * Everything else is the real worker: its yieldNow throttle, abort flag, request bookkeeping and result mapping
  * The real-browser behavior is checked by hand in the smoke test, not here
+ * The model download and ONNX network are replaced by UniformEvaluator; the searches are the app's real ones
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChessState, PMCTS_V4_TABLE1_PUCT, UniformEvaluator, createSerialPuctSearch, type ChessStateSnapshot } from '../../src/index.js';
 import type { SearchParams } from '../../src/engine/contract.js';
-import type { StubId } from '../models';
+import type { ModelEntry } from '../../src/engine/contract.js';
 import type { HostMessage, WorkerRequest } from './host';
 
 // The parameters app/game.ts sends; only nodes and seed vary there
 function params(nodes: number, seed = 1): SearchParams {
   return { algorithm: 'puct', backend: 'cpu', nodes, exploration: PMCTS_V4_TABLE1_PUCT, unvisitedValue: 0, moveTemperature: 0, seed };
 }
+
+vi.mock('./model-cache', () => ({ loadModelBytes: async () => ({ bytes: new Uint8Array(1), fromCache: true }) }));
+vi.mock('./registry', () => ({ createEvaluator: async () => new UniformEvaluator() }));
+
+const MODEL: ModelEntry = { id: 'test', name: 'Test', url: 'http://localhost/test.onnx', bytes: 1, sha256: '0'.repeat(64) };
+const ENGINE = { model: MODEL, device: 'cpu' } as const;
 
 const MIDDLEGAME = 'r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ - 0 9';
 
@@ -93,8 +100,8 @@ function sendAtYield(n: number, request: WorkerRequest): void {
   scheduled.push({ atYield: yields + n, request });
 }
 
-async function initStub(stub: StubId): Promise<void> {
-  send({ type: 'init', engine: { kind: 'stub', stub } });
+async function initEngine(): Promise<void> {
+  send({ type: 'init', engine: ENGINE });
   await vi.waitFor(() => expect(scope.posted.at(-1)?.type).toBe('ready'));
 }
 
@@ -118,13 +125,13 @@ async function resultFor(requestId: number, timeout?: number): Promise<Extract<H
 const snapshot = (fen?: string): ChessStateSnapshot => (fen ? ChessState.fromFen(fen) : ChessState.initial()).snapshot();
 
 describe('worker: CPU PUCT engine', () => {
-  it('initializes with the same loading, ready sequence as the stubs', async () => {
-    await initStub('puct');
-    expect(scope.posted.map((m) => m.type)).toEqual(['loading', 'ready']);
+  it('initializes with a loading, ready sequence', async () => {
+    await initEngine();
+    expect(scope.posted.map((m) => m.type).filter((type) => type !== 'log')).toEqual(['loading', 'ready']);
   });
 
   it('answers a search with the exact SearchResult of createSerialPuctSearch on UniformEvaluator, plus timeMs', async () => {
-    await initStub('puct');
+    await initEngine();
     const start = snapshot();
     send({ type: 'search', requestId: 1, start, params: params(100) });
     const { report } = await resultFor(1);
@@ -141,7 +148,7 @@ describe('worker: CPU PUCT engine', () => {
   });
 
   it('is deterministic: the same position and budget give the same report regardless of seed', async () => {
-    await initStub('puct');
+    await initEngine();
     const start = snapshot(MIDDLEGAME);
     send({ type: 'search', requestId: 1, start, params: params(50, 1) });
     const first = await resultFor(1);
@@ -152,7 +159,7 @@ describe('worker: CPU PUCT engine', () => {
   });
 
   it('stops a running search at its next yield, reporting aborted with fewer nodes', async () => {
-    await initStub('puct');
+    await initEngine();
     let stoppedAt = 0;
     const stopAtYield = 3;
     sendAtYield(stopAtYield, { type: 'stop', requestId: 7 });
@@ -172,14 +179,14 @@ describe('worker: CPU PUCT engine', () => {
   });
 
   it('ignores a stop for a request that is not running', async () => {
-    await initStub('puct');
+    await initEngine();
     send({ type: 'search', requestId: 1, start: snapshot(), params: params(30) });
     send({ type: 'stop', requestId: 99 });
     expect((await resultFor(1)).report.stopReason).toBe('budget');
   });
 
   it('aborts the previous search when a new one replaces it, and answers each under its own request id', async () => {
-    await initStub('puct');
+    await initEngine();
     sendAtYield(2, { type: 'search', requestId: 2, start: snapshot(), params: params(20) });
     send({ type: 'search', requestId: 1, start: snapshot(MIDDLEGAME), params: params(800) });
 
@@ -191,16 +198,16 @@ describe('worker: CPU PUCT engine', () => {
   });
 
   it('aborts an in-flight search when the engine is re-initialized', async () => {
-    await initStub('puct');
-    sendAtYield(2, { type: 'init', engine: { kind: 'stub', stub: 'puct' } });
+    await initEngine();
+    sendAtYield(2, { type: 'init', engine: ENGINE });
     send({ type: 'search', requestId: 3, start: snapshot(MIDDLEGAME), params: params(800) });
     expect((await resultFor(3)).report.stopReason).toBe('aborted');
     // Both inits completed; the aborted result may arrive after the second 'ready', and the host drops it as stale
-    expect(scope.posted.map((m) => m.type).filter((type) => type !== 'result')).toEqual(['loading', 'ready', 'loading', 'ready']);
+    expect(scope.posted.map((m) => m.type).filter((type) => type !== 'result' && type !== 'log')).toEqual(['loading', 'ready', 'loading', 'ready']);
   });
 
   it('reports a finished game as an error for that request instead of a move', async () => {
-    await initStub('puct');
+    await initEngine();
     const mated = snapshot('rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3');
     send({ type: 'search', requestId: 4, start: mated, params: params(10) });
     const reply = await replyFor(4);
@@ -209,7 +216,7 @@ describe('worker: CPU PUCT engine', () => {
   });
 
   it('answers a single legal move as only-move without searching', async () => {
-    await initStub('puct');
+    await initEngine();
     // The b2 queen checks the a1 king and covers a2 and b1, so Kxb2 is the only legal move
     const forced = 'k7/8/8/8/8/8/1q6/K7 w - - 0 1';
     expect(ChessState.fromFen(forced).legalMoveIds()).toHaveLength(1);
@@ -221,17 +228,16 @@ describe('worker: CPU PUCT engine', () => {
   });
 });
 
-describe('worker: existing stubs are unchanged', () => {
-  it('random still answers with a legal move', async () => {
-    await initStub('random');
-    send({ type: 'search', requestId: 1, start: snapshot(), params: params(100) });
+describe('worker: policy only', () => {
+  it('plays the highest-prior move from one evaluation, listing every legal move unvisited', async () => {
+    await initEngine();
+    send({ type: 'search', requestId: 1, start: snapshot(), params: params(100), mode: 'policy' });
     const { report } = await resultFor(1);
-    expect(ChessState.initial().legalMoveIds()).toContain(report.move);
-  });
-
-  it('crash still fails every search with an error for that request', async () => {
-    await initStub('crash');
-    send({ type: 'search', requestId: 1, start: snapshot(), params: params(100) });
-    expect((await replyFor(1)).type).toBe('error');
+    expect(report.nodes).toBe(0);
+    expect(report.children.every((child) => child.visits === 0)).toBe(true);
+    expect(report.children).toHaveLength(20);
+    // Uniform priors tie, so the smallest MoveId wins
+    expect(report.move).toBe('a2a3');
+    expect(report.rootWdl).not.toBeNull();
   });
 });

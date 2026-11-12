@@ -165,3 +165,121 @@ describe('engine vs engine', () => {
     expect(reduce(state, step)).toBe(state);
   });
 });
+
+describe('changing sides mid-game', () => {
+  it('hands the side to move to the human, dropping the engine search', () => {
+    const searching = run(createGame('b'), ready);
+    expect(requestIdOf(searching)).toBe(1);
+    const taken = reduce(searching, { type: 'setHuman', human: 'w' });
+    expect(taken.turn.kind).toBe('human');
+    expect(reduce(taken, { type: 'engineMove', requestId: 1, report: report('e2e4') })).toBe(taken);
+  });
+
+  it('starts a search when the engine takes the side to move', () => {
+    const state = run(createGame('w'), ready, { type: 'setHuman', human: 'b' });
+    expect(requestIdOf(state)).toBe(1);
+  });
+
+  it('keeps a running search when the engine still has the move', () => {
+    const searching = run(createGame('b'), ready);
+    const state = reduce(searching, { type: 'setHuman', human: null });
+    expect(state.turn).toEqual(searching.turn);
+    expect(run(state, { type: 'engineMove', requestId: 1, report: report('e2e4') }).turn.kind).toBe('paused');
+  });
+
+  it('pauses when switching to engine vs engine on the human move, and keeps the position', () => {
+    const played = run(createGame('w'), ready, { type: 'humanMove', move: 'e2e4' }, { type: 'engineMove', requestId: 1, report: report('e7e5') });
+    const state = reduce(played, { type: 'setHuman', human: null });
+    expect(state.turn.kind).toBe('paused');
+    expect(state.sans).toEqual(['e4', 'e5']);
+  });
+
+  it('only records the change once the game is over', () => {
+    const over = run(createGame('w'), ready, { type: 'resign' });
+    const state = reduce(over, { type: 'setHuman', human: 'b' });
+    expect(state.turn).toEqual(over.turn);
+    expect(state.human).toBe('b');
+  });
+});
+
+describe('undo', () => {
+  const undo: GameEvent = { type: 'undo' };
+
+  it('takes back one move in engine vs engine and pauses', () => {
+    const played = run(createGame(null), ready, { type: 'step' }, { type: 'engineMove', requestId: 1, report: report('e2e4') });
+    const state = reduce(played, undo);
+    expect(state.sans).toEqual([]);
+    expect(state.position.fen()).toBe(ChessState.initial().fen());
+    expect(state.turn.kind).toBe('paused');
+    expect(state.lastSearch).toBeNull();
+  });
+
+  it('goes back to the human move against the engine', () => {
+    const played = run(createGame('w'), ready, { type: 'humanMove', move: 'e2e4' }, { type: 'engineMove', requestId: 1, report: report('e7e5') });
+    const state = reduce(played, undo);
+    expect(state.sans).toEqual([]);
+    expect(state.turn.kind).toBe('human');
+  });
+
+  it('drops a running search when undoing during the engine turn', () => {
+    const searching = run(createGame('w'), ready, { type: 'humanMove', move: 'e2e4' });
+    const state = reduce(searching, undo);
+    expect(state.turn.kind).toBe('human');
+    expect(reduce(state, { type: 'engineMove', requestId: 1, report: report('e7e5') })).toBe(state);
+  });
+
+  it('reopens a finished game and ignores an empty history', () => {
+    const fresh = run(createGame('w'), ready);
+    expect(reduce(fresh, undo)).toBe(fresh);
+    const mated = run(createGame(null), ready, ...['f2f3', 'e7e5', 'g2g4', 'd8h4'].flatMap((move, i): GameEvent[] => [{ type: 'step' }, { type: 'engineMove', requestId: i + 1, report: report(move) }]));
+    expect(mated.turn.kind).toBe('over');
+    expect(reduce(mated, undo).turn.kind).toBe('paused');
+  });
+});
+
+describe('redo', () => {
+  const undo: GameEvent = { type: 'undo' };
+  const redo: GameEvent = { type: 'redo' };
+  const step: GameEvent = { type: 'step' };
+
+  it('returns to the same position and engine stats after taking back', () => {
+    const played = run(createGame(null), ready, step, { type: 'engineMove', requestId: 1, report: report('e2e4') }, step, {
+      type: 'engineMove',
+      requestId: 2,
+      report: report('e7e5'),
+    });
+    const back = run(played, undo, undo);
+    expect(back.sans).toEqual([]);
+    expect(back.lastSearch).toBeNull();
+    const once = reduce(back, redo);
+    expect(once.sans).toEqual(['e4']);
+    expect(once.lastSearch?.report.move).toBe('e2e4');
+    const again = reduce(once, redo);
+    expect(again.position.fen()).toBe(played.position.fen());
+    expect(again.lastSearch).toBe(played.lastSearch);
+    expect(again.turn.kind).toBe('paused');
+    expect(reduce(again, redo)).toBe(again);
+  });
+
+  it('replays both plies of a take-back against the engine and returns to the human move', () => {
+    const played = run(createGame('w'), ready, { type: 'humanMove', move: 'e2e4' }, { type: 'engineMove', requestId: 1, report: report('e7e5') });
+    const state = run(played, undo, redo);
+    expect(state.sans).toEqual(['e4', 'e5']);
+    expect(state.turn.kind).toBe('human');
+    expect(state.lastSearch).toBe(played.lastSearch);
+  });
+
+  it('restores the last engine search when taking back a human move', () => {
+    const played = run(createGame('b'), ready, { type: 'engineMove', requestId: 1, report: report('e2e4') }, { type: 'humanMove', move: 'e7e5' });
+    const state = run(played, { type: 'setHuman', human: null }, undo);
+    expect(state.sans).toEqual(['e4']);
+    expect(state.lastSearch?.report.move).toBe('e2e4');
+  });
+
+  it('forgets the take-back once a new move is played', () => {
+    const played = run(createGame('w'), ready, { type: 'humanMove', move: 'e2e4' }, { type: 'engineMove', requestId: 1, report: report('e7e5') });
+    const state = run(played, undo, { type: 'humanMove', move: 'd2d4' });
+    expect(state.redo).toEqual([]);
+    expect(reduce(state, redo)).toBe(state);
+  });
+});

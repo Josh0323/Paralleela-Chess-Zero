@@ -6,9 +6,9 @@ Paralleela Chess Zero is a neural-network-guided chess engine built around GPU-p
 
 | Component | Status |
 |---|---|
-| CPU PUCT search tree and correctness reference | **Stage 0 complete:** chess-rules adapter. **Stage 1 complete:** PUCT mathematical core. **Stage 2 complete:** serial chess-aware MCTS and its engine-contract adapter, not yet active in the UI |
-| Pretrained policy and value inference (ONNX Runtime Web) | Not started in this repository. The `Evaluator` interface and a uniform placeholder are in `src/engine/` |
-| Browser chess UI and diagnostics | **In progress** in `app/`: setup page, board with promotion picker, engine in a Web Worker, playing against placeholder engines. Next: engine info panel and model loading |
+| CPU PUCT search tree and correctness reference | **Stage 0 complete:** chess-rules adapter. **Stage 1 complete:** PUCT mathematical core. **Stage 2 complete:** serial chess-aware MCTS and its engine-contract adapter, used by the UI |
+| Pretrained policy and value inference (ONNX Runtime Web) | **In progress:** lc0 networks (T1 256x10) through ONNX Runtime Web on WebAssembly or WebGPU, in `src/engine/lc0/` |
+| Browser chess UI and diagnostics | **In progress** in `app/`: one page with the board, promotion picker and live settings, engine in a Web Worker running a model with tree search or policy only, engine info panel |
 
 ## Current scope: Stages 0–2
 
@@ -54,9 +54,9 @@ Rules the types can't express:
 - No `Math.random` in the search; use `params.seed` with `createRng` from `src/engine/rng.ts`.
 - The search should check `options.signal.aborted` and call `options.yieldNow()` once per simulation, so the UI can stop it.
 
-`src/engine/stubs.ts` provides placeholders: `createRandomMover` (a `Search` that plays a random legal move) and `UniformEvaluator` (uniform priors, value 0). The UI runs against them today with `npm run dev`. Comments on the contract are welcome.
+`src/engine/stubs.ts` provides placeholders for tests: `createRandomMover` (a `Search` that plays a random legal move) and `UniformEvaluator` (uniform priors, value 0). The UI only runs models, so it needs one downloaded first (see Models). Comments on the contract are welcome.
 
-`createSerialPuctSearch()` from `src/mcts/` is the real CPU search. It satisfies this contract, and the Node tests check it as a drop-in for `createRandomMover`. It is **not yet active in the UI**: `app/engine/registry.ts` still uses `createRandomMover()`, and `app/public/models.json` lists no model, so turning it on needs a UI change.
+`createSerialPuctSearch()` from `src/mcts/` is the real CPU search. It satisfies this contract, and the Node tests check it as a drop-in for `createRandomMover`. The UI runs it with the model as its evaluator (`app/engine/searches.ts`).
 
 ## Requirements
 
@@ -130,7 +130,7 @@ src/
     contract.ts         interfaces shared by the UI, the search and the evaluator
     rng.ts              seeded counter-based random numbers
     stubs.ts            placeholder search and evaluator
-app/                    browser UI (Vite): setup and game pages, game controller, Web Worker engine host
+app/                    browser UI (Vite): single game page with live settings, game controller, Web Worker engine host
 test/
   chess/                Vitest suites (perft, special moves, terminal states, isolation, moves)
   search/               Vitest suites with hand-derived PUCT, backup and prior fixtures
