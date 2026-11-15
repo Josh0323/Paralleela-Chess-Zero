@@ -10,6 +10,8 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:gpu": "node scripts/run-gpu-tests.mjs",
+    "bench:gpu-select": "node scripts/bench-gpu-select.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json --noEmit",
     "build": "tsc -p tsconfig.build.json",
     "check": "npm run typecheck && npm run build && npm test",
@@ -26,7 +28,8 @@
   "devDependencies": {
     "typescript": "7.0.2",
     "vite": "7.3.7",
-    "vitest": "4.1.12"
+    "vitest": "4.1.12",
+    "webgpu": "0.6.2"
   },
   "overrides": {
     "vite": "7.3.7"

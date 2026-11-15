@@ -22,7 +22,8 @@ This file links each algorithmic requirement to the exact source that supports i
 
 ## Scope of research claims
 
-- The search is serial, single-threaded CPU code in one Web Worker; there is no GPU code and no parallel search.
+- The search is serial, single-threaded CPU code in one Web Worker; there is no parallel search and no GPU search.
+- Milestone 2 (`docs/MILESTONE2_GPU_SELECTION_SPEC.md`) adds an internal WebGPU kernel for batched PUCT *selection* on an immutable tree snapshot, verified against Stage 1 `selectPuctAction`. It is not exported through `src/index.ts`, and neither the search nor `app/` uses it. GPU expansion, backup, virtual loss (P16) and PMCTS (M1–M7) remain unimplemented. No full-search or full-engine speedup is claimed, and no PMCTS result is reproduced. Its selection-only benchmark is faster than the Stage 1 reference CPU loop only at large batches, and slower than a lean CPU loop at every measured batch size (spec §15.8).
 - Its structure follows AGZ's Methods (select, expand and evaluate, back up). Its selection rule is MZ App. B Eq. (2): the AZ18 growing coefficient, evaluated with n = Σ_b N(s,b).
 - Its numerical configuration (MZ's constants on raw [−1, 1] Q, unvisited Q = 0, deterministic tie-breaks, greedy final move) is a project choice (Deviation 10).
 - The evaluator is `UniformEvaluator`, a placeholder whose outputs match LC0's uniform random backend (`network_random.cc` lines 66–86); there is no neural-network inference yet.
