@@ -69,18 +69,18 @@ export function createWorkerHost(onMessage: (message: HostMessage) => void, stop
 
   return {
     init(next) {
-      engine = next.kind === 'model' ? { ...next, model: { ...next.model, url: absoluteModelUrl(next.model) } } : next;
+      engine = { ...next, model: { ...next.model, url: absoluteModelUrl(next.model) } };
       spawn();
       post({ type: 'init', engine });
     },
 
-    search(requestId, start, params) {
+    search(requestId, start, params, mode) {
       if (!worker) {
         emit({ type: 'error', requestId, message: 'Engine is not running' });
         return;
       }
       inFlight.add(requestId);
-      post({ type: 'search', requestId, start, params });
+      post(mode === undefined ? { type: 'search', requestId, start, params } : { type: 'search', requestId, start, params, mode });
     },
 
     stop(requestId) {

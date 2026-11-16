@@ -3,16 +3,6 @@ import { ChessState } from '../src/index.js';
 import { errorMessage } from './engine/host';
 import { renderGame } from './game';
 import { log } from './log';
-import { renderSetup } from './setup';
-
-const app = document.getElementById('app')!;
-const start = startFromUrl();
-
-function showSetup(): void {
-  renderSetup(app, ({ settings, engine }) => {
-    renderGame(app, { settings, engine, onExit: showSetup, ...(start ? { start } : {}) });
-  });
-}
 
 // ?fen=<FEN> starts every game from that position, for debugging
 function startFromUrl(): ChessState | undefined {
@@ -29,4 +19,4 @@ function startFromUrl(): ChessState | undefined {
 }
 
 log(`crossOriginIsolated: ${crossOriginIsolated}`);
-showSetup();
+renderGame(document.getElementById('app')!, startFromUrl());

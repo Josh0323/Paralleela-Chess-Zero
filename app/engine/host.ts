@@ -1,24 +1,26 @@
 import type { ChessStateSnapshot } from '../../src/index.js';
 import type { SearchParams } from '../../src/engine/contract.js';
 import type { EngineReport } from '../controller';
-import type { EngineChoice } from '../models';
+import type { Device, EngineChoice, SearchMode } from '../models';
 
 export type HostMessage =
   | { readonly type: 'loading' }
   | { readonly type: 'loadProgress'; readonly loaded: number; readonly total: number }
-  | { readonly type: 'ready' }
+  /** device is where the network actually runs, which is the CPU when WebGPU was asked for but failed */
+  | { readonly type: 'ready'; readonly device: Device }
   | { readonly type: 'error'; readonly message: string; readonly requestId?: number }
   | { readonly type: 'result'; readonly requestId: number; readonly report: EngineReport }
   | { readonly type: 'log'; readonly message: string };
 
 export type WorkerRequest =
   | { readonly type: 'init'; readonly engine: EngineChoice }
-  | { readonly type: 'search'; readonly requestId: number; readonly start: ChessStateSnapshot; readonly params: SearchParams }
+  /** mode picks the model's search per move, so it can change mid-game without reloading the network */
+  | { readonly type: 'search'; readonly requestId: number; readonly start: ChessStateSnapshot; readonly params: SearchParams; readonly mode?: SearchMode }
   | { readonly type: 'stop'; readonly requestId: number };
 
 export interface EngineHost {
   init(engine: EngineChoice): void;
-  search(requestId: number, start: ChessStateSnapshot, params: SearchParams): void;
+  search(requestId: number, start: ChessStateSnapshot, params: SearchParams, mode?: SearchMode): void;
   stop(requestId: number): void;
   dispose(): void;
 }

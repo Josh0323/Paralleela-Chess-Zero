@@ -1,3 +1,12 @@
 {
-  "models": []
+  "models": [
+    {
+      "id": "t1-256x10-distilled",
+      "name": "T1 256x10 distilled (lc0)",
+      "url": "models/t1-256x10.onnx",
+      "bytes": 80896300,
+      "sha256": "ccb65b20eb1419e35b5dac2b83c411bd01fd1ac1a05a6c5e4ec7a44ac4c98752",
+      "options": { "inputFormat": "classical-112", "policyTemperature": 1 }
+    }
+  ]
 }

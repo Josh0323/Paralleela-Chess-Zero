@@ -1,24 +1,15 @@
 import type { ModelEntry } from '../src/engine/contract.js';
 
-// 'puct' is the real serial CPU PUCT search on the placeholder UniformEvaluator, not a stub; it shares the stub path so it needs no model
-export type StubId = 'random' | 'slow' | 'stubborn' | 'crash' | 'puct';
+/** Where a model's network runs: 'cpu' is ONNX Runtime's WebAssembly backend, 'gpu' its WebGPU backend */
+export type Device = 'cpu' | 'gpu';
 
-export interface StubOption {
-  readonly id: StubId;
-  readonly label: string;
-  readonly devOnly: boolean;
+/** How a model picks its move: 'tree' runs the PUCT search, 'policy' plays the network's highest-prior move with no search. */
+export type SearchMode = 'tree' | 'policy';
+
+export interface EngineChoice {
+  readonly model: ModelEntry;
+  readonly device: Device;
 }
-
-export const STUBS: readonly StubOption[] = [
-  { id: 'random', label: 'Stub: random mover', devOnly: false },
-  { id: 'slow', label: 'Stub: random, thinks 5 s', devOnly: true },
-  { id: 'stubborn', label: 'Stub: ignores stop, thinks 10 s', devOnly: true },
-  { id: 'crash', label: 'Stub: crashes on every search', devOnly: true },
-  // Opt-in and dev-only until reviewed; the default engine stays stub:random
-  { id: 'puct', label: 'CPU PUCT (uniform evaluator)', devOnly: true },
-];
-
-export type EngineChoice = { readonly kind: 'stub'; readonly stub: StubId } | { readonly kind: 'model'; readonly model: ModelEntry };
 
 // Page-relative manifest URLs would resolve against the worker script inside the worker
 export function absoluteModelUrl(model: ModelEntry): string {
@@ -26,25 +17,13 @@ export function absoluteModelUrl(model: ModelEntry): string {
 }
 
 export function engineName(engine: EngineChoice): string {
-  if (engine.kind === 'model') return engine.model.name;
-  return STUBS.find((stub) => stub.id === engine.stub)?.label ?? engine.stub;
+  return engine.model.name;
 }
 
-export function availableStubs(): readonly StubOption[] {
-  return STUBS.filter((stub) => !stub.devOnly || import.meta.env.DEV);
-}
-
-export function resolveEngine(engineId: string, models: readonly ModelEntry[]): EngineChoice | undefined {
-  const [kind, id] = engineId.split(/:(.*)/s);
-  if (kind === 'stub') {
-    const stub = availableStubs().find((option) => option.id === id);
-    return stub && { kind: 'stub', stub: stub.id };
-  }
-  if (kind === 'model') {
-    const model = models.find((entry) => entry.id === id);
-    return model && { kind: 'model', model };
-  }
-  return undefined;
+/** engineId is a models.json id */
+export function resolveEngine(engineId: string, models: readonly ModelEntry[], device: Device = 'cpu'): EngineChoice | undefined {
+  const model = models.find((entry) => entry.id === engineId);
+  return model && { model, device };
 }
 
 export async function loadManifest(): Promise<readonly ModelEntry[]> {
