@@ -6,7 +6,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,7 +42,8 @@ export function verifyModel() {
   const bytes = readFileSync(MODEL_PATH);
   const modelSha256 = sha256(bytes);
   if (modelSha256 !== PINNED_SHA256) throw new Error(`Model sha256 ${modelSha256} is not the pinned candidate ${PINNED_SHA256}`);
-  return { path: MODEL_PATH, sha256: modelSha256, bytes: bytes.length, manifestSha256: MANIFEST_SHA256, matchesManifest: modelSha256 === MANIFEST_SHA256 };
+  // Repo-relative, so reports do not record the local absolute path (which contains the user's home directory)
+  return { path: relative(ROOT, MODEL_PATH).split(sep).join('/'), sha256: modelSha256, bytes: bytes.length, manifestSha256: MANIFEST_SHA256, matchesManifest: modelSha256 === MANIFEST_SHA256 };
 }
 
 /** Encodes positions with the project's own encoder; each entry also carries its legal moves' policy indices */

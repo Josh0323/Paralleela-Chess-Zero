@@ -730,7 +730,7 @@ async function diagnoseDml() {
 
   // Each variant is a list of timing children; per-batch variants use one fresh process and session per batch size
   const variants = [
-    { id: 'shared-ascending', description: 'one session, batch sizes 1,2,4,16 in order (as in the headline runner)', children: [{ batchSizes: [1, 2, 4, 16] }] },
+    { id: 'shared-ascending', description: 'one session, batch sizes 1,2,4,16 in order (as in the original single-run report MILESTONE2_INFERENCE_BENCH_2026-11-17.json)', children: [{ batchSizes: [1, 2, 4, 16] }] },
     { id: 'shared-descending', description: 'one session, batch sizes 16,4,2,1 in order', children: [{ batchSizes: [16, 4, 2, 1] }] },
     { id: 'fresh-per-batch', description: 'a fresh process and session for each batch size, dynamic batch dimension', children: DIAG_BATCHES.map((b) => ({ batchSizes: [b] })) },
     {
