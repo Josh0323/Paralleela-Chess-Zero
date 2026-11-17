@@ -2,7 +2,7 @@
  * Checks the lc0 evaluator against lc0's own output for the same network (test/fixtures/lc0-reference.ts)
  *
  * Needs the ONNX model at app/public/models/t1-256x10.onnx (the "t1-256x10-distilled" entry of app/public/models.json)
- * The suite is skipped when the file is missing, since models are not committed
+ * The suite is skipped when the file is missing, since models are not committed; a file that fails to load fails the run
  *
  * Raw outputs are compared at lc0's print precision, with lc0's FastExp and 16-bit prior storage reproduced
  * so its rounding does not hide or fake a difference; the evaluator's exact priors are checked separately
@@ -24,7 +24,20 @@ import {
 import { LC0_REFERENCE_POSITIONS, type Lc0ReferencePosition } from '../../fixtures/lc0-reference.js';
 import { lc0Priors } from '../../helpers/lc0-numerics.js';
 
-const MODEL_PATH = decodeURIComponent(new URL('../../../app/public/models/t1-256x10.onnx', import.meta.url).pathname);
+// Node's types are deliberately left out of tsconfig (see the onnxruntime-node note below), so these use variable specifiers too
+interface NodeFs {
+  existsSync(path: string): boolean;
+}
+interface NodeUrl {
+  fileURLToPath(url: URL): string;
+}
+const NODE_FS = 'node:fs';
+const NODE_URL = 'node:url';
+const { existsSync } = (await import(NODE_FS)) as NodeFs;
+const { fileURLToPath } = (await import(NODE_URL)) as NodeUrl;
+
+// fileURLToPath gives a native path; URL.pathname gives /C:/... on Windows, which ONNX Runtime cannot open
+const MODEL_PATH = fileURLToPath(new URL('../../../app/public/models/t1-256x10.onnx', import.meta.url));
 
 // lc0 prints percent to 0.01 and the value to 1e-5; the margins add float32 differences between lc0's BLAS and ONNX Runtime
 const TOLERANCE = { percent: 0.006, value: 3e-5, movesLeft: 0.06, draw: 0.005 };
@@ -38,12 +51,10 @@ interface OrtNode {
 const ORT_NODE = 'onnxruntime-node';
 const ort = (await import(ORT_NODE)) as OrtNode;
 
-let network: Lc0Network | undefined;
-try {
-  network = createOrtNetwork(await ort.InferenceSession.create(MODEL_PATH), ort.Tensor);
-} catch {
-  network = undefined;
-}
+// Skipped only when the model is absent; a model that is present but fails to load fails the file instead of skipping it
+const network: Lc0Network | undefined = existsSync(MODEL_PATH)
+  ? createOrtNetwork(await ort.InferenceSession.create(MODEL_PATH), ort.Tensor)
+  : undefined;
 
 interface Measured {
   readonly maxPercentError: number;
