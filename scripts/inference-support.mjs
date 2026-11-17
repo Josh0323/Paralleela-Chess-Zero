@@ -318,13 +318,18 @@ export function gitRevision() {
   }
 }
 
-/** Parses `--out <path>` and refuses an existing file before any work starts */
-export function parseOutArg(argv) {
-  const index = argv.indexOf('--out');
+/** Parses `<flag> <path>` and refuses an existing file before any work starts */
+export function parsePathArg(argv, flag) {
+  const index = argv.indexOf(flag);
   if (index < 0) return null;
   const value = argv[index + 1];
-  if (!value || value.startsWith('--')) throw new Error('--out needs a file path');
+  if (!value || value.startsWith('--')) throw new Error(`${flag} needs a file path`);
   const path = resolve(value);
   if (existsSync(path)) throw new Error(`Refusing to overwrite ${path}`);
   return path;
+}
+
+/** Parses `--out <path>` and refuses an existing file before any work starts */
+export function parseOutArg(argv) {
+  return parsePathArg(argv, '--out');
 }
