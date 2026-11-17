@@ -298,13 +298,13 @@ function formatTable(rows) {
   for (const r of rows) {
     for (const b of r.batches) {
       if (!b.stats) {
-        lines.push([r.id, r.device, b.batch, `FAILED: ${b.error ?? b.invalid}`, '', '', '', '', ''].join(' | '));
+        lines.push([r.id, r.device, b.batch, `FAILED: ${b.error ?? b.invalidReasons.join('; ')}`, '', '', '', '', ''].join(' | '));
         continue;
       }
       const s = b.stats;
       lines.push(
         [r.id, r.device, b.batch, s.medianMs.toFixed(3), s.p10Ms.toFixed(3), s.p90Ms.toFixed(3), s.msPerPosition.toFixed(4), s.positionsPerSecond.toFixed(1), b.firstRunMs.toFixed(1)]
-          .concat(b.valid ? [] : ['INVALID: outputs failed the CPU check'])
+          .concat(b.valid ? [] : [`INVALID: ${b.invalidReasons.join('; ')}`])
           .join(' | '),
       );
     }
@@ -318,7 +318,9 @@ async function main() {
   const outPath = parseOutArg(argv);
   if (!smoke && !outPath) throw new Error('A full run needs --out <new-file.json>; use --smoke for a quick check');
   const threadsArg = argv.indexOf('--cpu-threads');
-  const cpuThreads = (threadsArg > 0 ? argv[threadsArg + 1] : '8,24').split(',').map(Number);
+  const threadsValue = threadsArg > 0 ? argv[threadsArg + 1] : '8,24';
+  if (threadsValue === undefined || threadsValue.startsWith('--')) throw new Error('--cpu-threads needs a comma-separated list, e.g. 8,24');
+  const cpuThreads = threadsValue.split(',').map(Number);
   if (!cpuThreads.every((t) => Number.isSafeInteger(t) && t > 0)) throw new Error('--cpu-threads must be positive integers, e.g. 8,24');
   const mode = smoke ? SMOKE : FULL;
 
@@ -330,7 +332,10 @@ async function main() {
   const model = verifyModel();
   const git = gitRevision();
   const scripts = Object.fromEntries(
-    ['scripts/bench-inference.mjs', 'scripts/inference-support.mjs', 'scripts/probe-inference.mjs'].map((f) => [f, sha256(readFileSync(`${ROOT}/${f}`))]),
+    ['scripts/bench-inference.mjs', 'scripts/inference-support.mjs', 'scripts/probe-inference.mjs', 'package.json', 'package-lock.json'].map((f) => [
+      f,
+      sha256(readFileSync(`${ROOT}/${f}`)),
+    ]),
   );
   const positionSpecs = await benchPositions();
   const expectedPlanes = (await encodePositions(positionSpecs)).map((p) => planesSha256(p.planes));
@@ -391,6 +396,8 @@ async function main() {
     row.device = config.provider.name === 'cpu' ? 'CPU' : row.timingAdapter.dominant ?? row.timingAdapter.status;
     const adapterOk = config.expect === 'cpu' || (row.timingAdapter.dominant === config.expect && row.timingAdapter.dominantShare >= MIN_DOMINANT_SHARE);
     Object.assign(row, {
+      modelSha256: t.modelSha256 ?? null,
+      modelMatches: t.modelSha256 === model.sha256,
       ortVersion: t.ortVersion,
       gcExposed: t.gcExposed,
       sessionOptions: t.sessionOptions,
@@ -401,11 +408,16 @@ async function main() {
       fatal: t.steps?.fatal ?? null,
       adapterMatchesGate: adapterOk,
     });
-    row.batches = t.batches.map((b) => ({
-      ...b,
-      valid: Boolean(b.stats) && b.firstRunCheck?.pass === true && b.lastRunCheck?.pass === true && adapterOk && row.planesMatch,
-      invalid: b.stats && !(b.firstRunCheck?.pass && b.lastRunCheck?.pass) ? 'outputs failed the CPU check' : undefined,
-    }));
+    row.batches = t.batches.map((b) => {
+      const invalidReasons = [];
+      if (!b.stats) invalidReasons.push(b.error ?? 'no timing samples');
+      if (b.firstRunCheck?.pass !== true) invalidReasons.push('first-run outputs failed the CPU check');
+      if (b.lastRunCheck?.pass !== true) invalidReasons.push('last-run outputs failed the CPU check');
+      if (!adapterOk) invalidReasons.push(`adapter ${row.timingAdapter.dominant ?? row.timingAdapter.status} is not ${config.expect}`);
+      if (!row.planesMatch) invalidReasons.push('input planes differ from the parent encoding');
+      if (!row.modelMatches) invalidReasons.push('timing child model sha256 differs');
+      return { ...b, valid: invalidReasons.length === 0, invalidReasons };
+    });
     console.log(row.fatal ? `FAILED: ${row.fatal.error.split('\n')[0]}` : `${row.batches.filter((b) => b.valid).length}/${row.batches.length} batch sizes valid`);
   }
 
