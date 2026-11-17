@@ -1,9 +1,70 @@
 # Inference benchmark reports
 
-Raw JSON reports of `npm run bench:inference` (`scripts/bench-inference.mjs`): full-network ONNX Runtime inference of the lc0 T1 256x10 model in **Node** (onnxruntime-node). These are not the browser app's onnxruntime-web paths. Reports are kept unchanged once saved, and the runner refuses to overwrite an existing file.
+Raw JSON reports of `npm run bench:inference` (`scripts/bench-inference.mjs`): full-network ONNX Runtime inference of the lc0 T1 256x10 model in **Node** (onnxruntime-node 1.31.1). These are not the browser app's onnxruntime-web paths, and no browser result is claimed. Reports are kept unchanged once saved, and the runner refuses to overwrite an existing file.
 
 | File | Date | Runs | Status |
 |---|---|---|---|
-| `MILESTONE2_INFERENCE_BENCH_2026-11-17.json` | 2026-11-17 | 1 per configuration | Preliminary single run. Produced by the scripts in the commit that added this file (their sha256 values are in the report's `scripts` field; the report's `git.dirty` is true because they were not yet committed when it ran). Configurations ran in a fixed order and batch sizes ascending, so it carries no run-to-run spread |
+| `MILESTONE2_INFERENCE_BENCH_REPEATED_2026-11-17.json` / `.md` | 2026-11-17 | 3 per configuration | **Current headline result.** CPU 4/8/16 threads, DirectML Intel, DirectML NVIDIA, Node WebGPU NVIDIA; B = 1–128; fresh process and session per batch size. All 48 cells valid |
+| `MILESTONE2_INFERENCE_DML_DIAGNOSTIC_2026-11-17.json` / `.md` | 2026-11-17 | 3 per variant | DirectML NVIDIA batch-order diagnostic (B = 1, 2, 4, 16). Explains why the original report's DirectML numbers are wrong |
+| `MILESTONE2_INFERENCE_BENCH_2026-11-17.json` | 2026-11-17 | 1 per configuration | **Superseded** preliminary single run, kept for provenance. Its **DirectML B ≥ 2 results (Intel and NVIDIA) are invalid**: they are batch-order artifacts (see below), 1.3–9.2× slower than the repeated medians. Its headline, **"WebGPU NVIDIA is the fastest backend at 1,955 positions/s (B = 64)", is superseded.** DirectML NVIDIA is faster at every B ≥ 2, and the repeated WebGPU B = 64 median is 1,868/s. Its CPU (8 threads) and WebGPU values fall within or near the repeated runs' ranges but are single measurements with no spread. Its 24-thread CPU configuration is not a baseline. Produced by the scripts in commit ec1a43b (`git.dirty` is true because they were not yet committed when it ran) |
 
-All reports measure `await session.run(feeds)` only: no model loading, session creation, input encoding, policy softmax or search. Every GPU configuration keeps two shape nodes on ONNX Runtime's CPU provider (`Slice (/attn_body/batch)`, `Concat (/attn_body/pos_encoding_shape)`), as disclosed in each report. The model is the validated local candidate `6b01974d…`, not the `models.json` entry.
+## Corrected results (repeated runs)
+
+Median of the 3 run medians of `await session.run(feeds)`, ± half the min–max range of the run medians, and positions per second. B = 2 and 4 are in `MILESTONE2_INFERENCE_BENCH_REPEATED_2026-11-17.md`; per-run medians, pooled p10/p90, first-run latency and raw samples are in the JSON.
+
+| B | CPU 4 threads | CPU 8 threads | CPU 16 threads | DirectML Intel | DirectML NVIDIA | WebGPU NVIDIA |
+|---|---|---|---|---|---|---|
+| 1 | 7.34 ms ±11% · 136/s | 6.55 ms ±7% · 153/s | 5.67 ms ±7% · 176/s | 12.61 ms ±2% · 79/s | 5.32 ms ±13% · 188/s | 7.17 ms ±5% · 139/s |
+| 8 | 38.63 ms ±7% · 207/s | 25.50 ms ±2% · 314/s | 22.35 ms ±5% · 358/s | 21.94 ms ±9% · 365/s | 6.60 ms ±2% · 1,213/s | 9.14 ms ±1% · 875/s |
+| 16 | 78.62 ms ±14% · 204/s | 51.60 ms ±4% · 310/s | 36.81 ms ±3% · 435/s | 33.75 ms ±1% · 474/s | 8.54 ms ±2% · 1,874/s | 12.05 ms ±3% · 1,327/s |
+| 32 | 156.83 ms ±9% · 204/s | 96.29 ms ±8% · 332/s | 69.47 ms ±3% · 461/s | 60.97 ms ±7% · 525/s | 12.31 ms ±2% · 2,599/s | 18.75 ms ±3% · 1,706/s |
+| 64 | 326.04 ms ±2% · 196/s | 204.98 ms ±3% · 312/s | 156.12 ms ±3% · 410/s | 113.21 ms ±1% · 565/s | 18.96 ms ±1% · 3,375/s | 34.26 ms ±4% · 1,868/s |
+| 128 | 657.23 ms ±2% · 195/s | 430.80 ms ±4% · 297/s | 335.85 ms ±2% · 381/s | 222.96 ms ±4% · 574/s | 35.23 ms ±3% · 3,633/s | 72.04 ms ±3% · 1,777/s |
+
+- **Peak throughput:** DirectML NVIDIA reaches about 3,630 positions/s at B = 128. That is about 1.9× the Node WebGPU NVIDIA peak (about 1,870/s at B = 64) and about 7.9× the best CPU result (461/s, 16 threads, B = 32).
+- **At B = 1 there is no clear winner.** DirectML NVIDIA (5.32 ms ±13%) and CPU with 16 threads (5.67 ms ±7%) overlap within run-to-run spread.
+
+## Methodology
+
+- **A fresh process and ONNX Runtime session for every (run, configuration, batch size).** This avoids the DirectML artifact described below. It also means no session is warmed by another batch size for any provider.
+- **Order:** run *r* rotates the configuration order by 2*r* (the rule and the actual order are recorded in `method.runOrder`). Each (run, configuration) shuffles the batch-size order with a seeded generator (seed 20261117; per-run seeds recorded).
+- **Schedule:** 20 warmup and 50 timed runs for B ≤ 16; 10 and 30 for B ≥ 32. One call in flight. Each sample includes input upload, GPU completion and output readback. Samples exclude model loading, session creation, input encoding, policy softmax and search.
+- **Correctness:** every batch size checks its first and last outputs against the CPU (8 threads) batch-1 reference with lc0's cross-backend tolerance, |a − b| ≤ max(1e-4 · max(|a|, |b|), 1e-5). All 288 checks in the repeated run passed.
+- **Validity:** every timing process confirms the model sha256, identical input planes, the expected GPU adapter (from Windows GPU performance counters), and AC power before and after. A cell is valid only if all 3 runs are.
+- **Aggregation:** the median of the per-run medians, with spread = (max − min) / median of the run medians. Positions/s = 1000 · B / that median. Raw samples are preserved in the JSON.
+
+## DirectML batch-order artifact
+
+A DirectML session is fast only for the first batch size it runs. In the diagnostic (median of 3 repeats, ms):
+
+| Variant | B = 1 | B = 2 | B = 4 | B = 16 |
+|---|---|---|---|---|
+| One session, batch sizes ascending | **5.06** | 39.51 | 47.04 | 57.08 |
+| One session, batch sizes descending | 47.97 | 47.77 | 45.32 | **7.40** |
+| Fresh process and session per batch size | 4.53 | 4.98 | 5.39 | 7.95 |
+| Fresh per batch size + `freeDimensionOverrides { batch: B }` | 4.96 | 5.88 | 5.09 | 8.09 |
+
+The original single-run report used one session per configuration with ascending batch sizes, so its DirectML B ≥ 2 values measured this effect, not the provider's throughput. `freeDimensionOverrides` has no observable effect through onnxruntime-node: the session input shape stays `["batch", 112, 8, 8]` and all 12 runs at a different batch size were accepted.
+
+## Disclosed conditions and limitations
+
+- **Model:** the validated local candidate `app/public/models/t1-256x10.onnx`, sha256 `6b01974db0bf4f7c77ef8e00cdbe211333cf02d59c2b0f33348519254f5c4aea` (80,896,290 bytes). It passes `test/engine/lc0/reference.test.ts` but is **not** the `models.json` entry (`ccb65b20…`, 80,896,300 bytes).
+- **Node, not browser:** onnxruntime-node CPU, DirectML and WebGPU providers. The app runs onnxruntime-web (wasm with at most 4 threads, and browser WebGPU), which was not measured. Node WebGPU picks the adapter automatically (high-performance, always the NVIDIA GPU here), so there is no Node WebGPU Intel configuration.
+- **Two CPU-placed shape operators:** both GPU providers keep `Slice (/attn_body/batch)` and `Concat (/attn_body/pos_encoding_shape)` on ONNX Runtime's CPU provider. GPU timings include them, and no configuration is fully GPU-resident. Strict no-CPU-fallback mode refuses both GPU providers because of these nodes.
+- **Power and clocks:** Windows Balanced power plan, AC power verified before and after every timing process (battery at 100%). GPU clocks were **not pinned**. NVIDIA clocks were sampled every 250 ms (`gpuClocks` in each process record); the per-process median SM clock ranged from about 180 to 1,800 MHz, because the GPU idles between short runs. Intel GPU clocks were not recorded.
+- **Scope:** 3 runs on one laptop (Intel Core Ultra 9 275HX, NVIDIA GeForce RTX 5060 Laptop GPU with driver 32.0.15.9608, Intel Graphics with driver 32.0.101.8860, Windows 11 26200, Node 24.22.3). Spread is run-to-run, not machine-to-machine.
+- **Sanitized model path:** before publication, `model.path` in all three reports was changed from the local absolute path to the repository-relative `app/public/models/t1-256x10.onnx`. That is the only edit to runner output: the model sha256, script hashes, raw samples, statistics, checks and all other metadata are as generated. Later runner versions record the relative path themselves.
+
+## Provenance
+
+Each report records the git revision and the sha256 of `scripts/bench-inference.mjs`, `scripts/inference-support.mjs`, `scripts/probe-inference.mjs`, `package.json` and `package-lock.json` as they were on disk when it ran. The two repeated/diagnostic reports ran from uncommitted scripts on top of the commit recorded as `git.head` 4fb214d (`git.dirty` is true). That was its local ID before the history was rewritten for publication to sanitize `model.path`; it is now **bc19ec1**, whose files differ from the original 4fb214d only in the sanitized path line of the original report. Those exact scripts were then committed unchanged as **727a9a9**, and the reports as **61bae0b**. Commit 764219c changed the scripts afterwards (a diagnostic label and the recorded model path), so the current scripts no longer match the recorded hashes.
+
+To verify, hash the committed bytes rather than a working copy: Git's `core.autocrlf` rewrites line endings on Windows checkouts.
+
+```sh
+git show 727a9a9:scripts/bench-inference.mjs   | sha256sum   # 179bb5d7… (recorded)
+git show 727a9a9:scripts/inference-support.mjs | sha256sum   # 748ad736… (recorded)
+git show 727a9a9:scripts/probe-inference.mjs   | sha256sum   # 95c288c5… (recorded)
+```
+
+`package.json` and `package-lock.json` were recorded as CRLF working-copy bytes (1768bd1b…, b9b1ec6a…). `git show 727a9a9:package.json | sed 's/$/\r/' | sha256sum` reproduces them.
