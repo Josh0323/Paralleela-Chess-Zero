@@ -18,7 +18,8 @@
     "preview": "vite preview --config app/vite.config.ts",
     "typecheck:app": "tsc -p app/tsconfig.json",
     "fetch-models": "node scripts/fetch-models.mjs",
-    "probe:inference": "npm run build && node scripts/probe-inference.mjs"
+    "probe:inference": "npm run build && node scripts/probe-inference.mjs",
+    "bench:inference": "npm run build && node scripts/bench-inference.mjs"
   },
   "dependencies": {
     "@lichess-org/chessground": "10.5.0",

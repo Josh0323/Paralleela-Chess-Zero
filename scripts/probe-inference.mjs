@@ -5,7 +5,7 @@
 //        npm run probe:inference -- --out <file>     (also writes the full JSON report; refuses to overwrite)
 //
 // Each configuration runs in its own child process, so a crashing provider cannot take down the others and its native
-// verbose log can be captured whole. Per configuration the child:
+// verbose log can be captured whole. Per configuration the child (runGateChild in inference-support.mjs):
 //   1. creates a session with ONNX Runtime's verbose logging, which prints the discovered hardware and the node placements
 //   2. runs one batch-1 inference for each probe position, on input planes encoded by the project's own encoder
 //   3. while the session is still alive, reads the Windows GPU performance counters for its own PID, so the adapter that
@@ -13,23 +13,26 @@
 // A second child per GPU configuration retries session creation with session.disable_cpu_ep_fallback = 1
 // The parent compares every output with the CPU provider's
 
-import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const MODEL_PATH = join(ROOT, 'app', 'public', 'models', 't1-256x10.onnx');
-// The validated local candidate (test/engine/lc0/reference.test.ts passes on it); it is NOT the models.json entry (ccb65b20…)
-const PINNED_SHA256 = '6b01974db0bf4f7c77ef8e00cdbe211333cf02d59c2b0f33348519254f5c4aea';
-const MANIFEST_SHA256 = 'ccb65b20eb1419e35b5dac2b83c411bd01fd1ac1a05a6c5e4ec7a44ac4c98752';
+import {
+  MANIFEST_SHA256,
+  TOLERANCE,
+  compareOutputs,
+  describePlacement,
+  gitRevision,
+  identifyAdapter,
+  parseLog,
+  parseOutArg,
+  runGateChild,
+  spawnNodeChild,
+  verifyModel,
+  writeResult,
+} from './inference-support.mjs';
+
 const CHILD_TIMEOUT_MS = 180_000;
 const MAX_DML_DEVICE_ID = 3;
-
-// lc0's cross-backend check (network_check.cc, as cited in the lc0 validation suite): |a − b| ≤ max(rel · max(|a|, |b|), abs)
-// Two official lc0 CPU backends (BLAS, Eigen) differ by at most 8.8e-6 on logits, so float32 reorderings stay well inside it
-const TOLERANCE = Object.freeze({ relative: 1e-4, absolute: 1e-5, source: 'lc0 network_check.cc cross-backend criterion' });
 
 // Positions from test/fixtures/lc0-reference.ts, chosen for mirroring, history and a full middlegame
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -39,239 +42,9 @@ const POSITIONS = Object.freeze([
   { name: 'middlegame', startFen: 'r2q1rk1/ppp2ppp/2np1n2/2b1p1B1/2B1P1b1/2NP1N2/PPP2PPP/R2Q1RK1 w - - 4 8', moves: [] },
 ]);
 
-// Windows display adapters are named by ONNX Runtime's device discovery (LUID in decimal); counters use the LUID in hex
-const RESULT_MARKER = 'PROBE_RESULT ';
+const spawnChild = (config) => spawnNodeChild(fileURLToPath(import.meta.url), ['--child', JSON.stringify(config)], { timeoutMs: CHILD_TIMEOUT_MS });
 
-const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-
-async function loadLibrary() {
-  const entry = join(ROOT, 'dist', 'index.js');
-  if (!existsSync(entry)) throw new Error('dist/index.js is missing; run `npm run build` first (npm run probe:inference does)');
-  return import(pathToFileURL(entry).href);
-}
-
-async function encodePositions() {
-  const { ChessState, encodeClassical112, positionFens, lc0PolicyIndex } = await loadLibrary();
-  return POSITIONS.map((p) => {
-    const state = ChessState.fromSnapshot({ startFen: p.startFen, moves: p.moves });
-    const planes = encodeClassical112(positionFens(state));
-    const legal = state.legalMoves().map((move) => ({ id: move.id, index: lc0PolicyIndex(move, state.sideToMove) }));
-    return { name: p.name, planes, legal };
-  });
-}
-
-// ---------------------------------------------------------------- child
-
-async function runChild(config) {
-  const out = { config, pid: process.pid, steps: {} };
-  try {
-    const { createRequire } = await import('node:module');
-    const ort = createRequire(join(ROOT, 'package.json'))('onnxruntime-node');
-    ort.env.logLevel = 'verbose';
-    out.ortVersion = ort.env.versions?.node ?? null;
-    out.supportedBackends = ort.listSupportedBackends();
-
-    const options = { executionProviders: [config.provider], logSeverityLevel: 0, logVerbosityLevel: 0 };
-    // ONNX Runtime's DirectML documentation requires sequential execution and no memory pattern
-    if (config.provider.name === 'dml') Object.assign(options, { executionMode: 'sequential', enableMemPattern: false });
-    if (config.strict) options.extra = { session: { disable_cpu_ep_fallback: '1' } };
-    out.sessionOptions = options;
-
-    let session;
-    try {
-      session = await ort.InferenceSession.create(MODEL_PATH, options);
-      out.steps.session = { ok: true };
-    } catch (error) {
-      out.steps.session = { ok: false, error: String(error?.message ?? error) };
-      return out;
-    }
-    out.io = {
-      inputs: session.inputMetadata.map((m) => ({ name: m.name, type: m.type, shape: m.shape })),
-      outputs: session.outputMetadata.map((m) => ({ name: m.name, type: m.type, shape: m.shape })),
-    };
-
-    if (!config.strict) {
-      const positions = await encodePositions();
-      out.positions = [];
-      try {
-        for (const position of positions) {
-          const feeds = { [session.inputNames[0]]: new ort.Tensor('float32', position.planes, [1, 112, 8, 8]) };
-          const result = await session.run(feeds);
-          const tensor = (name) => ({ dims: [...result[name].dims], type: result[name].type, data: Array.from(result[name].data) });
-          out.positions.push({
-            name: position.name,
-            planesSha256: sha256(Buffer.from(position.planes.buffer, position.planes.byteOffset, position.planes.byteLength)),
-            legal: position.legal,
-            policy: tensor('/output/policy'),
-            wdl: tensor('/output/wdl'),
-            mlh: tensor('/output/mlh'),
-          });
-        }
-        out.steps.inference = { ok: true };
-      } catch (error) {
-        out.steps.inference = { ok: false, error: String(error?.message ?? error) };
-      }
-      // Read while the session (and its device) is still alive
-      out.gpuCounters = readGpuCounters(process.pid);
-    }
-    await session.release();
-  } catch (error) {
-    out.steps.fatal = { ok: false, error: String(error?.stack ?? error) };
-  }
-  return out;
-}
-
-function readGpuCounters(pid) {
-  const script = [
-    `$n = 'pid_${pid}_'`,
-    "(Get-Counter -Counter '\\GPU Process Memory(*)\\Dedicated Usage','\\GPU Process Memory(*)\\Shared Usage','\\GPU Engine(*)\\Running Time' -ErrorAction SilentlyContinue).CounterSamples |",
-    '  Where-Object { $_.CookedValue -gt 0 -and $_.Path.Contains($n) } |',
-    "  ForEach-Object { $_.Path + '|' + $_.CookedValue }",
-  ].join('\n');
-  try {
-    const text = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-      encoding: 'utf8',
-      timeout: 60_000,
-    });
-    const perLuid = {};
-    for (const line of text.split(/\r?\n/)) {
-      const [path, value] = line.split('|');
-      const luid = /luid_0x[0-9a-f]+_(0x[0-9a-f]+)/i.exec(path ?? '')?.[1];
-      if (!luid || value === undefined) continue;
-      const key = /dedicated usage/i.test(path) ? 'dedicatedBytes' : /shared usage/i.test(path) ? 'sharedBytes' : 'engineRunningTime100ns';
-      const entry = (perLuid[luid.toLowerCase()] ??= { dedicatedBytes: 0, sharedBytes: 0, engineRunningTime100ns: 0 });
-      entry[key] += Number(value);
-    }
-    return { ok: true, perLuid };
-  } catch (error) {
-    return { ok: false, error: String(error?.message ?? error) };
-  }
-}
-
-// ---------------------------------------------------------------- parent
-
-function spawnChild(config) {
-  return new Promise((resolvePromise) => {
-    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--child', JSON.stringify(config)], { cwd: ROOT, windowsHide: true });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk) => (stdout += chunk));
-    child.stderr.on('data', (chunk) => (stderr += chunk));
-    const timer = setTimeout(() => child.kill(), CHILD_TIMEOUT_MS);
-    child.on('close', (code, signal) => {
-      clearTimeout(timer);
-      const line = stdout.split(/\r?\n/).find((l) => l.startsWith(RESULT_MARKER));
-      let result = null;
-      try {
-        result = line ? JSON.parse(line.slice(RESULT_MARKER.length)) : null;
-      } catch {
-        result = null;
-      }
-      resolvePromise({ config, exitCode: code, signal, result, log: stdout + '\n' + stderr });
-    });
-  });
-}
-
-function parseLog(log) {
-  const lines = log.split(/\r?\n/);
-  const devices = [];
-  for (const line of lines) {
-    const m = /Discovered OrtHardwareDevice \{vendor_id:(\w+), device_id:(\w+), vendor:([^,]*), type:(\d+), metadata: \[(.*)\]\}/.exec(line);
-    if (!m) continue;
-    const meta = Object.fromEntries([...m[5].matchAll(/(\w+)=([^,]*),/g)].map((x) => [x[1], x[2].trim()]));
-    devices.push({ vendorId: m[1], deviceId: m[2], vendor: m[3], type: ['cpu', 'gpu', 'npu'][Number(m[4])] ?? m[4], ...meta });
-  }
-  // VerifyEachNodeIsAssignedToAnEp prints "Node(s) placed on [EP]. Number of nodes: N" followed by one "  OpType (name)" line per node
-  const placements = {};
-  let current = null;
-  for (const line of lines) {
-    const header = /Node\(s\) placed on \[(\w+)\]\. Number of nodes: (\d+)/.exec(line);
-    if (header) {
-      current = header[1];
-      placements[current] = { count: Number(header[2]), nodes: [] };
-      continue;
-    }
-    const node = current && /VerifyEachNodeIsAssignedToAnEp\]\s{3,}(\S+) \((.*)\)\s*$/.exec(line);
-    if (node) placements[current].nodes.push(`${node[1]} (${node[2]})`);
-    else if (current && !/VerifyEachNodeIsAssignedToAnEp/.test(line)) current = null;
-  }
-  const grab = (re) => lines.map((l) => re.exec(l)?.[1]).filter((x) => x !== undefined);
-  return {
-    devices,
-    placements,
-    forcedCpuFallback: grab(/Force fallback to CPU execution for node: (\S+)/),
-    webgpu: {
-      adapterIndex: grab(/WebGPU EP adapter index: (.*)$/)[0] ?? null,
-      powerPreference: grab(/WebGPU EP power preference: (.*)$/)[0] ?? null,
-      dawnBackendType: grab(/WebGPU EP Dawn backend type: (.*)$/)[0] ?? null,
-    },
-    // eslint-disable-next-line no-control-regex
-    warnings: lines.filter((l) => /\[(W|E):onnxruntime/.test(l)).map((l) => l.replace(/^.*?\] /, '').replace(/\u001b\[[0-9;]*m/g, '')).slice(0, 20),
-  };
-}
-
-// Engine running time is the evidence that an adapter executed work for this process; memory alone can come from enumeration
-function identifyAdapter(counters, devices) {
-  if (!counters?.ok) return { status: 'unverified', reason: `GPU counters unavailable: ${counters?.error ?? 'not read'}` };
-  const byLuid = Object.fromEntries(
-    devices.filter((d) => d.LUID).map((d) => ['0x' + Number(d.LUID).toString(16).padStart(8, '0'), d.Description]),
-  );
-  const rows = Object.entries(counters.perLuid).map(([luid, c]) => ({
-    luid,
-    adapter: byLuid[luid] ?? `unknown LUID ${luid}`,
-    engineRunningTimeMs: c.engineRunningTime100ns / 1e4,
-    dedicatedMiB: c.dedicatedBytes / 2 ** 20,
-    sharedMiB: c.sharedBytes / 2 ** 20,
-  }));
-  const active = rows.filter((r) => r.engineRunningTimeMs > 0);
-  if (active.length === 1) return { status: 'identified', adapter: active[0].adapter, evidence: rows };
-  if (active.length === 0) return { status: 'no-gpu-work', adapter: null, evidence: rows };
-  // Several adapters can show activity (e.g. Dawn initializes every adapter); report the dominant one and its share, not a guess
-  const total = active.reduce((sum, r) => sum + r.engineRunningTimeMs, 0);
-  const top = active.reduce((a, b) => (b.engineRunningTimeMs > a.engineRunningTimeMs ? b : a));
-  return { status: 'multiple', adapter: active.map((r) => r.adapter), dominant: top.adapter, dominantShare: top.engineRunningTimeMs / total, evidence: rows };
-}
-
-function compare(reference, candidate) {
-  const result = {};
-  for (const head of ['policy', 'wdl', 'mlh']) {
-    let maxAbs = 0;
-    let maxRel = 0;
-    let violations = 0;
-    let count = 0;
-    let finite = true;
-    for (const [p, position] of candidate.positions.entries()) {
-      const a = reference.positions[p][head].data;
-      const b = position[head].data;
-      for (let i = 0; i < a.length; i++) {
-        if (!Number.isFinite(b[i])) finite = false;
-        const diff = Math.abs(a[i] - b[i]);
-        const scale = Math.max(Math.abs(a[i]), Math.abs(b[i]));
-        maxAbs = Math.max(maxAbs, diff);
-        if (scale > 0) maxRel = Math.max(maxRel, diff / scale);
-        if (diff > Math.max(TOLERANCE.relative * scale, TOLERANCE.absolute)) violations++;
-        count++;
-      }
-    }
-    result[head] = { values: count, maxAbs, maxRel, violations, finite };
-  }
-  // Best legal move by raw logit, per position
-  result.bestMoveAgreement = candidate.positions.map((position, p) => {
-    const best = (logits) => position.legal.reduce((x, y) => (logits[y.index] > logits[x.index] ? y : x)).id;
-    return best(reference.positions[p].policy.data) === best(position.policy.data);
-  });
-  result.pass = ['policy', 'wdl', 'mlh'].every((h) => result[h].violations === 0 && result[h].finite) && result.bestMoveAgreement.every(Boolean);
-  return result;
-}
-
-function gitRevision() {
-  try {
-    const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
-    return { head: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain', '--untracked-files=normal') !== '' };
-  } catch (error) {
-    return { error: String(error?.message ?? error) };
-  }
-}
+const rowsOf = (result) => result.positions.map((p) => ({ policy: p.policy.data, wdl: p.wdl.data, mlh: p.mlh.data, legal: p.legal }));
 
 function finiteAndShaped(result) {
   if (!result?.positions?.length) return false;
@@ -285,22 +58,16 @@ function finiteAndShaped(result) {
 }
 
 async function main() {
-  const outIndex = process.argv.indexOf('--out');
-  const outPath = outIndex > 0 ? resolve(process.argv[outIndex + 1] ?? '') : null;
-  if (outPath && existsSync(outPath)) throw new Error(`Refusing to overwrite ${outPath}`);
-
-  if (!existsSync(MODEL_PATH)) throw new Error(`Model not found at ${MODEL_PATH}`);
-  const bytes = readFileSync(MODEL_PATH);
-  const modelSha256 = sha256(bytes);
-  if (modelSha256 !== PINNED_SHA256) throw new Error(`Model sha256 ${modelSha256} is not the pinned candidate ${PINNED_SHA256}`);
-  console.log(`Model ${MODEL_PATH}\n  sha256 ${modelSha256} (pinned candidate; manifest expects ${MANIFEST_SHA256.slice(0, 12)}…), ${bytes.length} bytes`);
+  const outPath = parseOutArg(process.argv);
+  const model = verifyModel();
+  console.log(`Model ${model.path}\n  sha256 ${model.sha256} (pinned candidate; manifest expects ${MANIFEST_SHA256.slice(0, 12)}…), ${model.bytes} bytes`);
 
   const runs = [];
   const run = async (label, config) => {
     process.stdout.write(`Probing ${label} … `);
     const outcome = await spawnChild(config);
     const parsed = parseLog(outcome.log);
-    runs.push({ label, ...outcome, parsed, log: undefined });
+    runs.push({ label, config, ...outcome, parsed, log: undefined });
     console.log(outcome.result?.steps?.session?.ok ? 'session ok' : `session failed (exit ${outcome.exitCode}${outcome.signal ? `, ${outcome.signal}` : ''})`);
     return runs.at(-1);
   };
@@ -310,7 +77,7 @@ async function main() {
   for (let id = 0; id <= MAX_DML_DEVICE_ID; id++) {
     const r = await run(`dml deviceId ${id}`, { provider: { name: 'dml', deviceId: id } });
     dml.push(r);
-    if (!r.result?.steps?.session?.ok) break; // device ids are dense; the first invalid id ends the enumeration
+    if (!r.result?.steps?.session?.ok) break; // assumes dense device ids: the first invalid id ends the enumeration
   }
   const webgpu = await run('webgpu', { provider: { name: 'webgpu' } });
 
@@ -322,35 +89,22 @@ async function main() {
 
   const reference = cpu.result;
   const rows = runs.map((r) => {
-    const ok = r.result?.steps;
-    const inference = ok?.inference?.ok ?? false;
-    const requested = { cpu: 'CPUExecutionProvider', dml: 'DmlExecutionProvider', webgpu: 'WebGpuExecutionProvider' }[r.config.provider.name];
-    const onCpu = r.config.provider.name === 'cpu' ? [] : r.parsed.placements.CPUExecutionProvider?.nodes ?? [];
+    const steps = r.result?.steps;
+    const inference = steps?.inference?.ok ?? false;
     return {
       label: r.label,
       exitCode: r.exitCode,
-      session: ok?.session ?? null,
-      inference: ok?.inference ?? null,
+      session: steps?.session ?? null,
+      inference: steps?.inference ?? null,
       io: r.result?.io ?? null,
       finiteAndShaped: finiteAndShaped(r.result),
       planesSha256: r.result?.positions?.map((p) => p.planesSha256) ?? null,
-      placement:
-        r.config.provider.name === 'cpu'
-          ? { status: 'not logged: ONNX Runtime prints no placement list for a CPU-only session, so CPU placement is implied, not observed' }
-          : Object.keys(r.parsed.placements).length === 0
-            ? { status: 'unverified', reason: 'no node placement lines in the verbose log' }
-            : {
-                status: onCpu.length === 0 ? 'all nodes on the requested provider' : 'partial CPU fallback',
-                requested,
-                counts: Object.fromEntries(Object.entries(r.parsed.placements).map(([ep, v]) => [ep, v.count])),
-                cpuNodes: onCpu,
-                forcedCpuFallbackLogged: r.parsed.forcedCpuFallback,
-              },
+      placement: { ...describePlacement(r.config.provider.name, r.parsed.placements), forcedCpuFallbackLogged: r.parsed.forcedCpuFallback },
       strictNoCpuFallback: strict[r.label] ?? null,
       adapter: r.config.provider.name === 'cpu' ? { status: 'cpu' } : identifyAdapter(r.result?.gpuCounters, r.parsed.devices),
       webgpu: r.config.provider.name === 'webgpu' ? r.parsed.webgpu : undefined,
       warnings: r.parsed.warnings,
-      comparisonToCpu: r === cpu || !inference || !reference?.positions ? null : compare(reference, r.result),
+      comparisonToCpu: r === cpu || !inference || !reference?.positions ? null : compareOutputs(rowsOf(reference), rowsOf(r.result)),
     };
   });
 
@@ -359,7 +113,7 @@ async function main() {
     stamp: new Date().toISOString(),
     host: { node: process.version, platform: `${process.platform}-${process.arch}` },
     ortSupportedBackends: cpu.result?.supportedBackends ?? null,
-    model: { path: MODEL_PATH, sha256: modelSha256, bytes: bytes.length, manifestSha256: MANIFEST_SHA256, matchesManifest: modelSha256 === MANIFEST_SHA256 },
+    model,
     positions: POSITIONS.map((p) => p.name),
     tolerance: TOLERANCE,
     discoveredDevices: cpu.parsed.devices,
@@ -391,7 +145,7 @@ async function main() {
     if (r.webgpu) console.log(`    webgpu: adapter index ${r.webgpu.adapterIndex}, power preference ${r.webgpu.powerPreference}, Dawn backend type ${r.webgpu.dawnBackendType}`);
     if (cmp) {
       const fmt = (h) => `${h} maxAbs ${cmp[h].maxAbs.toExponential(2)} maxRel ${cmp[h].maxRel.toExponential(2)} violations ${cmp[h].violations}/${cmp[h].values}`;
-      console.log(`    vs CPU: ${fmt('policy')}; ${fmt('wdl')}; ${fmt('mlh')}; best move agrees ${cmp.bestMoveAgreement.join('/')}; ${cmp.pass ? 'PASS' : 'FAIL'}`);
+      console.log(`    vs CPU: ${fmt('policy')}; ${fmt('wdl')}; ${fmt('mlh')}; best move agrees ${cmp.bestMoveAgreement.agree}/${cmp.bestMoveAgreement.rows}; ${cmp.pass ? 'PASS' : 'FAIL'}`);
     }
     if (!r.session?.ok && r.session?.error) console.log(`    error: ${r.session.error.slice(0, 300)}`);
     if (r.inference && !r.inference.ok) console.log(`    inference error: ${r.inference.error.slice(0, 300)}`);
@@ -404,9 +158,7 @@ async function main() {
 }
 
 if (process.argv[2] === '--child') {
-  const config = JSON.parse(process.argv[3]);
-  const result = await runChild(config);
-  process.stdout.write('\n' + RESULT_MARKER + JSON.stringify(result) + '\n');
+  writeResult(await runGateChild(JSON.parse(process.argv[3]), POSITIONS));
 } else {
   try {
     await main();
