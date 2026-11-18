@@ -35,14 +35,16 @@ Median of the 3 run medians of `await session.run(feeds)`, ± half the min–max
 
 ## DirectML batch-order artifact
 
-A DirectML session is fast only for the first batch size it runs. In the diagnostic (median of 3 repeats, ms):
+A DirectML session is fast only for the first batch size it runs. In the diagnostic (median of 3 repeat medians, with the fastest–slowest repeat median in parentheses, ms):
 
 | Variant | B = 1 | B = 2 | B = 4 | B = 16 |
 |---|---|---|---|---|
-| One session, batch sizes ascending | **5.06** | 39.51 | 47.04 | 57.08 |
-| One session, batch sizes descending | 47.97 | 47.77 | 45.32 | **7.40** |
-| Fresh process and session per batch size | 4.53 | 4.98 | 5.39 | 7.95 |
-| Fresh per batch size + `freeDimensionOverrides { batch: B }` | 4.96 | 5.88 | 5.09 | 8.09 |
+| One session, batch sizes ascending | **5.06** (4.75–5.09) | 39.51 (38.22–39.51) | 47.04 (46.58–54.46) | 57.08 (42.37–57.71) |
+| One session, batch sizes descending | 47.97 (45.04–59.68) | 47.77 (47.55–55.75) | 45.32 (43.41–48.10) | **7.40** (7.19–8.01) |
+| Fresh process and session per batch size | 4.53 (4.43–5.81) | 4.98 (4.61–5.84) | 5.39 (4.88–5.50) | 7.95 (7.28–8.13) |
+| Fresh per batch size + `freeDimensionOverrides { batch: B }` | 4.96 (4.48–5.12) | 5.88 (4.64–5.90) | 5.09 (5.06–5.74) | 8.09 (7.90–8.20) |
+
+The ranges do not overlap: every reused-session repeat after the session's first batch size (38.22 ms or slower) is far slower than every fresh-session repeat (8.13 ms or faster).
 
 The original single-run report used one session per configuration with ascending batch sizes, so its DirectML B ≥ 2 values measured this effect, not the provider's throughput. `freeDimensionOverrides` has no observable effect through onnxruntime-node: the session input shape stays `["batch", 112, 8, 8]` and all 12 runs at a different batch size were accepted.
 
@@ -57,7 +59,15 @@ Presentation figures (16:9, PNG at 2400 × 1350 and SVG) in `figures/`, drawn by
 | ![DirectML session reuse](figures/dml-session-reuse.png) `figures/dml-session-reuse.{png,svg}` | DirectML NVIDIA at B = 1, 2, 4, 16: one reused session with the smallest batch first, one with the largest first, and a fresh session per batch size | `MILESTONE2_INFERENCE_DML_DIAGNOSTIC_2026-11-17.json` |
 | ![PUCT selection](figures/puct-selection.png) `figures/puct-selection.{png,svg}` | WebGPU PUCT **tree selection** (not inference) on the NVIDIA GPU vs the reference and lean CPU baselines, workloads W1 and W2, B = 1–65,536 | PR #5's `MILESTONE2_GPU_SELECT_BENCH_AC.json` at commit 40ffeaf |
 
-Points are medians: the median of 3 run medians for inference, the median of 3 repeat medians for the diagnostic, and the median of a single AC-verified run for PUCT selection. On the inference and diagnostic charts, black capped whiskers drawn above the marks span the fastest and slowest run median. Many inference ranges are shorter than the marker itself. The PUCT report stores medians only, so its chart has no whiskers. Nothing is interpolated or extrapolated; lines only connect measured batch sizes.
+Points and bars are medians: the median of 3 independent run medians for inference, the median of 3 repeat medians for the diagnostic, and the median of a single AC-verified run for PUCT selection. The figures draw no error bars, but the measurements do vary:
+
+- **Inference:** the run-to-run spread of each cell is in the corrected-results table above (± half the min–max range of the run medians), and the min and max run medians are in the JSON report and in `figures/inference-plotted-values.json`. Most spreads are a few percent; the largest among the plotted configurations is ±13% (DirectML NVIDIA, B = 1).
+- **DirectML diagnostic:** the full repeat ranges are in the batch-order table above. They don't overlap between reused and fresh sessions, so the medians alone do not overstate the effect. The plotting script refuses to draw the chart if they ever overlap.
+- **PUCT selection:** the PR #5 report stores one run's medians only, so no range is available.
+
+Nothing is interpolated or extrapolated; lines only connect measured batch sizes. Inference positions/s = 1000 · B / median time per batch; PUCT selections/s = 1000 · B / median time per call.
+
+PUCT chart series: **WebGPU selection, end to end** is one whole production `GpuSelector.select` call on a GPU-resident snapshot, excluding snapshot serialization and upload (dawn.node WebGPU in Node). **CPU reference loop (Stage 1)** is `selectPuctAction` with per-call validation. **Lean CPU baseline** is a validation-free loop with precomputed tables. Each point is the median of 50 (B ≤ 256), 30 (B = 4,096) or 15 (B = 65,536) repetitions, and every GPU selection matched the CPU reference exactly.
 
 What the figures do **not** show:
 - The original single-run report (`MILESTONE2_INFERENCE_BENCH_2026-11-17.json`) is superseded and is not plotted. Its DirectML B ≥ 2 values are batch-order artifacts, and its "WebGPU fastest at 1,955 positions/s" headline no longer holds.

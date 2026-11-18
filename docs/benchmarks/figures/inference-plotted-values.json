@@ -1,5 +1,5 @@
 {
-  "note": "Every value drawn in inference-throughput, inference-latency and dml-session-reuse, copied from the source reports",
+  "note": "Every value drawn in inference-throughput, inference-latency and dml-session-reuse, copied from the source reports. Only the medians are drawn; the run and repeat ranges are recorded here for reference and are not plotted",
   "sources": {
     "docs/benchmarks/MILESTONE2_INFERENCE_BENCH_REPEATED_2026-11-17.json": {
       "sha256LfNormalized": "8709428d026f3347cd80d37bb23c48b9535282c595b17ec4777ed41b655b1662"

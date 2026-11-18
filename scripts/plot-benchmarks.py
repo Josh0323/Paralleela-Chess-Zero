@@ -233,12 +233,12 @@ LEFT = 0.095
 
 def new_figure(title: str, subtitle: str, footer: str, panels: int = 1, top: float = 0.80):
     fig, axes = plt.subplots(1, panels, figsize=FIG_SIZE, dpi=DPI, sharey=panels > 1)
-    wrapped = "\n".join(textwrap.fill(par, width=138) for par in footer.split("\n"))
+    wrapped = "\n".join(textwrap.fill(par, width=118) for par in footer.split("\n"))
     lines = wrapped.count("\n") + 1  # the plot area starts above the footer and the x-axis label band
-    fig.subplots_adjust(left=LEFT, right=0.82 if panels == 1 else 0.97, top=top, bottom=0.135 + 0.026 * lines, wspace=0.08)
+    fig.subplots_adjust(left=LEFT, right=0.82 if panels == 1 else 0.97, top=top, bottom=0.135 + 0.030 * lines, wspace=0.08)
     fig.text(LEFT, 0.935, title, fontsize=21, fontweight="bold", color=INK, ha="left", va="baseline")
     fig.text(LEFT, 0.885, subtitle, fontsize=13, color=INK_2, ha="left", va="baseline")
-    fig.text(LEFT, 0.018, wrapped, fontsize=10.5, color=MUTED, ha="left", va="bottom", linespacing=1.45)
+    fig.text(LEFT, 0.018, wrapped, fontsize=12, color=INK_2, ha="left", va="bottom", linespacing=1.4)
     for ax in axes if panels > 1 else [axes]:
         style_axes(ax)
     return fig, axes
@@ -261,18 +261,10 @@ def batch_axis(ax, batches: list[int], label: str = "Batch size (positions per c
     ax.set_xlabel(label, labelpad=10)
 
 
-def range_whiskers(ax, xs, centres, lows, highs, zorder: float) -> None:
-    """Capped dark whiskers from min(lows, highs) to max(lows, highs), drawn above the marks so short ranges stay visible"""
-    bottom = [c - min(lo, hi) for c, lo, hi in zip(centres, lows, highs)]
-    top = [max(lo, hi) - c for c, lo, hi in zip(centres, lows, highs)]
-    ax.errorbar(xs, centres, yerr=[bottom, top], fmt="none", ecolor=INK, elinewidth=1.4, capsize=5, capthick=1.4, zorder=zorder)
-
-
-def line(ax, xs, ys, colour, label, lows=None, highs=None, z: float = 0) -> None:
+def line(ax, xs, ys, colour, label, z: float = 0) -> None:
+    """Medians only; run/repeat ranges stay in the reports, the values manifest and docs/benchmarks/README.md"""
     ax.plot(xs, ys, color=colour, linewidth=2.4, solid_joinstyle="round", solid_capstyle="round", zorder=3 + z, label=label)
     ax.plot(xs, ys, linestyle="none", marker="o", markersize=8.5, markerfacecolor=colour, markeredgecolor=SURFACE, markeredgewidth=2, zorder=4 + z)
-    if lows is not None:
-        range_whiskers(ax, xs, ys, lows, highs, zorder=6 + z)
 
 
 def end_label(ax, x, y, text) -> None:
@@ -294,10 +286,8 @@ def save(fig, out_dir: Path, name: str) -> list[str]:
 
 
 SOURCE_NOTE_INFERENCE = (
-    "Points: median of 3 independent run medians. Black capped whiskers: fastest to slowest run median (often shorter than the marker). "
-    "Positions/s = batch size ÷ median time per batch. Fresh process and session per batch size; "
-    "2 shape ops stay on CPU for both GPU providers. Node only (onnxruntime-node): not the browser app, not custom WGSL layers. "
-    "Balanced power plan, AC power, GPU clocks not pinned.\n"
+    "Points: median of 3 independent run medians. Run-to-run ranges are in the JSON report and docs/benchmarks/README.md.\n"
+    "ONNX Runtime in Node (onnxruntime-node): not browser inference, not custom WGSL kernels.\n"
     f"Source: {INFERENCE_REPORT}"
 )
 SUBTITLE_INFERENCE = "lc0 T1-256x10 ONNX model · ONNX Runtime 1.31.1 in Node · one laptop"
@@ -320,11 +310,10 @@ def chart_throughput(series: dict, out_dir: Path) -> list[str]:
     for rid, name, colour in BACKENDS:
         pts = series[rid]
         xs = [p["batch"] for p in pts]
-        line(ax, xs, [p["positionsPerSecond"] for p in pts], colour, name,
-             [p["positionsPerSecondSlowestRun"] for p in pts], [p["positionsPerSecondFastestRun"] for p in pts])
+        line(ax, xs, [p["positionsPerSecond"] for p in pts], colour, name)
         end_label(ax, xs[-1], pts[-1]["positionsPerSecond"], fmt_rate(pts[-1]["positionsPerSecond"]))
     batch_axis(ax, batches)
-    top = max(p["positionsPerSecondFastestRun"] for pts in series.values() for p in pts)
+    top = max(p["positionsPerSecond"] for pts in series.values() for p in pts)
     step = 500
     ax.set_ylim(0, (int(top // step) + 1) * step)
     ax.yaxis.set_major_locator(FixedLocator(list(range(0, int(ax.get_ylim()[1]) + 1, step))))
@@ -340,14 +329,13 @@ def chart_latency(series: dict, out_dir: Path) -> list[str]:
     for rid, name, colour in BACKENDS:
         pts = series[rid]
         xs = [p["batch"] for p in pts]
-        line(ax, xs, [p["medianOfRunMediansMs"] for p in pts], colour, name,
-             [p["minRunMedianMs"] for p in pts], [p["maxRunMedianMs"] for p in pts])
+        line(ax, xs, [p["medianOfRunMediansMs"] for p in pts], colour, name)
         end_label(ax, xs[-1], pts[-1]["medianOfRunMediansMs"], fmt_ms(pts[-1]["medianOfRunMediansMs"]))
     batch_axis(ax, batches)
     ax.set_yscale("log")
     ticks = [2, 5, 10, 20, 50, 100, 200, 500, 1000]
-    lo = min(p["minRunMedianMs"] for pts in series.values() for p in pts)
-    hi = max(p["maxRunMedianMs"] for pts in series.values() for p in pts)
+    lo = min(p["medianOfRunMediansMs"] for pts in series.values() for p in pts)
+    hi = max(p["medianOfRunMediansMs"] for pts in series.values() for p in pts)
     ax.set_ylim(lo / 1.4, hi * 1.4)
     ax.yaxis.set_major_locator(FixedLocator([t for t in ticks if lo / 1.4 <= t <= hi * 1.4]))
     ax.yaxis.set_minor_locator(NullLocator())
@@ -365,9 +353,12 @@ def chart_dml(series: dict, out_dir: Path) -> list[str]:
         f"{max(p['medianOfRepeatMediansMs'] for p in reused):.1f} ms · fresh session: "
         f"{min(p['medianOfRepeatMediansMs'] for p in fresh):.1f}–{max(p['medianOfRepeatMediansMs'] for p in fresh):.1f} ms"
     )
+    reused_lo = min(p["minRepeatMedianMs"] for p in reused)
+    fresh_hi = max(p["maxRepeatMedianMs"] for p in fresh)
+    check(reused_lo > fresh_hi, "reused- and fresh-session repeat ranges overlap; medians alone would overstate the effect")
     footer = (
-        "Bars: median of 3 repeats per variant. Black capped whiskers: fastest to slowest repeat median. A reused DirectML session is fast only for the "
-        "first batch size it runs. freeDimensionOverrides (not shown) had no observable effect. Node onnxruntime-node 1.31.1.\n"
+        f"Bars: median of 3 repeat medians. Repeat ranges never overlap (fresh ≤ {fresh_hi:.1f} ms; reused after first size ≥ {reused_lo:.1f} ms).\n"
+        "Full ranges: docs/benchmarks/README.md. ONNX Runtime in Node (onnxruntime-node), not browser inference.\n"
         f"Source: {DIAGNOSTIC_REPORT}"
     )
     fig, ax = new_figure("DirectML session reuse distorts batch timings", subtitle, footer)
@@ -380,18 +371,16 @@ def chart_dml(series: dict, out_dir: Path) -> list[str]:
         xs = [i + off for i in range(len(pts))]
         meds = [p["medianOfRepeatMediansMs"] for p in pts]
         ax.bar(xs, meds, width=width, color=colour, label=name, zorder=3, linewidth=0)
-        range_whiskers(ax, xs, meds, [p["minRepeatMedianMs"] for p in pts], [p["maxRepeatMedianMs"] for p in pts], zorder=4)
         if vid in DIAG_FIRST:
             i = batches.index(DIAG_FIRST[vid])
-            top = max(meds[i], pts[i]["maxRepeatMedianMs"])
-            ax.annotate(f"first in\nsession\n{meds[i]:.1f} ms", (xs[i], top), xytext=(0, 8), textcoords="offset points",
+            ax.annotate(f"first in\nsession\n{meds[i]:.1f} ms", (xs[i], meds[i]), xytext=(0, 8), textcoords="offset points",
                         ha="center", va="bottom", fontsize=11.5, color=INK, linespacing=1.15)
     ax.set_xticks(range(len(batches)))
     ax.set_xticklabels([f"B = {b}" for b in batches])
     ax.set_xlim(-0.6, len(batches) - 0.4)
     ax.set_xlabel("Batch size measured", labelpad=10)
-    hi = max(p["maxRepeatMedianMs"] for pts in series.values() for p in pts)
-    ax.set_ylim(0, (int(hi // 10) + 3) * 10)  # headroom so the legend clears the tallest whisker
+    hi = max(p["medianOfRepeatMediansMs"] for pts in series.values() for p in pts)
+    ax.set_ylim(0, (int(hi // 10) + 3) * 10)  # headroom so the legend clears the tallest bar
     ax.yaxis.set_major_locator(FixedLocator(list(range(0, int(ax.get_ylim()[1]) + 1, 10))))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.0f} ms"))
     ax.set_ylabel("Median time per batch (lower is better)", labelpad=10)
@@ -401,14 +390,13 @@ def chart_dml(series: dict, out_dir: Path) -> list[str]:
 
 def chart_puct(puct: dict, where: str, out_dir: Path) -> list[str]:
     footer = (
-        "One PUCT selection step on immutable tree snapshots (selection only: not MCTS, not neural-network inference). Selections/s = batch "
-        "size ÷ median time per call. WebGPU end to end: production GpuSelector.select on a GPU-resident snapshot, excluding snapshot "
-        "serialization and upload. CPU reference: Stage 1 selectPuctAction with per-call validation. Lean CPU: validation-free loop with "
-        "precomputed tables. Single AC-verified run (the report stores medians only, so no whiskers): median of 50 (B ≤ 256), 30 (B = 4,096) "
-        "or 15 (B = 65,536) repetitions; every GPU selection matched the CPU reference exactly. dawn.node WebGPU in Node.\n"
+        "Points: medians of one AC-verified run; no repeat ranges recorded. All GPU selections matched the CPU reference.\n"
+        "WebGPU end to end: one whole GpuSelector.select call; excludes snapshot serialization and upload.\n"
+        "Baseline definitions: docs/benchmarks/README.md.\n"
         f"Source: PR #5 report {where}"
     )
-    fig, axes = new_figure("WebGPU PUCT tree selection throughput", "One selection step on the NVIDIA RTX 5060 Laptop GPU vs two CPU baselines · two workloads",
+    fig, axes = new_figure("WebGPU PUCT tree selection throughput",
+                           "Tree selection only, not full MCTS or network inference · NVIDIA RTX 5060 Laptop GPU vs two CPU baselines",
                            footer, panels=2, top=0.72)
     all_rates = []
     for ax, w in zip(axes, puct["workloads"]):
@@ -451,7 +439,8 @@ def generate(out_dir: Path) -> list[str]:
     inf, diag = inference_series(inference), diagnostic_series(diagnostic)
     written = chart_throughput(inf, out_dir) + chart_latency(inf, out_dir) + chart_dml(diag, out_dir)
     written.append(write_json(out_dir / "inference-plotted-values.json", {
-        "note": "Every value drawn in inference-throughput, inference-latency and dml-session-reuse, copied from the source reports",
+        "note": "Every value drawn in inference-throughput, inference-latency and dml-session-reuse, copied from the source reports. "
+                "Only the medians are drawn; the run and repeat ranges are recorded here for reference and are not plotted",
         "sources": {
             INFERENCE_REPORT: {"sha256LfNormalized": inference_sha},
             DIAGNOSTIC_REPORT: {"sha256LfNormalized": diagnostic_sha},
