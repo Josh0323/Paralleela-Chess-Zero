@@ -63,6 +63,7 @@ What the figures do **not** show:
 - The original single-run report (`MILESTONE2_INFERENCE_BENCH_2026-11-17.json`) is superseded and is not plotted. Its DirectML B ≥ 2 values are batch-order artifacts, and its "WebGPU fastest at 1,955 positions/s" headline no longer holds.
 - No browser (onnxruntime-web) inference and no custom WGSL neural-network layers were measured. The inference charts are ONNX Runtime in Node.
 - The PUCT chart is a separate workload: one PUCT selection step on tree snapshots, not MCTS and not neural-network inference. Its numbers come from PR #5 and aren't comparable with the inference charts.
+- **B means different things on the two kinds of chart.** On the inference charts, B is the number of positions in one `session.run` call: B full lc0 network evaluations. On the PUCT chart, B is the number of independent selection requests in one call, each choosing the best outgoing edge of one node in an immutable snapshot. No network runs. A given B therefore stands for a different amount and kind of work on each chart. Neither kind of chart measures end-to-end MCTS throughput (selection, expansion, evaluation and backup together, in nodes per second). "End to end" in the PUCT legend means one whole `GpuSelector.select` call, not a full search.
 
 To reproduce, run from the repository root with Python 3.11 or later:
 
