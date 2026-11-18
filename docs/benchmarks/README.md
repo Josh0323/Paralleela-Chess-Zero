@@ -76,6 +76,29 @@ The ranges do not overlap: every reused-session repeat after the session's first
 
 The original single-run report used one session per configuration with ascending batch sizes, so its DirectML B ≥ 2 values measured this effect, not the provider's throughput. `freeDimensionOverrides` has no observable effect through onnxruntime-node: the session input shape stays `["batch", 112, 8, 8]` and all 12 runs at a different batch size were accepted.
 
+### Disclosed conditions and limitations
+
+- **Model:** the validated local candidate `app/public/models/t1-256x10.onnx`, sha256 `6b01974db0bf4f7c77ef8e00cdbe211333cf02d59c2b0f33348519254f5c4aea` (80,896,290 bytes). It passes `test/engine/lc0/reference.test.ts` but is **not** the `models.json` entry (`ccb65b20…`, 80,896,300 bytes).
+- **Node, not browser:** onnxruntime-node CPU, DirectML and WebGPU providers. The app runs onnxruntime-web (wasm with at most 4 threads, and browser WebGPU), which was not measured. Node WebGPU picks the adapter automatically (high-performance, always the NVIDIA GPU here), so there is no Node WebGPU Intel configuration.
+- **Two CPU-placed shape operators:** both GPU providers keep `Slice (/attn_body/batch)` and `Concat (/attn_body/pos_encoding_shape)` on ONNX Runtime's CPU provider. GPU timings include them, and no configuration is fully GPU-resident. Strict no-CPU-fallback mode refuses both GPU providers because of these nodes.
+- **Power and clocks:** Windows Balanced power plan, AC power verified before and after every timing process (battery at 100%). GPU clocks were **not pinned**. NVIDIA clocks were sampled every 250 ms (`gpuClocks` in each process record); the per-process median SM clock ranged from about 180 to 1,800 MHz, because the GPU idles between short runs. Intel GPU clocks were not recorded.
+- **Scope:** 3 runs on one laptop (Intel Core Ultra 9 275HX, NVIDIA GeForce RTX 5060 Laptop GPU with driver 32.0.15.9608, Intel Graphics with driver 32.0.101.8860, Windows 11 26200, Node 24.22.3). Spread is run-to-run, not machine-to-machine.
+- **Sanitized model path:** before publication, `model.path` in all three reports was changed from the local absolute path to the repository-relative `app/public/models/t1-256x10.onnx`. That is the only edit to runner output: the model sha256, script hashes, raw samples, statistics, checks and all other metadata are as generated. Later runner versions record the relative path themselves.
+
+### Provenance
+
+Each report records the git revision and the sha256 of `scripts/bench-inference.mjs`, `scripts/inference-support.mjs`, `scripts/probe-inference.mjs`, `package.json` and `package-lock.json` as they were on disk when it ran. The two repeated/diagnostic reports ran from uncommitted scripts on top of the commit recorded as `git.head` 4fb214d (`git.dirty` is true). That was its local ID before the history was rewritten for publication to sanitize `model.path`; it is now **bc19ec1**, whose files differ from the original 4fb214d only in the sanitized path line of the original report. Those exact scripts were then committed unchanged as **727a9a9**, and the reports as **61bae0b**. Commit 764219c changed the scripts afterwards (a diagnostic label and the recorded model path), so the current scripts no longer match the recorded hashes.
+
+To verify, hash the committed bytes rather than a working copy: Git's `core.autocrlf` rewrites line endings on Windows checkouts.
+
+```sh
+git show 727a9a9:scripts/bench-inference.mjs   | sha256sum   # 179bb5d7… (recorded)
+git show 727a9a9:scripts/inference-support.mjs | sha256sum   # 748ad736… (recorded)
+git show 727a9a9:scripts/probe-inference.mjs   | sha256sum   # 95c288c5… (recorded)
+```
+
+`package.json` and `package-lock.json` were recorded as CRLF working-copy bytes (1768bd1b…, b9b1ec6a…). `git show 727a9a9:package.json | sed 's/$/\r/' | sha256sum` reproduces them.
+
 ## Figures
 
 Presentation figures (16:9, PNG at 2400 × 1350 and SVG) in `figures/`, drawn by `scripts/plot-benchmarks.py` only from the committed reports. Every plotted value is also written to a manifest beside the figures (`figures/inference-plotted-values.json`, `figures/puct-plotted-values.json`), together with the sha256 of each source report. Each figure's footer states only how its points are aggregated, its scope and its source; the methodology below and above is not repeated on the figures. "NVIDIA GPU" in the legends is the RTX 5060 Laptop GPU, and the CPU is the Core Ultra 9 275HX (see **Scope** below).
@@ -113,26 +136,3 @@ python scripts/plot-benchmarks.py --check   # regenerates in a temporary folder 
 
 - **Determinism:** the output is byte-identical between runs with the pinned matplotlib version. No timestamps or tool versions are embedded, text is drawn as paths, and the font is matplotlib's bundled DejaVu Sans.
 - **Where the PUCT data comes from:** the PUCT chart reads `docs/benchmarks/MILESTONE2_GPU_SELECT_BENCH_AC.json` if it is present (after PR #5 merges), otherwise `git show 40ffeaf:<that path>`. The script refuses the file unless its sha256 matches PR #5's committed report. If neither source is available, for example when PR #5's branch hasn't been fetched, it skips that chart with a message.
-
-### Disclosed conditions and limitations
-
-- **Model:** the validated local candidate `app/public/models/t1-256x10.onnx`, sha256 `6b01974db0bf4f7c77ef8e00cdbe211333cf02d59c2b0f33348519254f5c4aea` (80,896,290 bytes). It passes `test/engine/lc0/reference.test.ts` but is **not** the `models.json` entry (`ccb65b20…`, 80,896,300 bytes).
-- **Node, not browser:** onnxruntime-node CPU, DirectML and WebGPU providers. The app runs onnxruntime-web (wasm with at most 4 threads, and browser WebGPU), which was not measured. Node WebGPU picks the adapter automatically (high-performance, always the NVIDIA GPU here), so there is no Node WebGPU Intel configuration.
-- **Two CPU-placed shape operators:** both GPU providers keep `Slice (/attn_body/batch)` and `Concat (/attn_body/pos_encoding_shape)` on ONNX Runtime's CPU provider. GPU timings include them, and no configuration is fully GPU-resident. Strict no-CPU-fallback mode refuses both GPU providers because of these nodes.
-- **Power and clocks:** Windows Balanced power plan, AC power verified before and after every timing process (battery at 100%). GPU clocks were **not pinned**. NVIDIA clocks were sampled every 250 ms (`gpuClocks` in each process record); the per-process median SM clock ranged from about 180 to 1,800 MHz, because the GPU idles between short runs. Intel GPU clocks were not recorded.
-- **Scope:** 3 runs on one laptop (Intel Core Ultra 9 275HX, NVIDIA GeForce RTX 5060 Laptop GPU with driver 32.0.15.9608, Intel Graphics with driver 32.0.101.8860, Windows 11 26200, Node 24.22.3). Spread is run-to-run, not machine-to-machine.
-- **Sanitized model path:** before publication, `model.path` in all three reports was changed from the local absolute path to the repository-relative `app/public/models/t1-256x10.onnx`. That is the only edit to runner output: the model sha256, script hashes, raw samples, statistics, checks and all other metadata are as generated. Later runner versions record the relative path themselves.
-
-### Provenance
-
-Each report records the git revision and the sha256 of `scripts/bench-inference.mjs`, `scripts/inference-support.mjs`, `scripts/probe-inference.mjs`, `package.json` and `package-lock.json` as they were on disk when it ran. The two repeated/diagnostic reports ran from uncommitted scripts on top of the commit recorded as `git.head` 4fb214d (`git.dirty` is true). That was its local ID before the history was rewritten for publication to sanitize `model.path`; it is now **bc19ec1**, whose files differ from the original 4fb214d only in the sanitized path line of the original report. Those exact scripts were then committed unchanged as **727a9a9**, and the reports as **61bae0b**. Commit 764219c changed the scripts afterwards (a diagnostic label and the recorded model path), so the current scripts no longer match the recorded hashes.
-
-To verify, hash the committed bytes rather than a working copy: Git's `core.autocrlf` rewrites line endings on Windows checkouts.
-
-```sh
-git show 727a9a9:scripts/bench-inference.mjs   | sha256sum   # 179bb5d7… (recorded)
-git show 727a9a9:scripts/inference-support.mjs | sha256sum   # 748ad736… (recorded)
-git show 727a9a9:scripts/probe-inference.mjs   | sha256sum   # 95c288c5… (recorded)
-```
-
-`package.json` and `package-lock.json` were recorded as CRLF working-copy bytes (1768bd1b…, b9b1ec6a…). `git show 727a9a9:package.json | sed 's/$/\r/' | sha256sum` reproduces them.
