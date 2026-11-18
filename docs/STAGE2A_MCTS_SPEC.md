@@ -142,7 +142,7 @@ These were re-read on 2026-11-09 from the same artifacts listed in `PAPER_TRACEA
 | Q15 | AZG lines 37–38 | `getActionProb` calls `search` exactly `numMCTSSims` times. On a fresh root, the first call is consumed by expanding the root (Q14), so Σ_a Nsa(root, a) = numMCTSSims − 1. |
 | Q16 | AZG lines 43–45 | With `temp == 0` it chooses uniformly at random among the actions of maximal count. |
 
-No cited source defines a win/draw/loss output: AZ17 and AGZ use a scalar value head v ≈ E[z] with z ∈ {−1, 0, +1}. The WDL triple is a **Contract** choice (the stub comment cites lc0, which is not one of our sources). §8.2 derives the scalar from it.
+No cited paper defines a win/draw/loss output: AZ17 and AGZ use a scalar value head v ≈ E[z] with z ∈ {−1, 0, +1}. The WDL triple is a **Contract** choice. LC0 (inspected at `bf15d55`) stores W − L and D and scores Q = (W − L) + draw_score·D (`node.h` line 168); with its default draw score of 0 that is the scalar §8.2 derives.
 
 ## 3. Summary of decisions
 
@@ -155,7 +155,7 @@ No cited source defines a win/draw/loss output: AZ17 and AGZ use a scalar value 
 | D5 | Expansion | Leaf nodes are expanded on their first visit: evaluated once, with an edge created for every legal move, including zero-prior moves | Paper (Q1, Q3, Q5) |
 | D6 | Root initialization | The root is evaluated and expanded when the search is created, **outside** the simulation count. After k simulations, Σ_b N(root,b) = k exactly, and `SearchResult.nodes` = k | Project; differs from AZG, where the first simulation is consumed by the root (Q15) |
 | D7 | Terminal root | `SerialMcts.create` over a terminal root succeeds and reports its exact value; simulations and move choice throw `terminal-root`. The `Search` adapter rejects with `terminal-root` before any evaluator call | Project; matches `createRandomMover`, which also throws when it cannot move |
-| D8 | Value perspective | Values describe the player to move at the state; edge W is from the parent's mover's perspective; all signs come from `backupPath`. The evaluator value is v = w − l of the contract WDL, for `state.sideToMove` | Reference code (AZG lines 67–69), as in Stage 1 S16; the WDL perspective is Contract; v = w − l is Project (§8.2) |
+| D8 | Value perspective | Values describe the player to move at the state; edge W is from the parent's mover's perspective; all signs come from `backupPath`. The evaluator value is v = w − l of the contract WDL, for `state.sideToMove` | Paper (AGZ p. 6, perspective) + Reference code (AZG lines 67–69; LC0 `node.h` lines 284–286), as in Stage 1 S16; the WDL perspective is Contract; v = w − l follows AZ17's v ≈ E[z\|s] and matches LC0 `GetQ` with its default draw score 0 (§8.2) |
 | D9 | Evaluator contract | The contract's asynchronous, batched `Evaluator`, called with exactly one state per call; the full `ChessState` is passed; priors must cover **exactly** the legal moves; WDL validated; nothing is rescaled; never called on a terminal state | Interface is Contract; terminal states scored by the rules is Paper (Q8); exact-support, no-rescale and batch-size-1 are Project |
 | D10 | Atomic simulation | A simulation that throws or rejects leaves the tree exactly as it was. Every value the commit needs, including the frozen `SimulationTrace`, is built before the commit starts. The commit itself consists only of assignments that cannot throw | Project |
 | D11 | Zero-visit edges | In selection, Q = `unvisitedValue` (Stage 1). In the core's reports, Q = `null`, never a number. The `Search` adapter maps it to a number only at the contract boundary (U2) | Paper (Q = 0 at expansion, Q3) for selection; reporting is Project; the adapter mapping is forced by Contract |
@@ -262,7 +262,7 @@ Consequences, all checked by the invariant checker in §10:
 - **Root:** n(root) = simulations completed. The root's own evaluation is not a simulation (D6).
 - **Nonterminal, non-root node s with parent edge e:** N(e) = 1 + n(s). The 1 is the simulation that expanded s, which ends at s and updates no edge of s (Q3, Q14).
 - **Terminal node s with parent edge e:** n(s) = 0, there are no edges, and N(e) counts its visits.
-- A node visit count, which is one possible reading of PMCTS's M_i(s), would equal N(e), that is n(s) + 1 for expanded non-root nodes. Selection still uses n(s), as in Stage 1 (Deviation 3 in `PAPER_TRACEABILITY.md`). Stage 2 does **not** reopen that decision. It only makes both quantities observable.
+- A node visit count, which is how PMCTS v4 (§3.3: M(s_{T+1}) = 1) and mctx (`node_visits`) count, equals N(e), that is n(s) + 1 for expanded non-root nodes. Selection still uses n(s), as AGZ p. 26 and MZ Eq. (2) do (Deviation 3 in `PAPER_TRACEABILITY.md`). Stage 2 does **not** reopen that decision. It only makes both quantities observable.
 
 ### 6.2 Pseudocode
 

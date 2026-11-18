@@ -2,12 +2,13 @@
 
 CIS 565 (GPU Programming), University of Pennsylvania, final project.
 
-Paralleela Chess Zero is a neural-network-guided chess engine built around GPU-parallel Monte Carlo Tree Search. Its design draws on AlphaZero (Silver et al., 2017) and Particle Monte Carlo Tree Search (Oren et al., arXiv:2605.08982). The project has three components:
+Paralleela Chess Zero is a chess engine being built toward neural-network-guided, GPU-parallel Monte Carlo Tree Search. Today it runs a serial CPU search guided by an lc0 network through ONNX Runtime Web. Its design draws on AlphaZero (Silver et al., 2017) and Particle Monte Carlo Tree Search (Oren et al., arXiv:2605.08982). The project has three components:
 
 | Component | Status |
 |---|---|
 | CPU PUCT search tree and correctness reference | **Stage 0 complete:** chess-rules adapter. **Stage 1 complete:** PUCT mathematical core. **Stage 2 complete:** serial chess-aware MCTS and its engine-contract adapter, used by the UI |
 | Pretrained policy and value inference (ONNX Runtime Web) | **In progress:** lc0 networks (T1 256x10) through ONNX Runtime Web on WebAssembly or WebGPU, in `src/engine/lc0/` |
+| GPU batched PUCT selection (Milestone 2) | **Selection only, internal:** a WGSL kernel that selects the best edge of many independent nodes of an immutable GPU-resident tree snapshot, checked against Stage 1 on an RTX 5060 and an Intel iGPU (`docs/MILESTONE2_GPU_SELECTION_SPEC.md`). Not exported through `src/index.ts`, not used by the search, not in the UI. In the AC-verified selection-only benchmark, it is faster than the Stage 1 reference CPU loop from batches of 256, but slower than a lean CPU loop at every measured batch size. No GPU expansion, backup or full search |
 | Browser chess UI and diagnostics | **In progress** in `app/`: one page with the board, promotion picker and live settings, engine in a Web Worker running a model with tree search or policy only, engine info panel |
 
 ## Current scope: Stages 0–2
@@ -24,7 +25,7 @@ Stage 1 provides the pure mathematics of serial AlphaZero-style PUCT in `src/sea
 - Validated, immutable edge statistics P, N and W, with Q = W/N derived rather than stored
 - PUCT scoring `Q + C·P·√(Σ_b N)/(1 + N)`, with two separately named coefficients:
   - AlphaGo Zero's constant `c_puct`
-  - The PMCTS v4 Eq. (40) dynamic schedule, evaluated with AlphaGo Zero's visit total; this is not a reproduction of PMCTS
+  - The growing exploration coefficient of AlphaZero (Science 2018) and MuZero (App. B, Eq. (2)), with MuZero's constants c_init = 1.25 and c_base = 19652 and its visit total Σ_b N(s,b). It is applied to values in [−1, 1], which is a project choice. This is not PMCTS
 - Deterministic argmax selection with a documented tie-break and first-visit behavior
 - Alternating-sign backup driven by explicit player colors, plus exact terminal values
 - Prior-distribution validation and an explicit normalization step
@@ -38,7 +39,7 @@ Stage 2 provides the serial chess-aware MCTS in `src/mcts/`, specified in `docs/
 - Evaluator output validated against the contract, with the value v = w − l
 - `createSerialPuctSearch()`: the engine contract's `Search`, with cancellation, progress, and a deterministic, deep-frozen `SearchResult`
 
-**Not yet implemented:** neural inference, root noise, move-temperature sampling, tree reuse, PMCTS particles and GPU code. The new search is also not yet selectable in the UI (see "Engine contract"). See `docs/PAPER_TRACEABILITY.md` for the source-cited mapping of every Stage 1 and Stage 2 behavior and the planned later work.
+**Not yet implemented:** root noise, move-temperature sampling, tree reuse, PMCTS particles, and any GPU search. Milestone 2 adds only GPU batched selection on an immutable snapshot (`src/gpu/`, internal); there is no GPU expansion, backup, virtual loss or full-tree descent, and no full-search speedup is claimed. See `docs/PAPER_TRACEABILITY.md` for the source-cited mapping of every Stage 1 and Stage 2 behavior and the planned later work.
 
 ## Engine contract
 
@@ -89,6 +90,8 @@ To add another network, run `lc0 describenet --weights=<file>.pb.gz` first. Only
 |---|---|
 | `npm test` | Run the full Vitest suite once (about 40 s, mostly perft) |
 | `npm run test:watch` | Run Vitest in watch mode |
+| `npm run test:gpu` | Real-WebGPU correctness suite (Milestone 2), once per hardware adapter via dawn.node; see `docs/MILESTONE2_GPU_SELECTION_SPEC.md` §8 |
+| `npm run bench:gpu-select` | Selection-only CPU vs GPU microbenchmark, once per hardware adapter (§15 of the same document); `-- --out <file>` saves the JSON report |
 | `npm run typecheck` | Strict type-check of `src` (no DOM, library types checked), then of `src` and `test` |
 | `npm run build` | Emit ESM JavaScript and `.d.ts` files to `dist/` |
 | `npm run check` | Type-check, build and test |
@@ -111,7 +114,7 @@ src/
     index.ts            public surface of the chess layer
   search/
     edge.ts             EdgeStats invariants, initialization, Q = W/N, single-edge backup
-    exploration.ts      constant c_puct and PMCTS v4 dynamic coefficient
+    exploration.ts      constant c_puct and the AlphaZero/MuZero growing coefficient
     select.ts           PUCT scores, parent visit total, deterministic selection
     value.ts            value perspective, terminal values, alternating-sign path backup
     priors.ts           prior validation and explicit normalization
@@ -126,25 +129,32 @@ src/
     invariants.ts       independent tree-invariant checker
     errors.ts           MctsError and its codes
     index.ts            public surface of the MCTS
+  gpu/                  Milestone 2, internal (not exported through index.ts; the build emits dist/gpu/, which permits deep imports): snapshot serializer, move keys, tables, WGSL kernel, upload and dispatch
   engine/
     contract.ts         interfaces shared by the UI, the search and the evaluator
     rng.ts              seeded counter-based random numbers
     stubs.ts            placeholder search and evaluator
+    lc0/                lc0 evaluator: 112-plane input encoding, policy mapping, ONNX network wrapper
 app/                    browser UI (Vite): single game page with live settings, game controller, Web Worker engine host
 test/
   chess/                Vitest suites (perft, special moves, terminal states, isolation, moves)
   search/               Vitest suites with hand-derived PUCT, backup and prior fixtures
-  engine/               Vitest suites for the stubs and the RNG
+  engine/               Vitest suites for the stubs, the RNG and the lc0 evaluator (reference outputs need the model in app/public/models)
   mcts/                 Vitest suites for the MCTS fixtures F1–F13, failures, invariants and the adapter
   fixtures/             perft positions with cited reference counts, and MCTS fixture positions and scripts
-  helpers/              test-only perft, assertion and search-fixture helpers
+  helpers/              test-only perft, assertion, search-fixture, GPU-tree and CPU/GPU equivalence helpers
+  gpu-cpu/              CPU-only tests of src/gpu (part of npm test)
+  gpu/                  real-WebGPU correctness suite (*.gpu-test.ts; npm run test:gpu only)
+  gpu-bench/            selection microbenchmark (*.gpu-bench.ts; npm run bench:gpu-select only)
 docs/
   CHESS_ADAPTER.md      adapter design, chess.js semantics, limitations
   PAPER_TRACEABILITY.md requirement → source → code → test table
   STAGE2A_MCTS_SPEC.md  serial MCTS and adapter specification, fixtures and acceptance criteria
+  MILESTONE2_GPU_SELECTION_SPEC.md  GPU batched selection: layout, kernel, error bound, correctness and benchmark results
+  benchmarks/           raw JSON benchmark reports
 ```
 
-The neural evaluator will be added under `src/` in a later stage. Keeping chess rules, search and evaluation in separate modules lets each one be replaced on its own, for example by a GPU rules kernel or an ONNX evaluator.
+The lc0 evaluator is in `src/engine/lc0/`. Keeping chess rules, search and evaluation in separate modules lets each one be replaced on its own, for example by a GPU rules kernel or an ONNX evaluator.
 
 ## Dependencies
 
@@ -154,8 +164,11 @@ All versions are pinned exactly: `save-exact=true` in `.npmrc` and lockfile v3.
 |---|---|---|
 | chess.js | 1.4.0 | Runtime: legal moves and game-state predicates |
 | @lichess-org/chessground | 10.5.0 | Runtime: the UI's board. GPL-3.0-or-later, so the built UI is GPL-3.0 |
+| onnxruntime-web | 1.31.1 | Runtime: runs the lc0 network in the UI on WebAssembly or WebGPU |
+| onnxruntime-node | 1.31.1 | Development: runs the lc0 network in the reference-output tests |
 | typescript | 7.0.2 | Development: type-checking and build |
 | vitest | 4.1.12 | Development: test runner |
+| webgpu | 0.6.2 | Development: Dawn's Node binding (dawn.node), used only by the GPU test and benchmark runs |
 | vite | 7.3.7 | Development: Vitest's bundler and the UI dev server, pinned through `overrides` |
 
 **Why Vitest 4.1.12 and an explicit vite override.**
