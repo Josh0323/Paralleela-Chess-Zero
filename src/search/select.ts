@@ -3,7 +3,7 @@
  *
  * score(s,a) = Q(s,a) + U(s,a), with U(s,a) = C · P(s,a) · √(Σ_b N(s,b)) / (1 + N(s,a))
  * This is AGZ › "Select (Figure 2a)" (preprint p. 26) when C is the constant c_puct
- * It is PMCTS v4 Appendix H.1 Eq. (40) when C is the dynamic coefficient and Σ_b N(s,b) stands in for M_i(s)
+ * It is MuZero App. B Eq. (2) when C is the growing coefficient (AZ18), with n = Σ_b N(s,b); PMCTS v4 Eq. (40) writes the same form with its node count M_i(s), which is 1 + Σ_b N(s,b) in PMCTS and mctx
  * Q(s,a) is from the perspective of the player to move at s, so the maximizing player is always the player choosing a
  */
 
