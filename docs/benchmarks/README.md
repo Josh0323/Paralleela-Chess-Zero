@@ -46,6 +46,35 @@ A DirectML session is fast only for the first batch size it runs. In the diagnos
 
 The original single-run report used one session per configuration with ascending batch sizes, so its DirectML B ≥ 2 values measured this effect, not the provider's throughput. `freeDimensionOverrides` has no observable effect through onnxruntime-node: the session input shape stays `["batch", 112, 8, 8]` and all 12 runs at a different batch size were accepted.
 
+## Figures
+
+Presentation figures (16:9, PNG at 2400 × 1350 and SVG) in `figures/`, drawn by `scripts/plot-benchmarks.py` only from the committed reports. Every plotted value is also written to a manifest beside the figures (`figures/inference-plotted-values.json`, `figures/puct-plotted-values.json`), together with the sha256 of each source report.
+
+| Figure | What it shows | Source report |
+|---|---|---|
+| ![Inference throughput](figures/inference-throughput.png) `figures/inference-throughput.{png,svg}` | Full-network lc0 inference, positions/s vs batch size (B = 1–128) for DirectML NVIDIA, Node WebGPU NVIDIA and CPU with 16 threads | `MILESTONE2_INFERENCE_BENCH_REPEATED_2026-11-17.json` |
+| ![Inference latency](figures/inference-latency.png) `figures/inference-latency.{png,svg}` | The same runs as time per batch (log scale, labelled ticks) | `MILESTONE2_INFERENCE_BENCH_REPEATED_2026-11-17.json` |
+| ![DirectML session reuse](figures/dml-session-reuse.png) `figures/dml-session-reuse.{png,svg}` | DirectML NVIDIA at B = 1, 2, 4, 16: one reused session with the smallest batch first, one with the largest first, and a fresh session per batch size | `MILESTONE2_INFERENCE_DML_DIAGNOSTIC_2026-11-17.json` |
+| ![PUCT selection](figures/puct-selection.png) `figures/puct-selection.{png,svg}` | WebGPU PUCT **tree selection** (not inference) on the NVIDIA GPU vs the reference and lean CPU baselines, workloads W1 and W2, B = 1–65,536 | PR #5's `MILESTONE2_GPU_SELECT_BENCH_AC.json` at commit 40ffeaf |
+
+Points are medians: the median of 3 run medians for inference, the median of 3 repeat medians for the diagnostic, and the median of a single AC-verified run for PUCT selection. Whiskers on the inference and diagnostic charts span the fastest and slowest run median. Nothing is interpolated or extrapolated; lines only connect measured batch sizes.
+
+What the figures do **not** show:
+- The original single-run report (`MILESTONE2_INFERENCE_BENCH_2026-11-17.json`) is superseded and is not plotted. Its DirectML B ≥ 2 values are batch-order artifacts, and its "WebGPU fastest at 1,955 positions/s" headline no longer holds.
+- No browser (onnxruntime-web) inference and no custom WGSL neural-network layers were measured. The inference charts are ONNX Runtime in Node.
+- The PUCT chart is a separate workload: one PUCT selection step on tree snapshots, not MCTS and not neural-network inference. Its numbers come from PR #5 and aren't comparable with the inference charts.
+
+To reproduce, run from the repository root with Python 3.11 or later:
+
+```sh
+python -m pip install -r scripts/requirements-plots.txt   # matplotlib 3.10.6, numpy 2.2.6
+python scripts/plot-benchmarks.py           # writes docs/benchmarks/figures/
+python scripts/plot-benchmarks.py --check   # regenerates in a temporary folder and compares byte for byte
+```
+
+- **Determinism:** the output is byte-identical between runs with the pinned matplotlib version. No timestamps or tool versions are embedded, text is drawn as paths, and the font is matplotlib's bundled DejaVu Sans.
+- **Where the PUCT data comes from:** the PUCT chart reads `docs/benchmarks/MILESTONE2_GPU_SELECT_BENCH_AC.json` if it is present (after PR #5 merges), otherwise `git show 40ffeaf:<that path>`. The script refuses the file unless its sha256 matches PR #5's committed report. If neither source is available, for example when PR #5's branch hasn't been fetched, it skips that chart with a message.
+
 ## Disclosed conditions and limitations
 
 - **Model:** the validated local candidate `app/public/models/t1-256x10.onnx`, sha256 `6b01974db0bf4f7c77ef8e00cdbe211333cf02d59c2b0f33348519254f5c4aea` (80,896,290 bytes). It passes `test/engine/lc0/reference.test.ts` but is **not** the `models.json` entry (`ccb65b20…`, 80,896,300 bytes).

@@ -1,0 +1,125 @@
+{
+  "note": "Every value drawn in puct-selection, copied from the PR #5 report",
+  "source": {
+    "path": "docs/benchmarks/MILESTONE2_GPU_SELECT_BENCH_AC.json",
+    "commit": "40ffeaf7ac508b909de1bf672c5124334661572a",
+    "sha256LfNormalized": "f25f4f8445bdc6abb1ae2e11ce1e930002ba664eaf3edffcf1dfc88047b05dad"
+  },
+  "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+  "workloads": [
+    {
+      "workload": "W1 initial position, hash evaluator, 800 simulations",
+      "nodes": 801,
+      "edges": 18476,
+      "points": [
+        {
+          "batch": 1,
+          "allSelectionsExact": true,
+          "gpuEndToEndMsMedian": 0.35379999999986467,
+          "gpuEndToEndSelectionsPerSecond": 2826.455624647774,
+          "cpuMsMedian": 0.011250000000472937,
+          "cpuSelectionsPerSecond": 88888.8888851521,
+          "cpuLeanMsMedian": 0.00120000000060827,
+          "cpuLeanSelectionsPerSecond": 833333.3329109236
+        },
+        {
+          "batch": 16,
+          "allSelectionsExact": true,
+          "gpuEndToEndMsMedian": 0.26605000000108703,
+          "gpuEndToEndSelectionsPerSecond": 60139.07160283642,
+          "cpuMsMedian": 0.06550000000061118,
+          "cpuSelectionsPerSecond": 244274.809158026,
+          "cpuLeanMsMedian": 0.003800000000410364,
+          "cpuLeanSelectionsPerSecond": 4210526.315334776
+        },
+        {
+          "batch": 256,
+          "allSelectionsExact": true,
+          "gpuEndToEndMsMedian": 0.3882000000003245,
+          "gpuEndToEndSelectionsPerSecond": 659453.8897470016,
+          "cpuMsMedian": 1.1315999999997075,
+          "cpuSelectionsPerSecond": 226228.34924007262,
+          "cpuLeanMsMedian": 0.03449999999975262,
+          "cpuLeanSelectionsPerSecond": 7420289.855125671
+        },
+        {
+          "batch": 4096,
+          "allSelectionsExact": true,
+          "gpuEndToEndMsMedian": 1.444100000000617,
+          "gpuEndToEndSelectionsPerSecond": 2836368.6725283917,
+          "cpuMsMedian": 27.954600000000028,
+          "cpuSelectionsPerSecond": 146523.29133666717,
+          "cpuLeanMsMedian": 0.5683500000004642,
+          "cpuLeanSelectionsPerSecond": 7206826.779267449
+        },
+        {
+          "batch": 65536,
+          "allSelectionsExact": true,
+          "gpuEndToEndMsMedian": 13.475500000000466,
+          "gpuEndToEndSelectionsPerSecond": 4863344.588326795,
+          "cpuMsMedian": 358.09600000000137,
+          "cpuSelectionsPerSecond": 183012.37656941087,
+          "cpuLeanMsMedian": 8.062200000000303,
+          "cpuLeanSelectionsPerSecond": 8128798.590955018
+        }
+      ]
+    },
+    {
+      "workload": "W2 seeded midgame (55 plies, 35 legal moves), hash evaluator, 800 simulations",
+      "nodes": 801,
+      "edges": 26152,
+      "points": [
+        {
+          "batch": 1,
+          "allSelectionsExact": true,
+          "gpuEndToEndMsMedian": 0.21160000000054424,
+          "gpuEndToEndSelectionsPerSecond": 4725.89792059276,
+          "cpuMsMedian": 0.010099999999511056,
+          "cpuSelectionsPerSecond": 99009.90099489212,
+          "cpuLeanMsMedian": 0.0007999999979801942,
+          "cpuLeanSelectionsPerSecond": 1250000.0031559465
+        },
+        {
+          "batch": 16,
+          "allSelectionsExact": true,
+          "gpuEndToEndMsMedian": 0.21415000000160944,
+          "gpuEndToEndSelectionsPerSecond": 74713.9855236038,
+          "cpuMsMedian": 0.08300000000053842,
+          "cpuSelectionsPerSecond": 192771.08433609887,
+          "cpuLeanMsMedian": 0.0036999999992985977,
+          "cpuLeanSelectionsPerSecond": 4324324.325144079
+        },
+        {
+          "batch": 256,
+          "allSelectionsExact": true,
+          "gpuEndToEndMsMedian": 0.3312499999992724,
+          "gpuEndToEndSelectionsPerSecond": 772830.1886809429,
+          "cpuMsMedian": 1.6283499999990454,
+          "cpuSelectionsPerSecond": 157214.35809263983,
+          "cpuLeanMsMedian": 0.05309999999917636,
+          "cpuLeanSelectionsPerSecond": 4821092.278794178
+        },
+        {
+          "batch": 4096,
+          "allSelectionsExact": true,
+          "gpuEndToEndMsMedian": 0.8210499999986496,
+          "gpuEndToEndSelectionsPerSecond": 4988733.938258007,
+          "cpuMsMedian": 26.309250000000247,
+          "cpuSelectionsPerSecond": 155686.6881420018,
+          "cpuLeanMsMedian": 0.7219499999991967,
+          "cpuLeanSelectionsPerSecond": 5673523.097173706
+        },
+        {
+          "batch": 65536,
+          "allSelectionsExact": true,
+          "gpuEndToEndMsMedian": 10.414100000001781,
+          "gpuEndToEndSelectionsPerSecond": 6293006.5968243815,
+          "cpuMsMedian": 465.0626000000011,
+          "cpuSelectionsPerSecond": 140918.6634229453,
+          "cpuLeanMsMedian": 9.684800000002724,
+          "cpuLeanSelectionsPerSecond": 6766892.450022878
+        }
+      ]
+    }
+  ]
+}
