@@ -1,0 +1,315 @@
+{
+  "note": "Every value drawn in inference-throughput, inference-latency and dml-session-reuse, copied from the source reports. Only the medians are drawn; the run and repeat ranges are recorded here for reference and are not plotted",
+  "sources": {
+    "docs/benchmarks/MILESTONE2_INFERENCE_BENCH_REPEATED_2026-11-17.json": {
+      "sha256LfNormalized": "8709428d026f3347cd80d37bb23c48b9535282c595b17ec4777ed41b655b1662"
+    },
+    "docs/benchmarks/MILESTONE2_INFERENCE_DML_DIAGNOSTIC_2026-11-17.json": {
+      "sha256LfNormalized": "88c97cefa778342f292821cee41efcf640752c3c3f39eea675ddd440bd07ff4d"
+    }
+  },
+  "inference": {
+    "node-dml-nvidia": [
+      {
+        "batch": 1,
+        "medianOfRunMediansMs": 5.318300000000022,
+        "minRunMedianMs": 4.894199999999955,
+        "maxRunMedianMs": 6.319449999999961,
+        "positionsPerSecond": 188.0300095895297,
+        "positionsPerSecondSlowestRun": 158.2416191282479,
+        "positionsPerSecondFastestRun": 204.32348494136102
+      },
+      {
+        "batch": 2,
+        "medianOfRunMediansMs": 5.374750000000063,
+        "minRunMedianMs": 5.326949999999897,
+        "maxRunMedianMs": 5.508799999999951,
+        "positionsPerSecond": 372.11033071305206,
+        "positionsPerSecondSlowestRun": 363.05547487656435,
+        "positionsPerSecondFastestRun": 375.4493659598905
+      },
+      {
+        "batch": 4,
+        "medianOfRunMediansMs": 5.862650000000031,
+        "minRunMedianMs": 5.668000000000006,
+        "maxRunMedianMs": 5.947350000000029,
+        "positionsPerSecond": 682.285314661455,
+        "positionsPerSecondSlowestRun": 672.5684548580427,
+        "positionsPerSecondFastestRun": 705.7163020465765
+      },
+      {
+        "batch": 8,
+        "medianOfRunMediansMs": 6.59784999999988,
+        "minRunMedianMs": 6.452800000000025,
+        "maxRunMedianMs": 6.746999999999957,
+        "positionsPerSecond": 1212.5161984586107,
+        "positionsPerSecondSlowestRun": 1185.7121683711355,
+        "positionsPerSecondFastestRun": 1239.771881973712
+      },
+      {
+        "batch": 16,
+        "medianOfRunMediansMs": 8.539400000000114,
+        "minRunMedianMs": 8.318449999999984,
+        "maxRunMedianMs": 8.58095000000003,
+        "positionsPerSecond": 1873.6679391994503,
+        "positionsPerSecondSlowestRun": 1864.595411929908,
+        "positionsPerSecondFastestRun": 1923.4352553660874
+      },
+      {
+        "batch": 32,
+        "medianOfRunMediansMs": 12.311099999999897,
+        "minRunMedianMs": 12.025550000000067,
+        "maxRunMedianMs": 12.55655000000013,
+        "positionsPerSecond": 2599.280324260242,
+        "positionsPerSecondSlowestRun": 2548.470718469617,
+        "positionsPerSecondFastestRun": 2661.0009521393886
+      },
+      {
+        "batch": 64,
+        "medianOfRunMediansMs": 18.963200000000143,
+        "minRunMedianMs": 18.874400000000037,
+        "maxRunMedianMs": 19.15885000000003,
+        "positionsPerSecond": 3374.9578130273117,
+        "positionsPerSecondSlowestRun": 3340.4927748794894,
+        "positionsPerSecondFastestRun": 3390.8362649938476
+      },
+      {
+        "batch": 128,
+        "medianOfRunMediansMs": 35.23400000000004,
+        "minRunMedianMs": 35.10584999999992,
+        "maxRunMedianMs": 36.949849999999856,
+        "positionsPerSecond": 3632.8546290514805,
+        "positionsPerSecondSlowestRun": 3464.1547935918684,
+        "positionsPerSecondFastestRun": 3646.1159607302
+      }
+    ],
+    "node-webgpu-nvidia": [
+      {
+        "batch": 1,
+        "medianOfRunMediansMs": 7.170700000000011,
+        "minRunMedianMs": 7.068350000000123,
+        "maxRunMedianMs": 7.831849999999918,
+        "positionsPerSecond": 139.45639895686594,
+        "positionsPerSecondSlowestRun": 127.68375288086602,
+        "positionsPerSecondFastestRun": 141.4757333748304
+      },
+      {
+        "batch": 2,
+        "medianOfRunMediansMs": 7.749699999999962,
+        "minRunMedianMs": 7.486449999999991,
+        "maxRunMedianMs": 7.898199999999974,
+        "positionsPerSecond": 258.0745061099152,
+        "positionsPerSecondSlowestRun": 253.22225317160954,
+        "positionsPerSecondFastestRun": 267.1493164316869
+      },
+      {
+        "batch": 4,
+        "medianOfRunMediansMs": 8.20760000000007,
+        "minRunMedianMs": 7.834249999999997,
+        "maxRunMedianMs": 8.421050000000037,
+        "positionsPerSecond": 487.35318485305885,
+        "positionsPerSecondSlowestRun": 475.00014843754434,
+        "positionsPerSecondFastestRun": 510.5785493186969
+      },
+      {
+        "batch": 8,
+        "medianOfRunMediansMs": 9.138099999999895,
+        "minRunMedianMs": 9.136799999999994,
+        "maxRunMedianMs": 9.31389999999999,
+        "positionsPerSecond": 875.4555104452886,
+        "positionsPerSecondSlowestRun": 858.9312747613791,
+        "positionsPerSecondFastestRun": 875.5800717975665
+      },
+      {
+        "batch": 16,
+        "medianOfRunMediansMs": 12.05435,
+        "minRunMedianMs": 11.56350000000009,
+        "maxRunMedianMs": 12.215550000000007,
+        "positionsPerSecond": 1327.3216722593918,
+        "positionsPerSecondSlowestRun": 1309.805944063099,
+        "positionsPerSecondFastestRun": 1383.664115535943
+      },
+      {
+        "batch": 32,
+        "medianOfRunMediansMs": 18.75335000000007,
+        "minRunMedianMs": 18.440700000000106,
+        "maxRunMedianMs": 19.503900000000044,
+        "positionsPerSecond": 1706.361796692318,
+        "positionsPerSecondSlowestRun": 1640.6975015253322,
+        "positionsPerSecondFastestRun": 1735.292044228246
+      },
+      {
+        "batch": 64,
+        "medianOfRunMediansMs": 34.26315000000022,
+        "minRunMedianMs": 32.073350000000005,
+        "maxRunMedianMs": 35.13975000000028,
+        "positionsPerSecond": 1867.8959757056657,
+        "positionsPerSecondSlowestRun": 1821.2992408881537,
+        "positionsPerSecondFastestRun": 1995.4261092152828
+      },
+      {
+        "batch": 128,
+        "medianOfRunMediansMs": 72.04025000000001,
+        "minRunMedianMs": 69.08630000000005,
+        "maxRunMedianMs": 73.08224999999993,
+        "positionsPerSecond": 1776.7845058838632,
+        "positionsPerSecondSlowestRun": 1751.4512757885823,
+        "positionsPerSecondFastestRun": 1852.7551772203738
+      }
+    ],
+    "node-cpu-t16": [
+      {
+        "batch": 1,
+        "medianOfRunMediansMs": 5.6749000000000365,
+        "minRunMedianMs": 5.340350000000058,
+        "maxRunMedianMs": 6.131649999999979,
+        "positionsPerSecond": 176.2145588468508,
+        "positionsPerSecondSlowestRun": 163.08823889165288,
+        "positionsPerSecondFastestRun": 187.2536444240526
+      },
+      {
+        "batch": 2,
+        "medianOfRunMediansMs": 7.5081500000000005,
+        "minRunMedianMs": 7.353349999999978,
+        "maxRunMedianMs": 7.823699999999974,
+        "positionsPerSecond": 266.37720343892966,
+        "positionsPerSecondSlowestRun": 255.6335237803094,
+        "positionsPerSecondFastestRun": 271.984877640804
+      },
+      {
+        "batch": 4,
+        "medianOfRunMediansMs": 14.154000000000053,
+        "minRunMedianMs": 13.394549999999981,
+        "maxRunMedianMs": 14.56899999999996,
+        "positionsPerSecond": 282.6056238519136,
+        "positionsPerSecondSlowestRun": 274.5555631820997,
+        "positionsPerSecondFastestRun": 298.6289199711827
+      },
+      {
+        "batch": 8,
+        "medianOfRunMediansMs": 22.345550000000003,
+        "minRunMedianMs": 20.416799999999967,
+        "maxRunMedianMs": 22.45539999999994,
+        "positionsPerSecond": 358.0131167055633,
+        "positionsPerSecondSlowestRun": 356.26174550442306,
+        "positionsPerSecondFastestRun": 391.8341757768119
+      },
+      {
+        "batch": 16,
+        "medianOfRunMediansMs": 36.812400000000025,
+        "minRunMedianMs": 34.98055000000022,
+        "maxRunMedianMs": 37.53174999999999,
+        "positionsPerSecond": 434.63615520857076,
+        "positionsPerSecondSlowestRun": 426.305727817115,
+        "positionsPerSecondFastestRun": 457.39703921178767
+      },
+      {
+        "batch": 32,
+        "medianOfRunMediansMs": 69.47325000000012,
+        "minRunMedianMs": 68.18055000000004,
+        "maxRunMedianMs": 71.92409999999995,
+        "positionsPerSecond": 460.60893941193115,
+        "positionsPerSecondSlowestRun": 444.91345738076694,
+        "positionsPerSecondFastestRun": 469.34206309570664
+      },
+      {
+        "batch": 64,
+        "medianOfRunMediansMs": 156.1201000000001,
+        "minRunMedianMs": 146.25059999999985,
+        "maxRunMedianMs": 156.62969999999973,
+        "positionsPerSecond": 409.94080839046325,
+        "positionsPerSecondSlowestRun": 408.60705217465215,
+        "positionsPerSecondFastestRun": 437.6050423041004
+      },
+      {
+        "batch": 128,
+        "medianOfRunMediansMs": 335.8505,
+        "minRunMedianMs": 332.02919999999995,
+        "maxRunMedianMs": 348.77324999999973,
+        "positionsPerSecond": 381.1219575376544,
+        "positionsPerSecondSlowestRun": 367.00062289754186,
+        "positionsPerSecondFastestRun": 385.508262526308
+      }
+    ]
+  },
+  "dmlDiagnostic": {
+    "shared-ascending": [
+      {
+        "batch": 1,
+        "medianOfRepeatMediansMs": 5.060299999999984,
+        "minRepeatMedianMs": 4.753100000000018,
+        "maxRepeatMedianMs": 5.089800000000025
+      },
+      {
+        "batch": 2,
+        "medianOfRepeatMediansMs": 39.505300000000034,
+        "minRepeatMedianMs": 38.224050000000034,
+        "maxRepeatMedianMs": 39.51019999999994
+      },
+      {
+        "batch": 4,
+        "medianOfRepeatMediansMs": 47.03639999999996,
+        "minRepeatMedianMs": 46.58120000000008,
+        "maxRepeatMedianMs": 54.461900000000696
+      },
+      {
+        "batch": 16,
+        "medianOfRepeatMediansMs": 57.07535000000007,
+        "minRepeatMedianMs": 42.369549999999435,
+        "maxRepeatMedianMs": 57.708550000001196
+      }
+    ],
+    "shared-descending": [
+      {
+        "batch": 1,
+        "medianOfRepeatMediansMs": 47.97245000000112,
+        "minRepeatMedianMs": 45.037899999999354,
+        "maxRepeatMedianMs": 59.677700000001096
+      },
+      {
+        "batch": 2,
+        "medianOfRepeatMediansMs": 47.76635000000033,
+        "minRepeatMedianMs": 47.54769999999962,
+        "maxRepeatMedianMs": 55.74595000000045
+      },
+      {
+        "batch": 4,
+        "medianOfRepeatMediansMs": 45.3155499999998,
+        "minRepeatMedianMs": 43.40864999999985,
+        "maxRepeatMedianMs": 48.102949999999964
+      },
+      {
+        "batch": 16,
+        "medianOfRepeatMediansMs": 7.4015000000000555,
+        "minRepeatMedianMs": 7.190050000000042,
+        "maxRepeatMedianMs": 8.00750000000005
+      }
+    ],
+    "fresh-per-batch": [
+      {
+        "batch": 1,
+        "medianOfRepeatMediansMs": 4.533400000000029,
+        "minRepeatMedianMs": 4.425600000000031,
+        "maxRepeatMedianMs": 5.813599999999951
+      },
+      {
+        "batch": 2,
+        "medianOfRepeatMediansMs": 4.979199999999992,
+        "minRepeatMedianMs": 4.609200000000101,
+        "maxRepeatMedianMs": 5.8431000000000495
+      },
+      {
+        "batch": 4,
+        "medianOfRepeatMediansMs": 5.389549999999986,
+        "minRepeatMedianMs": 4.877749999999992,
+        "maxRepeatMedianMs": 5.502849999999967
+      },
+      {
+        "batch": 16,
+        "medianOfRepeatMediansMs": 7.95455000000004,
+        "minRepeatMedianMs": 7.284650000000056,
+        "maxRepeatMedianMs": 8.129249999999956
+      }
+    ]
+  }
+}
