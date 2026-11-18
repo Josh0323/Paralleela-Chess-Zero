@@ -2,7 +2,7 @@
 """Milestone 2 benchmark figures, drawn only from committed JSON reports.
 
 Charts (written to docs/benchmarks/figures/, PNG and SVG):
-  inference-throughput   full-network lc0 inference, positions/s vs batch size (Node ONNX Runtime)
+  inference-throughput   full-network Lc0 inference, positions/s vs batch size (Node ONNX Runtime)
   inference-latency      the same runs, ms per batch vs batch size
   dml-session-reuse      DirectML NVIDIA session-reuse diagnostic (B = 1, 2, 4, 16)
   puct-selection         WebGPU PUCT tree selection (PR #5 report), selections/s vs batch size
@@ -35,6 +35,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.ticker import FixedLocator, FuncFormatter, NullLocator  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,9 +66,9 @@ BLUE, ORANGE, AQUA = "#2a78d6", "#eb6834", "#1baf7a"
 RED, YELLOW, VIOLET = "#e34948", "#eda100", "#6250d6"
 
 BACKENDS = [  # (report id, legend name, colour); colour follows the backend in every inference chart
-    ("node-dml-nvidia", "DirectML · NVIDIA RTX 5060 Laptop", BLUE),
-    ("node-webgpu-nvidia", "WebGPU · NVIDIA RTX 5060 Laptop", ORANGE),
-    ("node-cpu-t16", "CPU · 16 threads (Core Ultra 9 275HX)", AQUA),
+    ("node-dml-nvidia", "DirectML · NVIDIA GPU", BLUE),
+    ("node-webgpu-nvidia", "WebGPU · NVIDIA GPU", ORANGE),
+    ("node-cpu-t16", "CPU · 16 threads", AQUA),
 ]
 
 FIG_SIZE = (12.0, 6.75)  # 16:9
@@ -165,10 +166,10 @@ def inference_series(report: dict) -> dict:
     return out
 
 
-DIAG_VARIANTS = [  # (report id, legend name, colour)
-    ("shared-ascending", "One session reused, smallest batch first (1 → 2 → 4 → 16)", RED),
-    ("shared-descending", "One session reused, largest batch first (16 → 4 → 2 → 1)", YELLOW),
-    ("fresh-per-batch", "Fresh process and session per batch size (method used for the headline)", BLUE),
+DIAG_VARIANTS = [  # (report id, legend name, colour); definitions in docs/benchmarks/README.md
+    ("shared-ascending", "Ascending reuse", RED),  # one session, batch sizes 1 → 2 → 4 → 16
+    ("shared-descending", "Descending reuse", YELLOW),  # one session, batch sizes 16 → 4 → 2 → 1
+    ("fresh-per-batch", "Fresh session per batch size", BLUE),  # fresh process and session per size (headline method)
 ]
 DIAG_FIRST = {"shared-ascending": 1, "shared-descending": 16}  # the first batch size each reused session ran
 
@@ -228,20 +229,32 @@ def puct_series(report: dict) -> dict:
 # ---------------------------------------------------------------- drawing helpers
 
 
-LEFT = 0.095
+# Every figure has the same four regions, top to bottom: title and subtitle, a one-row legend band outside the axes,
+# the plotting area, and a footer of notes and source below a thin rule. Positions are figure fractions.
+LEFT, RIGHT = 0.095, 0.97
+TITLE_Y, SUBTITLE_Y, LEGEND_Y = 0.935, 0.885, 0.825
+FOOTER_Y, FOOTER_LINE = 0.024, 0.0285  # footer baseline and the figure fraction one footer line takes
 
 
-def new_figure(title: str, subtitle: str, footer: str, panels: int = 1, top: float = 0.80):
+def new_figure(title: str, subtitle: str, footer: str, panels: int = 1, right: float = RIGHT):
     fig, axes = plt.subplots(1, panels, figsize=FIG_SIZE, dpi=DPI, sharey=panels > 1)
-    wrapped = "\n".join(textwrap.fill(par, width=118) for par in footer.split("\n"))
-    lines = wrapped.count("\n") + 1  # the plot area starts above the footer and the x-axis label band
-    fig.subplots_adjust(left=LEFT, right=0.82 if panels == 1 else 0.97, top=top, bottom=0.135 + 0.030 * lines, wspace=0.08)
-    fig.text(LEFT, 0.935, title, fontsize=21, fontweight="bold", color=INK, ha="left", va="baseline")
-    fig.text(LEFT, 0.885, subtitle, fontsize=13, color=INK_2, ha="left", va="baseline")
-    fig.text(LEFT, 0.018, wrapped, fontsize=12, color=INK_2, ha="left", va="bottom", linespacing=1.4)
+    wrapped = "\n".join(textwrap.fill(par, width=135) for par in footer.split("\n"))
+    rule = FOOTER_Y + FOOTER_LINE * (wrapped.count("\n") + 1) + 0.014
+    top = 0.725 if panels > 1 else 0.775  # multi-panel figures leave room for the panel headings
+    fig.subplots_adjust(left=LEFT, right=right, top=top, bottom=rule + 0.12, wspace=0.08)  # x-axis label band above the rule
+    fig.text(LEFT, TITLE_Y, title, fontsize=21, fontweight="bold", color=INK, ha="left", va="baseline")
+    fig.text(LEFT, SUBTITLE_Y, subtitle, fontsize=13, color=INK_2, ha="left", va="baseline")
+    fig.add_artist(Line2D([LEFT, RIGHT], [rule, rule], transform=fig.transFigure, color=GRID, linewidth=1.0))
+    fig.text(LEFT, FOOTER_Y, wrapped, fontsize=11, color=INK_2, ha="left", va="bottom", linespacing=1.45)
     for ax in axes if panels > 1 else [axes]:
         style_axes(ax)
     return fig, axes
+
+
+def legend_band(fig, handles, labels, handlelength: float = 1.6) -> None:
+    """One row of legend entries between the subtitle and the plotting area, left-aligned with the title"""
+    fig.legend(handles, labels, loc="center left", bbox_to_anchor=(LEFT, LEGEND_Y), ncol=len(labels), fontsize=13,
+               handlelength=handlelength, handletextpad=0.6, columnspacing=2.2, borderaxespad=0, borderpad=0)
 
 
 def style_axes(ax) -> None:
@@ -286,11 +299,10 @@ def save(fig, out_dir: Path, name: str) -> list[str]:
 
 
 SOURCE_NOTE_INFERENCE = (
-    "Points: median of 3 independent run medians. Run-to-run ranges are in the JSON report and docs/benchmarks/README.md.\n"
-    "ONNX Runtime in Node (onnxruntime-node): not browser inference, not custom WGSL kernels.\n"
+    "Median of 3 independent run medians. ONNX Runtime in Node, not browser or custom WGSL inference.\n"
     f"Source: {INFERENCE_REPORT}"
 )
-SUBTITLE_INFERENCE = "lc0 T1-256x10 ONNX model · ONNX Runtime 1.31.1 in Node · one laptop"
+SUBTITLE_INFERENCE = "Lc0 T1-256x10 ONNX model · ONNX Runtime 1.31.1 in Node · RTX 5060 Laptop GPU, Core Ultra 9 275HX"
 
 
 def fmt_rate(v: float) -> str:
@@ -305,7 +317,7 @@ def fmt_ms(v: float) -> str:
 
 
 def chart_throughput(series: dict, out_dir: Path) -> list[str]:
-    fig, ax = new_figure("Full-network lc0 inference throughput", SUBTITLE_INFERENCE, SOURCE_NOTE_INFERENCE)
+    fig, ax = new_figure("Full-network Lc0 inference throughput", SUBTITLE_INFERENCE, SOURCE_NOTE_INFERENCE, right=0.86)
     batches = [p["batch"] for p in series[BACKENDS[0][0]]]
     for rid, name, colour in BACKENDS:
         pts = series[rid]
@@ -319,12 +331,12 @@ def chart_throughput(series: dict, out_dir: Path) -> list[str]:
     ax.yaxis.set_major_locator(FixedLocator(list(range(0, int(ax.get_ylim()[1]) + 1, step))))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
     ax.set_ylabel("Positions per second (higher is better)", labelpad=10)
-    ax.legend(loc="upper left", handlelength=1.6, borderaxespad=0.2)
+    legend_band(fig, *ax.get_legend_handles_labels())
     return save(fig, out_dir, "inference-throughput")
 
 
 def chart_latency(series: dict, out_dir: Path) -> list[str]:
-    fig, ax = new_figure("Full-network lc0 inference latency per batch", SUBTITLE_INFERENCE, SOURCE_NOTE_INFERENCE)
+    fig, ax = new_figure("Full-network Lc0 inference latency per batch", SUBTITLE_INFERENCE, SOURCE_NOTE_INFERENCE, right=0.86)
     batches = [p["batch"] for p in series[BACKENDS[0][0]]]
     for rid, name, colour in BACKENDS:
         pts = series[rid]
@@ -341,7 +353,7 @@ def chart_latency(series: dict, out_dir: Path) -> list[str]:
     ax.yaxis.set_minor_locator(NullLocator())
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f} ms"))
     ax.set_ylabel("Time per batch, log scale (lower is better)", labelpad=10)
-    ax.legend(loc="upper left", handlelength=1.6, borderaxespad=0.2)
+    legend_band(fig, *ax.get_legend_handles_labels())
     return save(fig, out_dir, "inference-latency")
 
 
@@ -349,20 +361,18 @@ def chart_dml(series: dict, out_dir: Path) -> list[str]:
     reused = [p for vid in DIAG_FIRST for p in series[vid] if p["batch"] != DIAG_FIRST[vid]]
     fresh = series["fresh-per-batch"]
     subtitle = (
-        f"NVIDIA RTX 5060 Laptop · reused session after its first batch size: {min(p['medianOfRepeatMediansMs'] for p in reused):.1f}–"
-        f"{max(p['medianOfRepeatMediansMs'] for p in reused):.1f} ms · fresh session: "
+        f"DirectML on RTX 5060 Laptop GPU, Node · reused session after its first batch size: {min(p['medianOfRepeatMediansMs'] for p in reused):.1f}–"
+        f"{max(p['medianOfRepeatMediansMs'] for p in reused):.1f} ms · fresh: "
         f"{min(p['medianOfRepeatMediansMs'] for p in fresh):.1f}–{max(p['medianOfRepeatMediansMs'] for p in fresh):.1f} ms"
     )
     reused_lo = min(p["minRepeatMedianMs"] for p in reused)
     fresh_hi = max(p["maxRepeatMedianMs"] for p in fresh)
     check(reused_lo > fresh_hi, "reused- and fresh-session repeat ranges overlap; medians alone would overstate the effect")
     footer = (
-        f"Bars: median of 3 repeat medians. Repeat ranges never overlap (fresh ≤ {fresh_hi:.1f} ms; reused after first size ≥ {reused_lo:.1f} ms).\n"
-        "Full ranges: docs/benchmarks/README.md. ONNX Runtime in Node (onnxruntime-node), not browser inference.\n"
+        "Median of 3 repeat medians, fresh vs reused sessions. Repeat ranges and variant definitions: docs/benchmarks/README.md.\n"
         f"Source: {DIAGNOSTIC_REPORT}"
     )
     fig, ax = new_figure("DirectML session reuse distorts batch timings", subtitle, footer)
-    fig.subplots_adjust(right=0.97)
     batches = [p["batch"] for p in fresh]
     width, gap = 0.22, 0.03
     offsets = [(i - 1) * (width + gap) for i in range(len(DIAG_VARIANTS))]
@@ -380,24 +390,22 @@ def chart_dml(series: dict, out_dir: Path) -> list[str]:
     ax.set_xlim(-0.6, len(batches) - 0.4)
     ax.set_xlabel("Batch size measured", labelpad=10)
     hi = max(p["medianOfRepeatMediansMs"] for pts in series.values() for p in pts)
-    ax.set_ylim(0, (int(hi // 10) + 3) * 10)  # headroom so the legend clears the tallest bar
+    ax.set_ylim(0, (int(hi // 10) + 2) * 10)
     ax.yaxis.set_major_locator(FixedLocator(list(range(0, int(ax.get_ylim()[1]) + 1, 10))))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.0f} ms"))
     ax.set_ylabel("Median time per batch (lower is better)", labelpad=10)
-    ax.legend(loc="upper left", handlelength=1.2, borderaxespad=0.2)
+    legend_band(fig, *ax.get_legend_handles_labels(), handlelength=1.0)
     return save(fig, out_dir, "dml-session-reuse")
 
 
 def chart_puct(puct: dict, where: str, out_dir: Path) -> list[str]:
     footer = (
-        "Points: medians of one AC-verified run; no repeat ranges recorded. All GPU selections matched the CPU reference.\n"
-        "WebGPU end to end: one whole GpuSelector.select call; excludes snapshot serialization and upload.\n"
-        "Baseline definitions: docs/benchmarks/README.md.\n"
+        "Medians of one AC-verified run. Tree selection only, not full MCTS. GPU timing excludes snapshot serialization and upload.\n"
         f"Source: PR #5 report {where}"
     )
     fig, axes = new_figure("WebGPU PUCT tree selection throughput",
-                           "Tree selection only, not full MCTS or network inference · NVIDIA RTX 5060 Laptop GPU vs two CPU baselines",
-                           footer, panels=2, top=0.72)
+                           "WebGPU (dawn.node in Node) on RTX 5060 Laptop GPU vs two CPU baselines · no network inference",
+                           footer, panels=2)
     all_rates = []
     for ax, w in zip(axes, puct["workloads"]):
         pts = w["points"]
@@ -419,9 +427,9 @@ def chart_puct(puct: dict, where: str, out_dir: Path) -> list[str]:
         ax.yaxis.set_major_locator(FixedLocator([t for t in names if bottom <= t <= top]))
         ax.yaxis.set_minor_locator(NullLocator())
         ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: names.get(int(round(v)), f"{v:g}")))
-    axes[0].set_ylabel("Selections per second, log scale (higher is better)", labelpad=10)
+    axes[0].set_ylabel("Selections/s, log scale (higher is better)", labelpad=10)
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper left", bbox_to_anchor=(LEFT - 0.008, 0.865), ncol=3, handlelength=1.6, fontsize=12, columnspacing=1.6)
+    legend_band(fig, handles, labels)
     return save(fig, out_dir, "puct-selection")
 
 
