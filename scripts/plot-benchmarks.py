@@ -260,11 +260,11 @@ def batch_axis(ax, batches: list[int], label: str = "Batch size (positions per c
     ax.set_xlabel(label, labelpad=10)
 
 
-def line(ax, xs, ys, colour, label, lows=None, highs=None) -> None:
+def line(ax, xs, ys, colour, label, lows=None, highs=None, z: float = 0) -> None:
     if lows is not None:
         ax.vlines(xs, lows, highs, colors=colour, linewidth=1.4, alpha=0.9, zorder=2)
-    ax.plot(xs, ys, color=colour, linewidth=2.4, solid_joinstyle="round", solid_capstyle="round", zorder=3, label=label)
-    ax.plot(xs, ys, linestyle="none", marker="o", markersize=8.5, markerfacecolor=colour, markeredgecolor=SURFACE, markeredgewidth=2, zorder=4)
+    ax.plot(xs, ys, color=colour, linewidth=2.4, solid_joinstyle="round", solid_capstyle="round", zorder=3 + z, label=label)
+    ax.plot(xs, ys, linestyle="none", marker="o", markersize=8.5, markerfacecolor=colour, markeredgecolor=SURFACE, markeredgewidth=2, zorder=4 + z)
 
 
 def end_label(ax, x, y, text) -> None:
@@ -406,7 +406,7 @@ def chart_puct(puct: dict, where: str, out_dir: Path) -> list[str]:
         for key, tkey, name, colour in PUCT_METHODS:
             ys = [p[f"{tkey}SelectionsPerSecond"] for p in pts]
             all_rates += ys
-            line(ax, xs, ys, colour, name)
+            line(ax, xs, ys, colour, name, z=2 if key == "gpuEndToEndMs" else 0)  # GPU series drawn on top where it meets lean CPU
         batch_axis(ax, xs, "Batch size (selection requests per call)")
         ax.set_xlim(xs[0] / 2.2, xs[-1] * 2.2)
         title = w["workload"].split("(")[0].split(",")[0].strip()  # e.g. "W2 seeded midgame"
