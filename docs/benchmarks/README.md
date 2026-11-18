@@ -1,4 +1,25 @@
-# Inference benchmark reports
+# Benchmark reports
+
+Two independent sets of reports: GPU PUCT selection (`npm run bench:gpu-select`) and full-network inference (`npm run bench:inference`).
+
+## GPU PUCT selection
+
+
+Raw JSON reports of `npm run bench:gpu-select` (`docs/MILESTONE2_GPU_SELECTION_SPEC.md` §10, §15). Each report is kept unchanged once saved. The runner refuses an `--out` path that already exists when it starts, and, since spec §15.10, its final copy also never replaces an existing file. Reports produced after §15.10 also record Git provenance (`git`: HEAD, dirty state and a working-tree fingerprint). The two reports below predate it and have no `git` field.
+
+| File | Date | Power | Methodology | Status |
+|---|---|---|---|---|
+| `MILESTONE2_GPU_SELECT_BENCH_AC.json` | 2026-11-15 | **AC-verified** for both adapters: Windows `PowerLineStatus` Online before and after each adapter's run. Power scheme Balanced; GPU clocks not pinned or recorded during timing | CPU reference and lean CPU baselines; seeded rotated measurement order; per-adapter power record (spec §15.7) | **Primary.** Results and findings in spec §15.8 |
+| `MILESTONE2_GPU_SELECT_BENCH.json` | 2026-11-12 | **Battery.** One reading at the end of the run: `Win32_Battery.BatteryStatus = 1`. The AC line status was not recorded | CPU reference baseline only; fixed measurement order; no per-adapter power record (spec §15.1) | Retained unchanged for reference; superseded by the AC report |
+
+**Headline (AC report).** GPU end-to-end selection is faster than the Stage 1 reference CPU loop from B = 256 on: 2.6–4.9× there, and 19.8–44.7× at B = 65536. It is slower than the lean CPU baseline at every measured batch size; at B = 65536, lean is 1.08–2.15× faster. Serialization, upload, kernel-only, GPU end-to-end and one-shot timings are reported separately in spec §15.8.
+
+**The two reports are not a controlled comparison.** They differ in power source and also in Node patch release, methodology, date and thermal state, and neither pinned or recorded GPU clocks during timing. Differences between them are not attributed to AC power alone (spec §15.8).
+
+All reports measure **selection only**: one PUCT selection step on immutable snapshots. None measures MCTS, or claims a full-search or full-engine speedup or a PMCTS result.
+
+## Inference
+
 
 Raw JSON reports of `npm run bench:inference` (`scripts/bench-inference.mjs`): full-network ONNX Runtime inference of the lc0 T1 256x10 model in **Node** (onnxruntime-node 1.31.1). These are not the browser app's onnxruntime-web paths, and no browser result is claimed. Reports are kept unchanged once saved, and the runner refuses to overwrite an existing file.
 
@@ -8,14 +29,14 @@ Raw JSON reports of `npm run bench:inference` (`scripts/bench-inference.mjs`): f
 | `MILESTONE2_INFERENCE_DML_DIAGNOSTIC_2026-11-17.json` / `.md` | 2026-11-17 | 3 per variant | DirectML NVIDIA batch-order diagnostic (B = 1, 2, 4, 16). Explains why the original report's DirectML numbers are wrong |
 | `MILESTONE2_INFERENCE_BENCH_2026-11-17.json` | 2026-11-17 | 1 per configuration | **Superseded** preliminary single run, kept for provenance. Its **DirectML B ≥ 2 results (Intel and NVIDIA) are invalid**: they are batch-order artifacts (see below), 1.3–9.2× slower than the repeated medians. Its headline, **"WebGPU NVIDIA is the fastest backend at 1,955 positions/s (B = 64)", is superseded.** DirectML NVIDIA is faster at every B ≥ 2, and the repeated WebGPU B = 64 median is 1,868/s. Its CPU (8 threads) and WebGPU values fall within or near the repeated runs' ranges but are single measurements with no spread. Its 24-thread CPU configuration is not a baseline. Produced by the scripts in commit ec1a43b (`git.dirty` is true because they were not yet committed when it ran) |
 
-## What is measured
+### What is measured
 
 These reports measure ONNX Runtime's existing batched inference across execution providers. Batch size B is the leading dimension of one `[B, 112, 8, 8]` input tensor, filled by tiling eight fixed, pre-encoded positions (three lc0 reference positions and five seeded random-play positions). They do not measure:
 
 - **Custom WGSL neural inference.** All GPU work is done by the DirectML and WebGPU execution providers' own kernels, and this repository contains no WGSL.
 - **MCTS leaf-evaluation batching.** No search runs, and no scheduler collects leaves from a tree into batches. The results show what one ONNX Runtime call costs at each B, not search throughput or the latency of an integrated search pipeline.
 
-## Corrected results (repeated runs)
+### Corrected results (repeated runs)
 
 Median of the 3 run medians of `await session.run(feeds)`, ± half the min–max range of the run medians, and positions per second. B = 2 and 4 are in `MILESTONE2_INFERENCE_BENCH_REPEATED_2026-11-17.md`; per-run medians, pooled p10/p90, first-run latency and raw samples are in the JSON.
 
@@ -31,7 +52,7 @@ Median of the 3 run medians of `await session.run(feeds)`, ± half the min–max
 - **Peak throughput:** DirectML NVIDIA reaches about 3,630 positions/s at B = 128. That is about 1.9× the Node WebGPU NVIDIA peak (about 1,870/s at B = 64) and about 7.9× the best CPU result (461/s, 16 threads, B = 32).
 - **At B = 1 there is no clear winner.** DirectML NVIDIA (5.32 ms ±13%) and CPU with 16 threads (5.67 ms ±7%) overlap within run-to-run spread.
 
-## Methodology
+### Methodology
 
 - **A fresh process and ONNX Runtime session for every (run, configuration, batch size).** This avoids the DirectML artifact described below. It also means no session is warmed by another batch size for any provider.
 - **Order:** run *r* rotates the configuration order by 2*r* (the rule and the actual order are recorded in `method.runOrder`). Each (run, configuration) shuffles the batch-size order with a seeded generator (seed 20261117; per-run seeds recorded).
@@ -40,7 +61,7 @@ Median of the 3 run medians of `await session.run(feeds)`, ± half the min–max
 - **Validity:** every timing process confirms the model sha256, identical input planes, the expected GPU adapter (from Windows GPU performance counters), and AC power before and after. A cell is valid only if all 3 runs are.
 - **Aggregation:** the median of the per-run medians, with spread = (max − min) / median of the run medians. Positions/s = 1000 · B / that median. Raw samples are preserved in the JSON.
 
-## DirectML batch-order artifact
+### DirectML batch-order artifact
 
 A DirectML session is fast only for the first batch size it runs. In the diagnostic (median of 3 repeats, ms):
 
@@ -53,7 +74,7 @@ A DirectML session is fast only for the first batch size it runs. In the diagnos
 
 The original single-run report used one session per configuration with ascending batch sizes, so its DirectML B ≥ 2 values measured this effect, not the provider's throughput. `freeDimensionOverrides` has no observable effect through onnxruntime-node: the session input shape stays `["batch", 112, 8, 8]` and all 12 runs at a different batch size were accepted.
 
-## Disclosed conditions and limitations
+### Disclosed conditions and limitations
 
 - **Model:** the validated local candidate `app/public/models/t1-256x10.onnx`, sha256 `6b01974db0bf4f7c77ef8e00cdbe211333cf02d59c2b0f33348519254f5c4aea` (80,896,290 bytes). It passes `test/engine/lc0/reference.test.ts` but is **not** the `models.json` entry (`ccb65b20…`, 80,896,300 bytes).
 - **Node, not browser:** onnxruntime-node CPU, DirectML and WebGPU providers. The app runs onnxruntime-web (wasm with at most 4 threads, and browser WebGPU), which was not measured. Node WebGPU picks the adapter automatically (high-performance, always the NVIDIA GPU here), so there is no Node WebGPU Intel configuration.
@@ -62,7 +83,7 @@ The original single-run report used one session per configuration with ascending
 - **Scope:** 3 runs on one laptop (Intel Core Ultra 9 275HX, NVIDIA GeForce RTX 5060 Laptop GPU with driver 32.0.15.9608, Intel Graphics with driver 32.0.101.8860, Windows 11 26200, Node 24.22.3). Spread is run-to-run, not machine-to-machine.
 - **Sanitized model path:** before publication, `model.path` in all three reports was changed from the local absolute path to the repository-relative `app/public/models/t1-256x10.onnx`. That is the only edit to runner output: the model sha256, script hashes, raw samples, statistics, checks and all other metadata are as generated. Later runner versions record the relative path themselves.
 
-## Provenance
+### Provenance
 
 Each report records the git revision and the sha256 of `scripts/bench-inference.mjs`, `scripts/inference-support.mjs`, `scripts/probe-inference.mjs`, `package.json` and `package-lock.json` as they were on disk when it ran. The two repeated/diagnostic reports ran from uncommitted scripts on top of the commit recorded as `git.head` 4fb214d (`git.dirty` is true). That was its local ID before the history was rewritten for publication to sanitize `model.path`; it is now **bc19ec1**, whose files differ from the original 4fb214d only in the sanitized path line of the original report. Those exact scripts were then committed unchanged as **727a9a9**, and the reports as **61bae0b**. Commit 764219c changed the scripts afterwards (a diagnostic label and the recorded model path), so the current scripts no longer match the recorded hashes.
 
