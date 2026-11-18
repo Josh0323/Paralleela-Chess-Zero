@@ -2,7 +2,7 @@
 // These are pure functions over immutable statistics, with no tree, traversal, evaluator, or chess heuristics
 export { SearchError, type SearchErrorCode } from './errors.js';
 export { PRIOR_SUM_TOLERANCE, normalizePriors, validatePriorDistribution } from './priors.js';
-export { applyEdgeBackup, createEdgeStats, initialEdgeStats, meanActionValue, type EdgeStats } from './edge.js';
+export { applyEdgeBackup, applyVirtualLoss, createEdgeStats, initialEdgeStats, meanActionValue, type EdgeStats } from './edge.js';
 export {
   PMCTS_V4_TABLE1_PUCT,
   explorationCoefficient,

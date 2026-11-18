@@ -41,20 +41,28 @@ export function wdlValue(wdl: Wdl): number {
  * @throws SearchError with code 'invalid-number', 'invalid-prior', or 'invalid-distribution' for priors that fail Stage 1 validation
  */
 export async function readEvaluation(state: ChessState, evaluator: Evaluator): Promise<LeafEvaluation> {
+  return (await readEvaluations([state], evaluator))[0]!;
+}
+
+/** readEvaluation for several states in one evaluator call; results are in the order of states */
+export async function readEvaluations(states: readonly ChessState[], evaluator: Evaluator): Promise<readonly LeafEvaluation[]> {
   let result: unknown;
   try {
     // A synchronous throw and a rejected promise both land in the catch block
-    result = await evaluator.evaluate([state]);
+    result = await evaluator.evaluate(states);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new MctsError('evaluator-failed', `Evaluator failed: ${reason}`, { cause: error });
   }
 
-  if (!Array.isArray(result) || result.length !== 1) {
+  if (!Array.isArray(result) || result.length !== states.length) {
     const shape = Array.isArray(result) ? `an array of length ${result.length}` : String(result);
-    throw new MctsError('invalid-evaluation', `Evaluator must return an array with exactly one evaluation, received ${shape}`);
+    throw new MctsError('invalid-evaluation', `Evaluator must return an array of ${states.length} evaluations, received ${shape}`);
   }
-  const evaluation: unknown = result[0];
+  return states.map((state, i) => checkEvaluation(state, result[i]));
+}
+
+function checkEvaluation(state: ChessState, evaluation: unknown): LeafEvaluation {
   if (typeof evaluation !== 'object' || evaluation === null) {
     throw new MctsError('invalid-evaluation', `Evaluation must be an object, received ${String(evaluation)}`);
   }

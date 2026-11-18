@@ -28,7 +28,7 @@ export function sanitizeSettings(value: unknown): GameSettings {
       ? Math.min(NODES_MAX, Math.max(NODES_MIN, Math.round(raw['nodes'])))
       : DEFAULT_SETTINGS.nodes;
   const device = raw['device'] === 'cpu' || raw['device'] === 'gpu' ? raw['device'] : DEFAULT_SETTINGS.device;
-  const search = raw['search'] === 'tree' || raw['search'] === 'policy' ? raw['search'] : DEFAULT_SETTINGS.search;
+  const search = raw['search'] === 'tree' || raw['search'] === 'batched' || raw['search'] === 'policy' ? raw['search'] : DEFAULT_SETTINGS.search;
   return { engineId, side, nodes, device, search };
 }
 
