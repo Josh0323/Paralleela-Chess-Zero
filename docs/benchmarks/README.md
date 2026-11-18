@@ -21,7 +21,7 @@ All reports measure **selection only**: one PUCT selection step on immutable sna
 ## Inference
 
 
-Raw JSON reports of `npm run bench:inference` (`scripts/bench-inference.mjs`): full-network ONNX Runtime inference of the lc0 T1 256x10 model in **Node** (onnxruntime-node 1.31.1). These are not the browser app's onnxruntime-web paths, and no browser result is claimed. Reports are kept unchanged once saved, and the runner refuses to overwrite an existing file.
+Raw JSON reports of `npm run bench:inference` (`scripts/bench-inference.mjs`): full-network ONNX Runtime inference of the Lc0 T1 256x10 model in **Node** (onnxruntime-node 1.31.1). These are not the browser app's onnxruntime-web paths, and no browser result is claimed. Reports are kept unchanged once saved, and the runner refuses to overwrite an existing file.
 
 | File | Date | Runs | Status |
 |---|---|---|---|
@@ -57,20 +57,22 @@ Median of the 3 run medians of `await session.run(feeds)`, ± half the min–max
 - **A fresh process and ONNX Runtime session for every (run, configuration, batch size).** This avoids the DirectML artifact described below. It also means no session is warmed by another batch size for any provider.
 - **Order:** run *r* rotates the configuration order by 2*r* (the rule and the actual order are recorded in `method.runOrder`). Each (run, configuration) shuffles the batch-size order with a seeded generator (seed 20261117; per-run seeds recorded).
 - **Schedule:** 20 warmup and 50 timed runs for B ≤ 16; 10 and 30 for B ≥ 32. One call in flight. Each sample includes input upload, GPU completion and output readback. Samples exclude model loading, session creation, input encoding, policy softmax and search.
-- **Correctness:** every batch size checks its first and last outputs against the batch-1 outputs of the CPU reference configuration, element by element, with lc0's cross-backend tolerance, |a − b| ≤ max(1e-4 · max(|a|, |b|), 1e-5). All 288 checks in the repeated run passed. The reference is the first CPU configuration the runner gates: `node-cpu-t4` (4 threads) in the repeated run and `node-cpu-t8` (8 threads) in the DirectML diagnostic, as recorded in each report's `method.reference`.
+- **Correctness:** every batch size checks its first and last outputs against the batch-1 outputs of the CPU reference configuration, element by element, with Lc0's cross-backend tolerance, |a − b| ≤ max(1e-4 · max(|a|, |b|), 1e-5). All 288 checks in the repeated run passed. The reference is the first CPU configuration the runner gates: `node-cpu-t4` (4 threads) in the repeated run and `node-cpu-t8` (8 threads) in the DirectML diagnostic, as recorded in each report's `method.reference`.
 - **Validity:** every timing process confirms the model sha256, identical input planes, the expected GPU adapter (from Windows GPU performance counters), and AC power before and after. A cell is valid only if all 3 runs are.
 - **Aggregation:** the median of the per-run medians, with spread = (max − min) / median of the run medians. Positions/s = 1000 · B / that median. Raw samples are preserved in the JSON.
 
 ### DirectML batch-order artifact
 
-A DirectML session is fast only for the first batch size it runs. In the diagnostic (median of 3 repeats, ms):
+A DirectML session is fast only for the first batch size it runs. In the diagnostic (median of 3 repeat medians, with the fastest–slowest repeat median in parentheses, ms):
 
 | Variant | B = 1 | B = 2 | B = 4 | B = 16 |
 |---|---|---|---|---|
-| One session, batch sizes ascending | **5.06** | 39.51 | 47.04 | 57.08 |
-| One session, batch sizes descending | 47.97 | 47.77 | 45.32 | **7.40** |
-| Fresh process and session per batch size | 4.53 | 4.98 | 5.39 | 7.95 |
-| Fresh per batch size + `freeDimensionOverrides { batch: B }` | 4.96 | 5.88 | 5.09 | 8.09 |
+| Ascending reuse: one session, batch sizes 1 → 2 → 4 → 16 | **5.06** (4.75–5.09) | 39.51 (38.22–39.51) | 47.04 (46.58–54.46) | 57.08 (42.37–57.71) |
+| Descending reuse: one session, batch sizes 16 → 4 → 2 → 1 | 47.97 (45.04–59.68) | 47.77 (47.55–55.75) | 45.32 (43.41–48.10) | **7.40** (7.19–8.01) |
+| Fresh session per batch size: a fresh process and session for each batch size (the headline method) | 4.53 (4.43–5.81) | 4.98 (4.61–5.84) | 5.39 (4.88–5.50) | 7.95 (7.28–8.13) |
+| Fresh per batch size + `freeDimensionOverrides { batch: B }` | 4.96 (4.48–5.12) | 5.88 (4.64–5.90) | 5.09 (5.06–5.74) | 8.09 (7.90–8.20) |
+
+The ranges do not overlap: every reused-session repeat after the session's first batch size (38.22 ms or slower) is far slower than every fresh-session repeat (8.13 ms or faster).
 
 The original single-run report used one session per configuration with ascending batch sizes, so its DirectML B ≥ 2 values measured this effect, not the provider's throughput. `freeDimensionOverrides` has no observable effect through onnxruntime-node: the session input shape stays `["batch", 112, 8, 8]` and all 12 runs at a different batch size were accepted.
 
@@ -96,3 +98,41 @@ git show 727a9a9:scripts/probe-inference.mjs   | sha256sum   # 95c288c5… (reco
 ```
 
 `package.json` and `package-lock.json` were recorded as CRLF working-copy bytes (1768bd1b…, b9b1ec6a…). `git show 727a9a9:package.json | sed 's/$/\r/' | sha256sum` reproduces them.
+
+## Figures
+
+Presentation figures (16:9, PNG at 2400 × 1350 and SVG) in `figures/`, drawn by `scripts/plot-benchmarks.py` only from the committed reports. Every plotted value is also written to a manifest beside the figures (`figures/inference-plotted-values.json`, `figures/puct-plotted-values.json`), together with the sha256 of each source report. Each figure's footer states only how its points are aggregated, its scope and its source; the methodology below and above is not repeated on the figures. "NVIDIA GPU" in the legends is the RTX 5060 Laptop GPU, and the CPU is the Core Ultra 9 275HX (see **Scope** below).
+
+| Figure | What it shows | Source report |
+|---|---|---|
+| ![Inference throughput](figures/inference-throughput.png) `figures/inference-throughput.{png,svg}` | Full-network Lc0 inference, positions/s vs batch size (B = 1–128) for DirectML NVIDIA, Node WebGPU NVIDIA and CPU with 16 threads | `MILESTONE2_INFERENCE_BENCH_REPEATED_2026-11-17.json` |
+| ![Inference latency](figures/inference-latency.png) `figures/inference-latency.{png,svg}` | The same runs as time per batch (log scale, labelled ticks) | `MILESTONE2_INFERENCE_BENCH_REPEATED_2026-11-17.json` |
+| ![DirectML session reuse](figures/dml-session-reuse.png) `figures/dml-session-reuse.{png,svg}` | DirectML NVIDIA at B = 1, 2, 4, 16 for the first three variants in the batch-order table above (ascending reuse, descending reuse, fresh session per batch size). "First in session" marks the batch size each reused session ran first | `MILESTONE2_INFERENCE_DML_DIAGNOSTIC_2026-11-17.json` |
+| ![PUCT selection](figures/puct-selection.png) `figures/puct-selection.{png,svg}` | WebGPU PUCT **tree selection** (not inference) on the NVIDIA GPU vs the reference and lean CPU baselines, workloads W1 and W2, B = 1–65,536 | PR #5's `MILESTONE2_GPU_SELECT_BENCH_AC.json` at commit 40ffeaf |
+
+Points and bars are medians: the median of 3 independent run medians for inference, the median of 3 repeat medians for the diagnostic, and the median of a single AC-verified run for PUCT selection. The figures draw no error bars, but the measurements do vary:
+
+- **Inference:** the run-to-run spread of each cell is in the corrected-results table above (± half the min–max range of the run medians), and the min and max run medians are in the JSON report and in `figures/inference-plotted-values.json`. Most spreads are a few percent; the largest among the plotted configurations is ±13% (DirectML NVIDIA, B = 1).
+- **DirectML diagnostic:** the full repeat ranges are in the batch-order table above. They don't overlap between reused and fresh sessions, so the medians alone do not overstate the effect. The plotting script refuses to draw the chart if they ever overlap.
+- **PUCT selection:** the PR #5 report stores one run's medians only, so no range is available.
+
+Nothing is interpolated or extrapolated; lines only connect measured batch sizes. Inference positions/s = 1000 · B / median time per batch; PUCT selections/s = 1000 · B / median time per call.
+
+PUCT chart series: **WebGPU selection, end to end** is one whole production `GpuSelector.select` call on a GPU-resident snapshot, excluding snapshot serialization and upload (dawn.node WebGPU in Node). **CPU reference loop (Stage 1)** is `selectPuctAction` with per-call validation. **Lean CPU baseline** is a validation-free loop with precomputed tables. Each point is the median of 50 (B ≤ 256), 30 (B = 4,096) or 15 (B = 65,536) repetitions, and every GPU selection matched the CPU reference exactly.
+
+What the figures do **not** show:
+- The original single-run report (`MILESTONE2_INFERENCE_BENCH_2026-11-17.json`) is superseded and is not plotted. Its DirectML B ≥ 2 values are batch-order artifacts, and its "WebGPU fastest at 1,955 positions/s" headline no longer holds.
+- No browser (onnxruntime-web) inference and no custom WGSL neural-network layers were measured. The inference charts are ONNX Runtime in Node.
+- The PUCT chart is a separate workload: one PUCT selection step on tree snapshots, not MCTS and not neural-network inference. Its numbers come from PR #5 and aren't comparable with the inference charts.
+- **B means different things on the two kinds of chart.** On the inference charts, B is the number of positions in one `session.run` call: B full Lc0 network evaluations. On the PUCT chart, B is the number of independent selection requests in one call, each choosing the best outgoing edge of one node in an immutable snapshot. No network runs. A given B therefore stands for a different amount and kind of work on each chart. Neither kind of chart measures end-to-end MCTS throughput (selection, expansion, evaluation and backup together, in nodes per second). "End to end" in the PUCT legend means one whole `GpuSelector.select` call, not a full search.
+
+To reproduce, run from the repository root with Python 3.11 or later:
+
+```sh
+python -m pip install -r scripts/requirements-plots.txt   # matplotlib 3.10.6, numpy 2.2.6
+python scripts/plot-benchmarks.py           # writes docs/benchmarks/figures/
+python scripts/plot-benchmarks.py --check   # regenerates in a temporary folder and compares byte for byte
+```
+
+- **Determinism:** the output is byte-identical between runs with the pinned matplotlib version. No timestamps or tool versions are embedded, text is drawn as paths, and the font is matplotlib's bundled DejaVu Sans.
+- **Where the PUCT data comes from:** the PUCT chart reads `docs/benchmarks/MILESTONE2_GPU_SELECT_BENCH_AC.json` if it is present (after PR #5 merges), otherwise `git show 40ffeaf:<that path>`. The script refuses the file unless its sha256 matches PR #5's committed report. If neither source is available, for example when PR #5's branch hasn't been fetched, it skips that chart with a message.
