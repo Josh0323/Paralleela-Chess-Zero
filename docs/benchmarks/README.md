@@ -8,6 +8,13 @@ Raw JSON reports of `npm run bench:inference` (`scripts/bench-inference.mjs`): f
 | `MILESTONE2_INFERENCE_DML_DIAGNOSTIC_2026-11-17.json` / `.md` | 2026-11-17 | 3 per variant | DirectML NVIDIA batch-order diagnostic (B = 1, 2, 4, 16). Explains why the original report's DirectML numbers are wrong |
 | `MILESTONE2_INFERENCE_BENCH_2026-11-17.json` | 2026-11-17 | 1 per configuration | **Superseded** preliminary single run, kept for provenance. Its **DirectML B ≥ 2 results (Intel and NVIDIA) are invalid**: they are batch-order artifacts (see below), 1.3–9.2× slower than the repeated medians. Its headline, **"WebGPU NVIDIA is the fastest backend at 1,955 positions/s (B = 64)", is superseded.** DirectML NVIDIA is faster at every B ≥ 2, and the repeated WebGPU B = 64 median is 1,868/s. Its CPU (8 threads) and WebGPU values fall within or near the repeated runs' ranges but are single measurements with no spread. Its 24-thread CPU configuration is not a baseline. Produced by the scripts in commit ec1a43b (`git.dirty` is true because they were not yet committed when it ran) |
 
+## What is measured
+
+These reports measure ONNX Runtime's existing batched inference across execution providers. Batch size B is the leading dimension of one `[B, 112, 8, 8]` input tensor, filled by tiling eight fixed, pre-encoded positions (three lc0 reference positions and five seeded random-play positions). They do not measure:
+
+- **Custom WGSL neural inference.** All GPU work is done by the DirectML and WebGPU execution providers' own kernels, and this repository contains no WGSL.
+- **MCTS leaf-evaluation batching.** No search runs, and no scheduler collects leaves from a tree into batches. The results show what one ONNX Runtime call costs at each B, not search throughput or the latency of an integrated search pipeline.
+
 ## Corrected results (repeated runs)
 
 Median of the 3 run medians of `await session.run(feeds)`, ± half the min–max range of the run medians, and positions per second. B = 2 and 4 are in `MILESTONE2_INFERENCE_BENCH_REPEATED_2026-11-17.md`; per-run medians, pooled p10/p90, first-run latency and raw samples are in the JSON.
