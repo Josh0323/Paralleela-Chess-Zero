@@ -233,10 +233,11 @@ LEFT = 0.095
 
 def new_figure(title: str, subtitle: str, footer: str, panels: int = 1, top: float = 0.80):
     fig, axes = plt.subplots(1, panels, figsize=FIG_SIZE, dpi=DPI, sharey=panels > 1)
-    fig.subplots_adjust(left=LEFT, right=0.82 if panels == 1 else 0.97, top=top, bottom=0.235, wspace=0.08)
+    wrapped = "\n".join(textwrap.fill(par, width=138) for par in footer.split("\n"))
+    lines = wrapped.count("\n") + 1  # the plot area starts above the footer and the x-axis label band
+    fig.subplots_adjust(left=LEFT, right=0.82 if panels == 1 else 0.97, top=top, bottom=0.135 + 0.026 * lines, wspace=0.08)
     fig.text(LEFT, 0.935, title, fontsize=21, fontweight="bold", color=INK, ha="left", va="baseline")
     fig.text(LEFT, 0.885, subtitle, fontsize=13, color=INK_2, ha="left", va="baseline")
-    wrapped = "\n".join(textwrap.fill(par, width=138) for par in footer.split("\n"))
     fig.text(LEFT, 0.018, wrapped, fontsize=10.5, color=MUTED, ha="left", va="bottom", linespacing=1.45)
     for ax in axes if panels > 1 else [axes]:
         style_axes(ax)
@@ -260,11 +261,18 @@ def batch_axis(ax, batches: list[int], label: str = "Batch size (positions per c
     ax.set_xlabel(label, labelpad=10)
 
 
+def range_whiskers(ax, xs, centres, lows, highs, zorder: float) -> None:
+    """Capped dark whiskers from min(lows, highs) to max(lows, highs), drawn above the marks so short ranges stay visible"""
+    bottom = [c - min(lo, hi) for c, lo, hi in zip(centres, lows, highs)]
+    top = [max(lo, hi) - c for c, lo, hi in zip(centres, lows, highs)]
+    ax.errorbar(xs, centres, yerr=[bottom, top], fmt="none", ecolor=INK, elinewidth=1.4, capsize=5, capthick=1.4, zorder=zorder)
+
+
 def line(ax, xs, ys, colour, label, lows=None, highs=None, z: float = 0) -> None:
-    if lows is not None:
-        ax.vlines(xs, lows, highs, colors=colour, linewidth=1.4, alpha=0.9, zorder=2)
     ax.plot(xs, ys, color=colour, linewidth=2.4, solid_joinstyle="round", solid_capstyle="round", zorder=3 + z, label=label)
     ax.plot(xs, ys, linestyle="none", marker="o", markersize=8.5, markerfacecolor=colour, markeredgecolor=SURFACE, markeredgewidth=2, zorder=4 + z)
+    if lows is not None:
+        range_whiskers(ax, xs, ys, lows, highs, zorder=6 + z)
 
 
 def end_label(ax, x, y, text) -> None:
@@ -286,7 +294,8 @@ def save(fig, out_dir: Path, name: str) -> list[str]:
 
 
 SOURCE_NOTE_INFERENCE = (
-    "Median of 3 independent run medians; whiskers span the fastest and slowest run median. Fresh process and session per batch size; "
+    "Points: median of 3 independent run medians. Black capped whiskers: fastest to slowest run median (often shorter than the marker). "
+    "Positions/s = batch size ÷ median time per batch. Fresh process and session per batch size; "
     "2 shape ops stay on CPU for both GPU providers. Node only (onnxruntime-node): not the browser app, not custom WGSL layers. "
     "Balanced power plan, AC power, GPU clocks not pinned.\n"
     f"Source: {INFERENCE_REPORT}"
@@ -357,7 +366,7 @@ def chart_dml(series: dict, out_dir: Path) -> list[str]:
         f"{min(p['medianOfRepeatMediansMs'] for p in fresh):.1f}–{max(p['medianOfRepeatMediansMs'] for p in fresh):.1f} ms"
     )
     footer = (
-        "Median of 3 repeats per variant; whiskers span the fastest and slowest repeat median. A reused DirectML session is fast only for the "
+        "Bars: median of 3 repeats per variant. Black capped whiskers: fastest to slowest repeat median. A reused DirectML session is fast only for the "
         "first batch size it runs. freeDimensionOverrides (not shown) had no observable effect. Node onnxruntime-node 1.31.1.\n"
         f"Source: {DIAGNOSTIC_REPORT}"
     )
@@ -371,7 +380,7 @@ def chart_dml(series: dict, out_dir: Path) -> list[str]:
         xs = [i + off for i in range(len(pts))]
         meds = [p["medianOfRepeatMediansMs"] for p in pts]
         ax.bar(xs, meds, width=width, color=colour, label=name, zorder=3, linewidth=0)
-        ax.vlines(xs, [p["minRepeatMedianMs"] for p in pts], [p["maxRepeatMedianMs"] for p in pts], colors=INK_2, linewidth=1.3, zorder=4)
+        range_whiskers(ax, xs, meds, [p["minRepeatMedianMs"] for p in pts], [p["maxRepeatMedianMs"] for p in pts], zorder=4)
         if vid in DIAG_FIRST:
             i = batches.index(DIAG_FIRST[vid])
             top = max(meds[i], pts[i]["maxRepeatMedianMs"])
@@ -392,9 +401,11 @@ def chart_dml(series: dict, out_dir: Path) -> list[str]:
 
 def chart_puct(puct: dict, where: str, out_dir: Path) -> list[str]:
     footer = (
-        "One PUCT selection step on immutable tree snapshots (selection only: not MCTS, not neural-network inference). Single AC-verified run, "
-        "median of 50 (B ≤ 256), 30 (B = 4,096) or 15 (B = 65,536) repetitions; every GPU selection matched the CPU reference exactly. "
-        "dawn.node WebGPU in Node.\n"
+        "One PUCT selection step on immutable tree snapshots (selection only: not MCTS, not neural-network inference). Selections/s = batch "
+        "size ÷ median time per call. WebGPU end to end: production GpuSelector.select on a GPU-resident snapshot, excluding snapshot "
+        "serialization and upload. CPU reference: Stage 1 selectPuctAction with per-call validation. Lean CPU: validation-free loop with "
+        "precomputed tables. Single AC-verified run (the report stores medians only, so no whiskers): median of 50 (B ≤ 256), 30 (B = 4,096) "
+        "or 15 (B = 65,536) repetitions; every GPU selection matched the CPU reference exactly. dawn.node WebGPU in Node.\n"
         f"Source: PR #5 report {where}"
     )
     fig, axes = new_figure("WebGPU PUCT tree selection throughput", "One selection step on the NVIDIA RTX 5060 Laptop GPU vs two CPU baselines · two workloads",
@@ -410,7 +421,7 @@ def chart_puct(puct: dict, where: str, out_dir: Path) -> list[str]:
         batch_axis(ax, xs, "Batch size (selection requests per call)")
         ax.set_xlim(xs[0] / 2.2, xs[-1] * 2.2)
         title = w["workload"].split("(")[0].split(",")[0].strip()  # e.g. "W2 seeded midgame"
-        ax.set_title(f"{title} · {w['nodes']:,} nodes", fontsize=14, color=INK, loc="left", pad=10)
+        ax.set_title(f"{title} · {w['nodes']:,} nodes, {w['edges']:,} edges", fontsize=14, color=INK, loc="left", pad=10)
         ax.set_yscale("log")
     lo, hi = min(all_rates), max(all_rates)
     bottom, top = 10 ** math.floor(math.log10(lo)), hi * 1.8
