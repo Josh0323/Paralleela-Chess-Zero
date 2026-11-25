@@ -7,7 +7,7 @@
  * - timedEvaluator: records the enter and exit time and batch size of every call (Tier 1, plan §2), with optional hooks so the
  *   Tier 2 profiler can treat the call as a probe
  * - callRecorder: records the historyKey of every state in every call, so two runs can be compared call by call (plan §5)
- * - recordThroughEvaluator / replayEvaluator: record evaluations by historyKey, then serve them back at almost no cost (plan §3, §4)
+ * - recordThroughEvaluator / replayEvaluator: record evaluations by stateKey, then serve them back at almost no cost (plan §3, §4)
  * - syntheticEvaluator: a deterministic, uneven source of evaluations, the same rule as hashedEvaluator in test/mcts/batched.test.ts
  */
 
@@ -15,6 +15,12 @@ import type { ChessState, Evaluation, Evaluator } from '../../src/index.js';
 import { historyKey, wdlFromValue } from './mcts.js';
 
 const now = (): number => performance.now();
+
+/**
+ * Identity of a state in a replay table shared across roots: its start FEN and the moves played from it
+ * historyKey alone is not enough, because every root built with ChessState.fromFen has the same empty history as the start position
+ */
+export const stateKey = (state: ChessState): string => `${state.startFen}|${historyKey(state)}`;
 
 export interface EvaluatorCallTiming {
   readonly enter: number;
@@ -82,20 +88,20 @@ export function callRecorder(inner: Evaluator): CallRecorder {
 export function recordThroughEvaluator(inner: Evaluator, table: Map<string, Evaluation>): Evaluator {
   return {
     async evaluate(states) {
-      const missing = states.filter((state) => !table.has(historyKey(state)));
+      const missing = states.filter((state) => !table.has(stateKey(state)));
       if (missing.length > 0) {
         const result = await inner.evaluate(missing);
         if (!Array.isArray(result) || result.length !== missing.length) throw new Error(`record: inner evaluator returned ${String(result?.length)} evaluations for ${missing.length} states`);
-        missing.forEach((state, i) => table.set(historyKey(state), result[i]!));
+        missing.forEach((state, i) => table.set(stateKey(state), result[i]!));
       }
-      return states.map((state) => table.get(historyKey(state))!);
+      return states.map((state) => table.get(stateKey(state))!);
     },
     dispose: () => inner.dispose(),
   };
 }
 
 /**
- * Serves recorded evaluations by historyKey
+ * Serves recorded evaluations by stateKey
  *
  * A state that was never recorded throws: the search only asks for it if its tree has diverged from the recording run,
  * which is itself a correctness failure of the instrumentation
@@ -105,8 +111,8 @@ export function replayEvaluator(recorded: ReadonlyMap<string, Evaluation>): Eval
     evaluate(states) {
       return Promise.resolve(
         states.map((state) => {
-          const evaluation = recorded.get(historyKey(state));
-          if (evaluation === undefined) throw new Error(`replay: no recorded evaluation for '${historyKey(state)}' (${state.fen()})`);
+          const evaluation = recorded.get(stateKey(state));
+          if (evaluation === undefined) throw new Error(`replay: no recorded evaluation for '${stateKey(state)}' (${state.fen()})`);
           return evaluation;
         }),
       );

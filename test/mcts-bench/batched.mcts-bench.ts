@@ -302,7 +302,7 @@ interface RecordedConfig {
 interface RecordingFile {
   readonly schema: 'pcz-mcts-recording/1';
   readonly evaluator: Record<string, unknown>;
-  /** [historyKey, priors in the evaluator's own Map order, wdl], sorted by historyKey */
+  /** [stateKey (start FEN | history), priors in the evaluator's own Map order, wdl], sorted by stateKey */
   readonly entries: readonly (readonly [string, readonly (readonly [string, number])[], Wdl])[];
   readonly configs: Readonly<Record<string, RecordedConfig>>;
 }
