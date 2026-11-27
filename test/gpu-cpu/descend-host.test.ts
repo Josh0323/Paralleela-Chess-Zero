@@ -16,7 +16,8 @@ import { GpuDescentError } from '../../src/gpu/descent-errors.js';
 import { buildSelectionTables } from '../../src/gpu/tables.js';
 import { uploadSelectionTables } from '../../src/gpu/upload.js';
 import { descendModelDispatch } from '../helpers/descend-model.js';
-import { checkRound } from '../helpers/descent-reference.js';
+import { checkRound, referenceRound } from '../helpers/descent-reference.js';
+import type { TreeEdge } from '../../src/mcts/node.js';
 import { grownTree } from '../helpers/descent-trees.js';
 import { DESCENT_ROOTS } from '../helpers/descent-workloads.js';
 import { DEFAULT_LIMITS, MockDevice } from '../helpers/mock-gpu.js';
@@ -196,5 +197,38 @@ describe('HOST-2 GpuTreeArena', () => {
     arena.destroy();
     await expectDescentError(arena.flush(), 'disposed');
     await expectDescentError(arena.readBack(), 'disposed');
+  });
+});
+
+describe('reference round and kernel model agree from mid-batch virtual-loss states', () => {
+  it.each(DESCENT_ROOTS)('%s', async (_, state) => {
+    for (const budget of [1, 100]) {
+      const device = new MockDevice();
+      device.onDispatch = (context) => descendModelDispatch(context);
+      const root = await grownTree(state, PUCT, budget, 16);
+      const mirror = new TreeMirror(root);
+      const arena = await GpuTreeArena.create(device.asDevice(), mirror);
+      const prefix = referenceRound(root, new Map(), 5, PUCT);
+      const virtual = new Map<TreeEdge, number>();
+      for (const r of prefix.records) if (r.kind === 'LEAF') for (const e of r.edges) virtual.set(e, (virtual.get(e) ?? 0) + 1);
+      for (const [e, k] of virtual) mirror.setVirtualLoss(mirror.edgeSlot(e)!, k);
+      await arena.flush();
+      const want = 16;
+      const rootVisits = root.edges.reduce((s, e) => s + e.stats.visits, 0);
+      const selection = buildSelectionTables(PUCT, rootVisits + want + 6);
+      const tables = await uploadSelectionTables(device.asDevice(), selection);
+      const descender = await GpuDescender.create(device.asDevice());
+      const round = await descender.round(arena, tables, { want, maxDepth: 256, pathCapacity: want * (mirror.maxNodeDepth + 1) });
+      const check = checkRound({ root, virtual, options: PUCT, tables: selection, mirror, round });
+      expect(check.failures).toEqual([]);
+      // When strict, the model's walks are exactly the reference round's walks, with the same stop
+      const reference = referenceRound(root, virtual, want, PUCT);
+      if (check.strict) {
+        expect(round.records.map((r) => [...round.paths.subarray(r.pathStart, r.pathStart + r.pathLength)])).toEqual(reference.records.map((r) => r.edges.map((e) => mirror.edgeSlot(e)!)));
+        expect(['FULL', 'COLLISION', 'TERMINAL_CHILD'][round.status.code]).toBe(reference.stop);
+      }
+      const back = new Uint32Array((await arena.readBack()).vl.slice().buffer);
+      for (let slot = 0; slot < mirror.edgeCount; slot++) expect(back[slot]).toBe(check.expectedVirtual.get(mirror.edge(slot)!) ?? 0);
+    }
   });
 });

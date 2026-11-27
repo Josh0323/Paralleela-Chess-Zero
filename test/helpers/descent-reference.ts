@@ -289,6 +289,8 @@ export class DescentStats {
   readonly maxRatio = { q: 0, u: 0, score: 0 };
   diagnosedEdges = 0;
   readonly failures: string[] = [];
+  /** Admissible near-ties where the GPU took a different edge than the f64 oracle (ADMISSIBLE-DIVERGENT steps) */
+  readonly divergent: string[] = [];
 
   add(check: RoundCheck, round: DescentRound, label: string): void {
     this.counts.rounds++;
@@ -297,6 +299,9 @@ export class DescentStats {
       this.counts.steps++;
       this.counts[s.classification]++;
       if (s.classification === 'NEAR_TIE') this.counts[s.agrees ? 'NEAR_TIE_AGREE' : 'NEAR_TIE_DIFFER']++;
+      if (s.classification === 'NEAR_TIE' && !s.agrees && this.divergent.length < 50) {
+        this.divergent.push(`${label}: oracle ${s.oracleIndex}, gpu ${s.gpuIndex}, ${s.reasons.join('+')}, ${s.detail}`);
+      }
     }
     for (const k of ['q', 'u', 'score'] as const) this.maxRatio[k] = Math.max(this.maxRatio[k], check.maxRatio[k]);
     this.diagnosedEdges += check.diagnosedEdges;
@@ -304,6 +309,68 @@ export class DescentStats {
   }
 
   summary(): Record<string, unknown> {
-    return { ...this.counts, maxRatio: { ...this.maxRatio }, diagnosedEdges: this.diagnosedEdges, failures: this.failures.length };
+    return { ...this.counts, maxRatio: { ...this.maxRatio }, diagnosedEdges: this.diagnosedEdges, failures: this.failures.length, divergent: [...this.divergent] };
   }
+}
+
+// ---- REF-1: the §5.3 round protocol on the CPU, with oracle picks in place of the GPU ----
+
+export interface ReferenceWalk {
+  readonly nodes: readonly ExpandedNode[];
+  readonly edges: readonly TreeEdge[];
+}
+
+export type ReferenceStop = 'FULL' | 'COLLISION' | 'TERMINAL_CHILD';
+
+export interface ReferenceRound {
+  readonly records: readonly (ReferenceWalk & { readonly kind: 'LEAF' | 'TERMINAL_CHILD' })[];
+  readonly stop: ReferenceStop;
+}
+
+/** BatchedMcts.#walk: descend with the batch's virtual losses added, to an unexpanded edge or a terminal child */
+export function referenceWalk(root: ExpandedNode, virtual: ReadonlyMap<TreeEdge, number>, options: PuctOptions): ReferenceWalk {
+  const nodes: ExpandedNode[] = [];
+  const edges: TreeEdge[] = [];
+  let node = root;
+  for (;;) {
+    const selection = selectPuctAction(
+      node.edges.map((edge) => {
+        const losses = virtual.get(edge);
+        return { action: edge.action, stats: losses === undefined ? edge.stats : applyVirtualLoss(edge.stats, losses) };
+      }),
+      options,
+    );
+    const edge = node.edges[selection.index]!;
+    nodes.push(node);
+    edges.push(edge);
+    if (edge.child === null || edge.child.kind === 'terminal') return { nodes, edges };
+    node = edge.child;
+  }
+}
+
+/** One round with the kernel's semantics (§5.2): LEAF walks add virtual loss to a local copy; stop on want, collision or terminal child */
+export function referenceRound(root: ExpandedNode, virtual: ReadonlyMap<TreeEdge, number>, want: number, options: PuctOptions): ReferenceRound {
+  const local = new Map(virtual);
+  const records: (ReferenceWalk & { kind: 'LEAF' | 'TERMINAL_CHILD' })[] = [];
+  for (;;) {
+    const walk = referenceWalk(root, local, options);
+    const leaf = walk.edges.at(-1)!;
+    if (leaf.child !== null) {
+      records.push({ ...walk, kind: 'TERMINAL_CHILD' });
+      return { records, stop: 'TERMINAL_CHILD' };
+    }
+    if (local.has(leaf)) return { records, stop: 'COLLISION' };
+    records.push({ ...walk, kind: 'LEAF' });
+    for (const edge of walk.edges) local.set(edge, (local.get(edge) ?? 0) + 1);
+    if (records.length === want) return { records, stop: 'FULL' };
+  }
+}
+
+export interface ProtocolCounters {
+  rounds: number;
+  terminalChildStops: number;
+  newTerminalTruncations: number;
+  discardedRecords: number;
+  collisions: number;
+  collisionsIgnoredAfterTruncation: number;
 }
