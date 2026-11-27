@@ -11,6 +11,7 @@
  */
 
 import type { ExpandedNode, SearchNode, TreeEdge } from '../mcts/node.js';
+import { BUFFER_USAGE, MAP_MODE_READ, maxStorageBytes, withErrorScopes, type GpuBufferLike, type GpuDeviceLike } from './device.js';
 import { GpuDescentError } from './descent-errors.js';
 import {
   EDGE,
@@ -86,6 +87,7 @@ export class TreeMirror {
   readonly #edgeStart: number[] = [];
   readonly #depth: number[] = [];
   #maxNodeDepth = 0;
+  #maxEdgeCount = 0;
   readonly #dirtyNodes = new Set<number>();
   readonly #dirtyEdges = new Set<number>();
   readonly #dirtyVl = new Set<number>();
@@ -127,6 +129,11 @@ export class TreeMirror {
   /** Largest depth of any node (root = 0); a walk has at most maxNodeDepth + 1 edges */
   get maxNodeDepth(): number {
     return this.#maxNodeDepth;
+  }
+
+  /** Largest edge count of any node: the diagnostics stride */
+  get maxEdgeCount(): number {
+    return this.#maxEdgeCount;
   }
 
   /** True once since the last takeGrown(): the byte arrays were reallocated, so GPU buffers must be recreated */
@@ -287,6 +294,7 @@ export class TreeMirror {
       this.#maxNodeDepth = Math.max(this.#maxNodeDepth, item.depth);
       this.#nodeCount = index + 1;
       const count = item.node.kind === 'expanded' ? item.node.edges.length : 0;
+      this.#maxEdgeCount = Math.max(this.#maxEdgeCount, count);
       const words = [edgeStart, count, item.node.kind === 'expanded' ? NODE_KIND_EXPANDED : NODE_KIND_TERMINAL, 0, item.parentNode, item.parentEdgeLocal, item.depth, flags];
       words.forEach((w, k) => this.#nodeView.setUint32(index * NODE_HEADER_BYTES + 4 * k, w, true));
       this.#dirtyNodes.add(index);
@@ -324,5 +332,161 @@ export class TreeMirror {
     if (this.#nodeView.getUint32(at, true) === sum && !this.#dirtyNodes.has(index)) return;
     this.#nodeView.setUint32(at, sum, true);
     this.#dirtyNodes.add(index);
+  }
+}
+
+/** Usage of the arena's tree and virtual-loss buffers: host-writable, bindable, and readable back by tests (G15) */
+export const ARENA_USAGE = BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_DST | BUFFER_USAGE.COPY_SRC;
+
+/** What one flush wrote: the dirty ranges, or everything after a reallocation */
+export type FlushReport = { readonly kind: 'ranges'; readonly ranges: DirtyRanges } | { readonly kind: 'full' };
+
+/**
+ * The GPU side of the arena: buffers sized to the mirror's capacity, written only from the mirror (§3.1, §3.4)
+ *
+ * The kernel binds nodes and edges read-only and vl read-write. After growth, the old buffers are retired, not destroyed, until
+ * releaseRetired() runs after the next completed readback, so no queued work can reference a destroyed buffer.
+ */
+export class GpuTreeArena {
+  readonly device: GpuDeviceLike;
+  readonly mirror: TreeMirror;
+  #nodes: GpuBufferLike;
+  #edges: GpuBufferLike;
+  #vl: GpuBufferLike;
+  readonly #retired: GpuBufferLike[] = [];
+  #destroyed = false;
+
+  private constructor(device: GpuDeviceLike, mirror: TreeMirror, buffers: { nodes: GpuBufferLike; edges: GpuBufferLike; vl: GpuBufferLike }) {
+    this.device = device;
+    this.mirror = mirror;
+    this.#nodes = buffers.nodes;
+    this.#edges = buffers.edges;
+    this.#vl = buffers.vl;
+  }
+
+  /**
+   * Allocates buffers at the mirror's capacity and writes the whole mirror
+   *
+   * @throws GpuDescentError 'capacity-exceeded' when a buffer exceeds the device's storage binding size; WebGPU errors as GpuSelectionError
+   */
+  static async create(device: GpuDeviceLike, mirror: TreeMirror): Promise<GpuTreeArena> {
+    const buffers = await GpuTreeArena.#allocate(device, mirror);
+    const arena = new GpuTreeArena(device, mirror, buffers);
+    mirror.takeGrown();
+    mirror.takeDirty();
+    return arena;
+  }
+
+  static async #allocate(device: GpuDeviceLike, mirror: TreeMirror): Promise<{ nodes: GpuBufferLike; edges: GpuBufferLike; vl: GpuBufferLike }> {
+    const all = mirror.allocated();
+    const limit = maxStorageBytes(device.limits);
+    for (const [name, bytes] of [['node', all.nodes.byteLength], ['edge', all.edges.byteLength], ['virtual-loss', all.vl.byteLength]] as const) {
+      if (bytes > limit) throw new GpuDescentError('capacity-exceeded', `The ${name} buffer needs ${bytes} bytes, above the storage binding limit ${limit}`);
+    }
+    const created: GpuBufferLike[] = [];
+    try {
+      return await withErrorScopes(device, 'arena allocation', () => {
+        const make = (bytes: Uint8Array, label: string) => {
+          const buffer = device.createBuffer({ size: bytes.byteLength, usage: ARENA_USAGE, label });
+          created.push(buffer);
+          device.queue.writeBuffer(buffer, 0, bytes);
+          return buffer;
+        };
+        return { nodes: make(all.nodes, 'pcz-arena-nodes'), edges: make(all.edges, 'pcz-arena-edges'), vl: make(all.vl, 'pcz-arena-vl') };
+      });
+    } catch (error) {
+      for (const b of created) b.destroy();
+      throw error;
+    }
+  }
+
+  get nodes(): GpuBufferLike {
+    return this.#nodes;
+  }
+
+  get edges(): GpuBufferLike {
+    return this.#edges;
+  }
+
+  get vl(): GpuBufferLike {
+    return this.#vl;
+  }
+
+  get destroyed(): boolean {
+    return this.#destroyed;
+  }
+
+  /** Writes every change since the last flush: dirty ranges, or the whole mirror into new buffers after growth */
+  async flush(): Promise<FlushReport> {
+    this.#checkUsable();
+    if (this.mirror.takeGrown()) {
+      const buffers = await GpuTreeArena.#allocate(this.device, this.mirror);
+      this.#retired.push(this.#nodes, this.#edges, this.#vl);
+      this.#nodes = buffers.nodes;
+      this.#edges = buffers.edges;
+      this.#vl = buffers.vl;
+      this.mirror.takeDirty();
+      return { kind: 'full' };
+    }
+    const ranges = this.mirror.takeDirty();
+    const all = this.mirror.allocated();
+    await withErrorScopes(this.device, 'arena flush', () => {
+      const write = (buffer: GpuBufferLike, bytes: Uint8Array, size: number, list: readonly RecordRange[]) => {
+        for (const r of list) this.device.queue.writeBuffer(buffer, r.start * size, bytes.subarray(r.start * size, r.end * size));
+      };
+      write(this.#nodes, all.nodes, NODE_HEADER_BYTES, ranges.nodes);
+      write(this.#edges, all.edges, EDGE_RECORD_BYTES, ranges.edges);
+      write(this.#vl, all.vl, 4, ranges.vl);
+    });
+    return { kind: 'ranges', ranges };
+  }
+
+  /** Destroys buffers retired by growth; call only after a readback that followed the growth has completed */
+  releaseRetired(): void {
+    for (const b of this.#retired.splice(0)) b.destroy();
+  }
+
+  /** Reads the GPU buffers back over [0, count): the consistency check of G15 */
+  async readBack(): Promise<{ readonly nodes: Uint8Array; readonly edges: Uint8Array; readonly vl: Uint8Array }> {
+    this.#checkUsable();
+    const sizes = { nodes: this.mirror.nodeCount * NODE_HEADER_BYTES, edges: this.mirror.edgeCount * EDGE_RECORD_BYTES, vl: this.mirror.edgeCount * 4 };
+    const staging: GpuBufferLike[] = [];
+    try {
+      const copies = await withErrorScopes(this.device, 'arena readback', () => {
+        const encoder = this.device.createCommandEncoder();
+        const out = (['nodes', 'edges', 'vl'] as const).map((name) => {
+          const size = Math.max(4, sizes[name]);
+          const s = this.device.createBuffer({ size, usage: BUFFER_USAGE.MAP_READ | BUFFER_USAGE.COPY_DST, label: `pcz-arena-${name}-staging` });
+          staging.push(s);
+          const source = name === 'nodes' ? this.#nodes : name === 'edges' ? this.#edges : this.#vl;
+          if (sizes[name] > 0) encoder.copyBufferToBuffer(source, 0, s, 0, sizes[name]);
+          return s;
+        });
+        this.device.queue.submit([encoder.finish()]);
+        return out;
+      });
+      const read = async (buffer: GpuBufferLike, size: number) => {
+        await buffer.mapAsync(MAP_MODE_READ, 0, Math.max(4, size));
+        const bytes = new Uint8Array(buffer.getMappedRange(0, Math.max(4, size)).slice(0, size));
+        buffer.unmap();
+        return bytes;
+      };
+      return { nodes: await read(copies[0]!, sizes.nodes), edges: await read(copies[1]!, sizes.edges), vl: await read(copies[2]!, sizes.vl) };
+    } finally {
+      for (const s of staging) s.destroy();
+    }
+  }
+
+  destroy(): void {
+    if (this.#destroyed) return;
+    this.#destroyed = true;
+    this.releaseRetired();
+    this.#nodes.destroy();
+    this.#edges.destroy();
+    this.#vl.destroy();
+  }
+
+  #checkUsable(): void {
+    if (this.#destroyed) throw new GpuDescentError('disposed', 'The arena has been destroyed');
   }
 }

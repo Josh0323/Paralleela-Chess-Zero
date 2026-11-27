@@ -8,7 +8,10 @@
  */
 
 import { applyVirtualLoss, selectPuctAction, type ActionEdge, type PuctOptions, type PuctSelection } from '../../src/index.js';
-import type { TreeEdge } from '../../src/mcts/node.js';
+import type { ExpandedNode, TreeEdge } from '../../src/mcts/node.js';
+import type { TreeMirror } from '../../src/gpu/arena.js';
+import type { DescentRound } from '../../src/gpu/descend.js';
+import { DESCEND_STATUS, WALK_KIND } from '../../src/gpu/descend.wgsl.js';
 import { encodeMoveKey } from '../../src/gpu/move-key.js';
 import type { SelectionTables } from '../../src/gpu/tables.js';
 import { ETA, U, type Classification, type Reason } from './equivalence.js';
@@ -176,4 +179,131 @@ export function stepErrorRatios(analysis: StepAnalysis, diag: Float32Array, offs
     u: Math.abs(diag[offset + 3 * i + 1]! - e.u64) / e.boundU,
     score: Math.abs(diag[offset + 3 * i + 2]! - e.s64) / e.tau,
   }));
+}
+
+// ---- Round checker (§8.3): replays one GPU round against the oracle, following the GPU's admissible choices ----
+
+export interface RoundCheckInput {
+  readonly root: ExpandedNode;
+  /** The CPU virtual-loss map when the round was dispatched */
+  readonly virtual: ReadonlyMap<TreeEdge, number>;
+  readonly options: PuctOptions;
+  readonly tables: SelectionTables;
+  readonly mirror: TreeMirror;
+  readonly round: DescentRound;
+}
+
+export interface RoundCheck {
+  readonly failures: readonly string[];
+  readonly steps: readonly StepComparison[];
+  /** Every step took the oracle's edge */
+  readonly strict: boolean;
+  /** The virtual-loss map the kernel must have left: the input plus one per edge of every LEAF walk */
+  readonly expectedVirtual: ReadonlyMap<TreeEdge, number>;
+  readonly maxRatio: { q: number; u: number; score: number };
+  readonly diagnosedEdges: number;
+}
+
+export function checkRound(input: RoundCheckInput): RoundCheck {
+  const { root, options, tables, mirror, round } = input;
+  const failures: string[] = [];
+  const steps: StepComparison[] = [];
+  const virtual = new Map(input.virtual);
+  const maxRatio = { q: 0, u: 0, score: 0 };
+  let diagnosedEdges = 0;
+  const walks: { start: number; length: number; kind: 'LEAF' | 'TERMINAL_CHILD' | 'COLLISION'; leafSlot: number | null }[] = round.records.map((r) => ({
+    start: r.pathStart,
+    length: r.pathLength,
+    kind: r.kind === WALK_KIND.LEAF ? 'LEAF' : r.kind === WALK_KIND.TERMINAL_CHILD ? 'TERMINAL_CHILD' : (failures.push(`record kind ${r.kind}`), 'LEAF'),
+    leafSlot: r.leafSlot,
+  }));
+  const code = round.status.code;
+  if (code === DESCEND_STATUS.COLLISION) walks.push({ start: round.status.failNode, length: round.status.failDetail, kind: 'COLLISION', leafSlot: null });
+  else if (code !== DESCEND_STATUS.FULL && code !== DESCEND_STATUS.TERMINAL_CHILD) failures.push(`kernel status ${code} (${JSON.stringify(round.status)})`);
+
+  let expectedStart = 0;
+  walk: for (const [w, item] of walks.entries()) {
+    if (item.start !== expectedStart) failures.push(`walk ${w} starts at path position ${item.start}, expected ${expectedStart}`);
+    if (item.length < 1 || item.start + item.length > round.pathCapacity) {
+      failures.push(`walk ${w} has length ${item.length} at ${item.start}, capacity ${round.pathCapacity}`);
+      break;
+    }
+    let node: ExpandedNode = root;
+    const path: TreeEdge[] = [];
+    for (let t = 0; t < item.length; t++) {
+      const pos = item.start + t;
+      const slot = round.paths[pos]!;
+      const index = mirror.nodeIndex(node);
+      if (index === undefined) {
+        failures.push(`walk ${w} step ${t}: node not in the arena`);
+        break walk;
+      }
+      const local = slot - mirror.edgeStart(index);
+      const analysis = analyzeStep(node.edges, virtual, options, tables);
+      const cmp = classifyStep(analysis, local);
+      steps.push(cmp);
+      if (cmp.classification === 'FAIL') {
+        failures.push(`walk ${w} step ${t} (node ${index}): ${cmp.detail}`);
+        break walk;
+      }
+      if (round.diagnostics !== null) {
+        const ratios = stepErrorRatios(analysis, round.diagnostics, pos * round.diagStride * 3);
+        for (const r of ratios) {
+          maxRatio.q = Math.max(maxRatio.q, r.q);
+          maxRatio.u = Math.max(maxRatio.u, r.u);
+          maxRatio.score = Math.max(maxRatio.score, r.score);
+        }
+        diagnosedEdges += ratios.length;
+      }
+      const edge = node.edges[local]!;
+      path.push(edge);
+      const last = t === item.length - 1;
+      if (!last) {
+        if (edge.child === null || edge.child.kind !== 'expanded') {
+          failures.push(`walk ${w} continues past ${edge.child === null ? 'an unexpanded' : 'a terminal'} edge at step ${t}`);
+          break walk;
+        }
+        node = edge.child;
+        continue;
+      }
+      const expected = edge.child === null ? ((virtual.get(edge) ?? 0) > 0 ? 'COLLISION' : 'LEAF') : edge.child.kind === 'terminal' ? 'TERMINAL_CHILD' : 'CONTINUE';
+      if (expected !== item.kind) failures.push(`walk ${w} ended as ${item.kind}, but its last edge means ${expected}`);
+      if (item.leafSlot !== null && item.leafSlot !== slot) failures.push(`walk ${w} leafSlot ${item.leafSlot} ≠ last path slot ${slot}`);
+    }
+    if (item.kind === 'LEAF') for (const edge of path) virtual.set(edge, (virtual.get(edge) ?? 0) + 1);
+    expectedStart = item.start + item.length;
+  }
+
+  const records = round.records;
+  if (code === DESCEND_STATUS.FULL && (records.length !== round.want || records.some((r) => r.kind !== WALK_KIND.LEAF))) failures.push(`FULL with ${records.length} records of ${round.want}`);
+  if (code === DESCEND_STATUS.TERMINAL_CHILD && records.at(-1)?.kind !== WALK_KIND.TERMINAL_CHILD) failures.push('TERMINAL_CHILD status without a terminal record last');
+  if (records.slice(0, -1).some((r) => r.kind !== WALK_KIND.LEAF)) failures.push('a TERMINAL_CHILD record is not the last record');
+  if (code === DESCEND_STATUS.COLLISION && records.length >= round.want) failures.push('COLLISION after want records');
+  for (const r of [maxRatio.q, maxRatio.u, maxRatio.score]) if (r > 1) failures.push(`error ratio ${r} exceeds 1`);
+  return { failures, steps, strict: steps.every((s) => s.agrees), expectedVirtual: virtual, maxRatio, diagnosedEdges };
+}
+
+/** Running totals over many rounds */
+export class DescentStats {
+  readonly counts = { steps: 0, EXACT: 0, NEAR_TIE: 0, NEAR_TIE_AGREE: 0, NEAR_TIE_DIFFER: 0, FAIL: 0, rounds: 0, walks: 0 };
+  readonly maxRatio = { q: 0, u: 0, score: 0 };
+  diagnosedEdges = 0;
+  readonly failures: string[] = [];
+
+  add(check: RoundCheck, round: DescentRound, label: string): void {
+    this.counts.rounds++;
+    this.counts.walks += round.records.length;
+    for (const s of check.steps) {
+      this.counts.steps++;
+      this.counts[s.classification]++;
+      if (s.classification === 'NEAR_TIE') this.counts[s.agrees ? 'NEAR_TIE_AGREE' : 'NEAR_TIE_DIFFER']++;
+    }
+    for (const k of ['q', 'u', 'score'] as const) this.maxRatio[k] = Math.max(this.maxRatio[k], check.maxRatio[k]);
+    this.diagnosedEdges += check.diagnosedEdges;
+    for (const f of check.failures) if (this.failures.length < 50) this.failures.push(`${label}: ${f}`);
+  }
+
+  summary(): Record<string, unknown> {
+    return { ...this.counts, maxRatio: { ...this.maxRatio }, diagnosedEdges: this.diagnosedEdges, failures: this.failures.length };
+  }
 }
