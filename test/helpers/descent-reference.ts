@@ -1,0 +1,179 @@
+/**
+ * CPU oracle and classifier for the Phase A descent (docs/MILESTONE3_GPU_DESCENT_SPEC.md §8)
+ *
+ * Per step, the oracle is Stage 1 selectPuctAction on the CPU's virtual-loss-adjusted f64 statistics, which is exactly the call
+ * BatchedMcts.#walk makes: applyVirtualLoss(stats, k) for an edge with k ≥ 1 virtual losses, the stats themselves otherwise.
+ * The admissible set follows Milestone 2 §7.2 with τ′ (§8.2) in place of τ, and a structural tie also requires equal k.
+ * Every constant is the frozen value of §8.2; none is tuned to observations.
+ */
+
+import { applyVirtualLoss, selectPuctAction, type ActionEdge, type PuctOptions, type PuctSelection } from '../../src/index.js';
+import type { TreeEdge } from '../../src/mcts/node.js';
+import { encodeMoveKey } from '../../src/gpu/move-key.js';
+import type { SelectionTables } from '../../src/gpu/tables.js';
+import { ETA, U, type Classification, type Reason } from './equivalence.js';
+
+/** §8.2, frozen at approval; the k = 0 values are Milestone 2's §6.3 constants */
+export const BOUND_VL = Object.freeze({
+  qVisited: 7.06,
+  qUnvisited: 2.01,
+  qW: 1.02,
+  u: 11.1,
+  absM2: 4.1,
+  absVl: 5.2,
+  componentQ: 6.05,
+  componentQW: 1.01,
+  componentU: 10.08,
+});
+
+export interface StepEdge {
+  readonly local: number;
+  readonly action: string;
+  readonly key: number;
+  /** Virtual-loss count k of the edge during this step */
+  readonly k: number;
+  /** Unadjusted CPU statistics */
+  readonly prior: number;
+  readonly visits: number;
+  readonly totalValue: number;
+  readonly p32: number;
+  readonly w32: number;
+  /** Oracle values on the adjusted statistics */
+  readonly q64: number;
+  readonly u64: number;
+  readonly s64: number;
+  readonly tau: number;
+  readonly boundQ: number;
+  readonly boundU: number;
+}
+
+export interface StepAnalysis {
+  readonly oracle: PuctSelection;
+  /** n′ = Σ (N + k) */
+  readonly n: number;
+  readonly c32: number;
+  readonly s32: number;
+  readonly edges: readonly StepEdge[];
+  readonly admissible: ReadonlyMap<number, Reason | 'ORACLE'>;
+  readonly predicted: 'EXACT' | 'NEAR_TIE';
+}
+
+const certain = (p32: number): boolean => p32 === 0 || p32 >= ETA;
+const priorValues = (p32: number): readonly number[] => (certain(p32) ? [p32] : [p32, 0]);
+
+/** The τ′ score bound and the component bounds of one edge (§8.2) */
+export function edgeBounds(e: { k: number; visits: number; totalValue: number; q64: number; u64: number }, unvisitedValue: number, c32: number, s32: number): { tau: number; boundQ: number; boundU: number } {
+  const cs = c32 * (s32 + 2);
+  const boundU = BOUND_VL.componentU * U * e.u64 + 1.01 * cs * ETA + ETA;
+  if (e.k === 0) {
+    const visited = e.visits > 0;
+    const absQ = Math.abs(visited ? e.q64 : unvisitedValue);
+    return {
+      tau: (visited ? BOUND_VL.qVisited : BOUND_VL.qUnvisited) * U * absQ + BOUND_VL.u * U * e.u64 + (BOUND_VL.absM2 + 1.03 * cs) * ETA,
+      boundQ: visited ? BOUND_VL.componentQ * U * absQ + 2.01 * ETA : U * absQ + ETA,
+      boundU,
+    };
+  }
+  const nv = e.visits + e.k;
+  const wTerm = Math.abs(e.totalValue) / nv;
+  return {
+    tau: BOUND_VL.qVisited * U * Math.abs(e.q64) + BOUND_VL.qW * U * wTerm + BOUND_VL.u * U * e.u64 + (BOUND_VL.absVl + 1.03 * cs) * ETA,
+    boundQ: BOUND_VL.componentQ * U * Math.abs(e.q64) + BOUND_VL.componentQW * U * wTerm + 3.02 * ETA,
+    boundU,
+  };
+}
+
+/**
+ * Analyzes one descent step: the node's edges, the batch's virtual-loss map at that moment, and the tables the GPU used
+ *
+ * @throws if n′ is outside the tables, which the kernel reports as TABLE_RANGE
+ */
+export function analyzeStep(edges: readonly TreeEdge[], virtual: ReadonlyMap<TreeEdge, number>, options: PuctOptions, tables: SelectionTables): StepAnalysis {
+  const adjusted: ActionEdge[] = edges.map((edge) => {
+    const k = virtual.get(edge);
+    return { action: edge.action, stats: k === undefined ? edge.stats : applyVirtualLoss(edge.stats, k) };
+  });
+  const oracle = selectPuctAction(adjusted, options);
+  const n = oracle.parentVisits;
+  if (n >= tables.length) throw new Error(`n′ = ${n} is outside the tables (length ${tables.length})`);
+  const c32 = tables.packed[n]!;
+  const s32 = tables.packed[tables.length + n]!;
+  const v = options.unvisitedValue;
+  const analyzed = edges.map((edge, local): StepEdge => {
+    const k = virtual.get(edge) ?? 0;
+    const { q, u, score } = oracle.scores[local]!;
+    const base = { k, visits: edge.stats.visits, totalValue: edge.stats.totalValue, q64: q, u64: u };
+    return {
+      local,
+      action: edge.action,
+      key: encodeMoveKey(edge.action),
+      k,
+      prior: edge.stats.prior,
+      visits: edge.stats.visits,
+      totalValue: edge.stats.totalValue,
+      p32: Math.fround(edge.stats.prior),
+      w32: Math.fround(edge.stats.totalValue),
+      q64: q,
+      u64: u,
+      s64: score,
+      ...edgeBounds(base, v, c32, s32),
+    };
+  });
+
+  const b = oracle.index;
+  const eb = analyzed[b]!;
+  const admissible = new Map<number, Reason | 'ORACLE'>([[b, 'ORACLE']]);
+  for (const ej of analyzed) {
+    if (ej.local === b) continue;
+    if (eb.s64 - ej.s64 > eb.tau + ej.tau) continue;
+    const sameInputs = ej.p32 === eb.p32 && ej.w32 === eb.w32 && ej.visits === eb.visits && ej.k === eb.k && certain(ej.p32) && certain(eb.p32);
+    if (n === 0 || sameInputs) {
+      const pb = priorValues(eb.p32);
+      const pj = priorValues(ej.p32);
+      if (Math.min(...pb) > Math.max(...pj)) continue;
+      if (certain(eb.p32) && certain(ej.p32) && eb.p32 === ej.p32 && eb.key < ej.key) continue;
+    }
+    const reason: Reason = !certain(ej.p32) || !certain(eb.p32)
+      ? 'SUBNORMAL_PRIOR'
+      : ej.prior !== eb.prior && ej.p32 === eb.p32
+        ? 'PRIOR_F32_COLLISION'
+        : 'SCORE_WITHIN_TAU';
+    admissible.set(ej.local, reason);
+  }
+  return { oracle, n, c32, s32, edges: analyzed, admissible, predicted: admissible.size === 1 ? 'EXACT' : 'NEAR_TIE' };
+}
+
+export interface StepComparison {
+  readonly classification: Classification;
+  /** g = b: the GPU took the oracle's edge */
+  readonly agrees: boolean;
+  readonly oracleIndex: number;
+  readonly gpuIndex: number;
+  readonly reasons: readonly Reason[];
+  readonly detail: string;
+}
+
+/** §8.3 per-step classification of the GPU's local pick */
+export function classifyStep(analysis: StepAnalysis, gpuIndex: number): StepComparison {
+  const base = { oracleIndex: analysis.oracle.index, gpuIndex, agrees: gpuIndex === analysis.oracle.index };
+  if (!Number.isInteger(gpuIndex) || gpuIndex < 0 || gpuIndex >= analysis.edges.length) {
+    return { ...base, agrees: false, classification: 'FAIL', reasons: [], detail: `GPU index ${gpuIndex} outside ${analysis.edges.length} edges` };
+  }
+  if (!analysis.admissible.has(gpuIndex)) {
+    return { ...base, classification: 'FAIL', reasons: [], detail: `GPU picked ${gpuIndex}, outside A = {${[...analysis.admissible.keys()].join(', ')}}; oracle ${analysis.oracle.index}` };
+  }
+  if (analysis.admissible.size === 1) return { ...base, classification: 'EXACT', reasons: [], detail: '' };
+  const reasons = [...analysis.admissible.values()].filter((r): r is Reason => r !== 'ORACLE');
+  const g = analysis.edges[gpuIndex]!;
+  const b = analysis.edges[analysis.oracle.index]!;
+  return { ...base, classification: 'NEAR_TIE', reasons, detail: `gap ${b.s64 - g.s64}, margin ${b.tau + g.tau}` };
+}
+
+/** |x32 − x64| / bound for q, u and score of every edge of a diagnosed step */
+export function stepErrorRatios(analysis: StepAnalysis, diag: Float32Array, offset: number): { q: number; u: number; score: number }[] {
+  return analysis.edges.map((e, i) => ({
+    q: Math.abs(diag[offset + 3 * i]! - e.q64) / e.boundQ,
+    u: Math.abs(diag[offset + 3 * i + 1]! - e.u64) / e.boundU,
+    score: Math.abs(diag[offset + 3 * i + 2]! - e.s64) / e.tau,
+  }));
+}
