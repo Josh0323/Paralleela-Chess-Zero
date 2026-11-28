@@ -196,8 +196,16 @@ export interface RoundCheckInput {
 export interface RoundCheck {
   readonly failures: readonly string[];
   readonly steps: readonly StepComparison[];
-  /** Every step took the oracle's edge */
+  /** Every step of every walk the host accepts took the oracle's edge (§8.3, as clarified in §16.4 of the spec) */
   readonly strict: boolean;
+  /** Every step of every walk, including walks the host discards after a new terminal leaf, took the oracle's edge */
+  readonly strictAll: boolean;
+  /** Steps of discarded walks where the GPU took an admissible edge other than the oracle's */
+  readonly divergentDiscardedSteps: number;
+  /** Records the host keeps; later records follow a walk whose new leaf is terminal and are discarded */
+  readonly acceptedRecords: number;
+  /** Index of the first LEAF record whose new state is terminal (the host truncates there), or null */
+  readonly newTerminalRecord: number | null;
   /** The virtual-loss map the kernel must have left: the input plus one per edge of every LEAF walk */
   readonly expectedVirtual: ReadonlyMap<TreeEdge, number>;
   readonly maxRatio: { q: number; u: number; score: number };
@@ -222,6 +230,10 @@ export function checkRound(input: RoundCheckInput): RoundCheck {
   else if (code !== DESCEND_STATUS.FULL && code !== DESCEND_STATUS.TERMINAL_CHILD) failures.push(`kernel status ${code} (${JSON.stringify(round.status)})`);
 
   let expectedStart = 0;
+  // The host keeps records up to and including the first TERMINAL_CHILD record or the first LEAF whose new state is terminal
+  let acceptedRecords = round.records.length;
+  let newTerminalRecord: number | null = null;
+  const stepWalk: number[] = [];
   walk: for (const [w, item] of walks.entries()) {
     if (item.start !== expectedStart) failures.push(`walk ${w} starts at path position ${item.start}, expected ${expectedStart}`);
     if (item.length < 1 || item.start + item.length > round.pathCapacity) {
@@ -242,6 +254,7 @@ export function checkRound(input: RoundCheckInput): RoundCheck {
       const analysis = analyzeStep(node.edges, virtual, options, tables);
       const cmp = classifyStep(analysis, local);
       steps.push(cmp);
+      stepWalk.push(w);
       if (cmp.classification === 'FAIL') {
         failures.push(`walk ${w} step ${t} (node ${index}): ${cmp.detail}`);
         break walk;
@@ -271,6 +284,13 @@ export function checkRound(input: RoundCheckInput): RoundCheck {
       if (item.leafSlot !== null && item.leafSlot !== slot) failures.push(`walk ${w} leafSlot ${item.leafSlot} ≠ last path slot ${slot}`);
     }
     if (item.kind === 'LEAF') for (const edge of path) virtual.set(edge, (virtual.get(edge) ?? 0) + 1);
+    if (item.kind === 'LEAF' && w < acceptedRecords && path.length === item.length) {
+      const parent = path.length === 1 ? root : (path.at(-2)!.child as ExpandedNode);
+      if (parent.state.play(path.at(-1)!.action).isTerminal()) {
+        acceptedRecords = Math.min(acceptedRecords, w + 1);
+        newTerminalRecord ??= w;
+      }
+    }
     expectedStart = item.start + item.length;
   }
 
@@ -280,7 +300,22 @@ export function checkRound(input: RoundCheckInput): RoundCheck {
   if (records.slice(0, -1).some((r) => r.kind !== WALK_KIND.LEAF)) failures.push('a TERMINAL_CHILD record is not the last record');
   if (code === DESCEND_STATUS.COLLISION && records.length >= round.want) failures.push('COLLISION after want records');
   for (const r of [maxRatio.q, maxRatio.u, maxRatio.score]) if (r > 1) failures.push(`error ratio ${r} exceeds 1`);
-  return { failures, steps, strict: steps.every((s) => s.agrees), expectedVirtual: virtual, maxRatio, diagnosedEdges };
+  // A collision walk counts as accepted only when no record was discarded, as in the host
+  const keptWalks = acceptedRecords < round.records.length ? acceptedRecords : walks.length;
+  const kept = steps.filter((_, i) => stepWalk[i]! < keptWalks);
+  const dropped = steps.filter((_, i) => stepWalk[i]! >= keptWalks);
+  return {
+    failures,
+    steps,
+    strict: kept.every((s) => s.agrees),
+    strictAll: steps.every((s) => s.agrees),
+    divergentDiscardedSteps: dropped.filter((s) => !s.agrees).length,
+    acceptedRecords,
+    newTerminalRecord,
+    expectedVirtual: virtual,
+    maxRatio,
+    diagnosedEdges,
+  };
 }
 
 /** Running totals over many rounds */
@@ -325,6 +360,8 @@ export type ReferenceStop = 'FULL' | 'COLLISION' | 'TERMINAL_CHILD';
 export interface ReferenceRound {
   readonly records: readonly (ReferenceWalk & { readonly kind: 'LEAF' | 'TERMINAL_CHILD' })[];
   readonly stop: ReferenceStop;
+  /** The walk that collided, when stop is COLLISION */
+  readonly collision: ReferenceWalk | null;
 }
 
 /** BatchedMcts.#walk: descend with the batch's virtual losses added, to an unexpanded edge or a terminal child */
@@ -357,20 +394,54 @@ export function referenceRound(root: ExpandedNode, virtual: ReadonlyMap<TreeEdge
     const leaf = walk.edges.at(-1)!;
     if (leaf.child !== null) {
       records.push({ ...walk, kind: 'TERMINAL_CHILD' });
-      return { records, stop: 'TERMINAL_CHILD' };
+      return { records, stop: 'TERMINAL_CHILD', collision: null };
     }
-    if (local.has(leaf)) return { records, stop: 'COLLISION' };
+    if (local.has(leaf)) return { records, stop: 'COLLISION', collision: walk };
     records.push({ ...walk, kind: 'LEAF' });
     for (const edge of walk.edges) local.set(edge, (local.get(edge) ?? 0) + 1);
-    if (records.length === want) return { records, stop: 'FULL' };
+    if (records.length === want) return { records, stop: 'FULL', collision: null };
   }
 }
 
-export interface ProtocolCounters {
-  rounds: number;
-  terminalChildStops: number;
-  newTerminalTruncations: number;
-  discardedRecords: number;
-  collisions: number;
-  collisionsIgnoredAfterTruncation: number;
+/**
+ * A GpuBatchedMcts roundSource that serves the reference round as the kernel would encode it (paths of edge slots, walk records,
+ * status), so REF-1 drives the production host loop with oracle picks in place of the GPU
+ */
+export async function referenceRoundSource(info: {
+  readonly root: ExpandedNode;
+  readonly virtual: ReadonlyMap<TreeEdge, number>;
+  readonly want: number;
+  readonly pathCapacity: number;
+  readonly options: PuctOptions;
+  readonly mirror: TreeMirror;
+}): Promise<DescentRound> {
+  const reference = referenceRound(info.root, info.virtual, info.want, info.options);
+  const paths = new Uint32Array(info.pathCapacity);
+  let cursor = 0;
+  const place = (walk: ReferenceWalk) => {
+    const start = cursor;
+    for (const edge of walk.edges) paths[cursor++] = info.mirror.edgeSlot(edge)!;
+    return { start, length: walk.edges.length, leafSlot: info.mirror.edgeSlot(walk.edges.at(-1)!)! };
+  };
+  const records = reference.records.map((r) => {
+    const p = place(r);
+    return Object.freeze({ pathStart: p.start, pathLength: p.length, leafSlot: p.leafSlot, kind: r.kind === 'LEAF' ? WALK_KIND.LEAF : WALK_KIND.TERMINAL_CHILD });
+  });
+  let failNode = 0xffffffff;
+  let failDetail = 0;
+  if (reference.collision !== null) {
+    const p = place(reference.collision);
+    failNode = p.start;
+    failDetail = p.length;
+  }
+  const code = reference.stop === 'FULL' ? DESCEND_STATUS.FULL : reference.stop === 'COLLISION' ? DESCEND_STATUS.COLLISION : DESCEND_STATUS.TERMINAL_CHILD;
+  return Object.freeze({
+    want: info.want,
+    status: Object.freeze({ code, walksProduced: records.length, failNode, failDetail }),
+    records: Object.freeze(records),
+    paths,
+    pathCapacity: info.pathCapacity,
+    diagnostics: null,
+    diagStride: 0,
+  });
 }

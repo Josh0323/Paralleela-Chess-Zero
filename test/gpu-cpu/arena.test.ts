@@ -11,39 +11,13 @@ import { describe, expect, it } from 'vitest';
 import { backupPath, createRng, type ChessState } from '../../src/index.js';
 import { TreeMirror, coalesce } from '../../src/gpu/arena.js';
 import { GpuDescentError } from '../../src/gpu/descent-errors.js';
-import { EDGE_RECORD_BYTES, MAX_NODES, MAX_VISITS, NODE_HEADER_BYTES, NONE } from '../../src/gpu/layout.js';
-import { serializeTree } from '../../src/gpu/snapshot.js';
+import { EDGE_RECORD_BYTES, MAX_NODES, MAX_VISITS, NODE_HEADER_BYTES } from '../../src/gpu/layout.js';
 import { readEvaluations } from '../../src/mcts/evaluation.js';
 import { expandedNode, prepareNode, terminalNode, type ExpandedNode, type SearchNode, type TreeEdge } from '../../src/mcts/node.js';
-import { describe as describeNode } from '../../src/mcts/report.js';
 import { DESCENT_ROOTS } from '../helpers/descent-workloads.js';
+import { expectMirrorMatchesTree } from '../helpers/arena-check.js';
 import { decodeSnapshot } from '../helpers/gpu.js';
 import { syntheticEvaluator } from '../helpers/timing-evaluator.js';
-
-const historyOf = (node: SearchNode) => node.state.history().join(' ');
-
-/** ARENA-1: the mirror decodes to the same tree as serializeTree, node order mapped through the history keys */
-export function expectMirrorMatchesTree(mirror: TreeMirror, root: SearchNode): void {
-  const snap = serializeTree(describeNode(root));
-  expect(mirror.nodeCount).toBe(snap.nodeCount);
-  expect(mirror.edgeCount).toBe(snap.edgeCount);
-  const bytes = mirror.bytes();
-  const ours = decodeSnapshot(bytes.nodes, bytes.edges);
-  const theirs = decodeSnapshot(snap.nodeBytes, snap.edgeBytes);
-  const toBfs = (i: number) => (i === NONE ? NONE : snap.nodeIndexOfHistory.get(historyOf(mirror.node(i)!))!);
-  ours.forEach((node, i) => {
-    const j = toBfs(i);
-    expect(j, `arena node ${i} has no serializeTree counterpart`).toBeTypeOf('number');
-    const other = theirs[j]!;
-    expect({ ...node, edgeStart: 0, parentNode: toBfs(node.parentNode), edges: node.edges.map((e) => ({ ...e, child: toBfs(e.child) })) }).toEqual({
-      ...other,
-      edgeStart: 0,
-      edges: other.edges,
-    });
-    // Allocation order: edges of a node are contiguous and start where the mirror says
-    expect(node.edgeStart).toBe(mirror.edgeStart(i));
-  });
-}
 
 interface Grown {
   readonly root: ExpandedNode;

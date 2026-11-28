@@ -192,6 +192,18 @@ export class TreeMirror {
   }
 
   /**
+   * Records a count the kernel itself wrote into the GPU vl buffer, so that the mirror equals the GPU again without a write
+   *
+   * The kernel adds one virtual loss per edge of every LEAF walk; the host replays that here before setting the CPU map's counts,
+   * so every slot whose GPU value differs from the CPU map is marked dirty and rewritten (§5.3)
+   */
+  recordGpuVirtualLoss(slot: number, count: number): void {
+    if (!Number.isInteger(slot) || slot < 0 || slot >= this.#edgeCount) throw new GpuDescentError('invalid-options', `Edge slot ${slot} is outside [0, ${this.#edgeCount})`);
+    if (!Number.isSafeInteger(count) || count < 0 || count > 0xffffffff) throw new GpuDescentError('bound-exceeded', `Virtual loss ${count} on slot ${slot} is not a u32`);
+    this.#vl[slot] = count;
+  }
+
+  /**
    * Reallocates so that extraNodes more nodes and extraEdges more edges fit, doubling capacity as needed
    *
    * @throws GpuDescentError 'capacity-exceeded' when the node count would pass 2^24 or the edge bytes the storage binding limit
