@@ -1,5 +1,208 @@
 # Milestone 3 Phase A: Implementation and Validation Report
 
+**Status: Phase A acceptance MET after Revision 1** (`docs/MILESTONE3_GPU_DESCENT_SPEC.md` §17).
+
+Official run: `npm run test:gpu`, 2026-11-28 (`node_modules/.cache/pcz-gpu/2026-11-28T02-43-12-353Z/report.json`, SHA-256 `03b32627…`, preserved in `artifacts/m3-phaseA-rev1/`).
+- **RTX 5060:** PASSED, 134/134 tests.
+- **Intel iGPU:** PASSED, 134/134 tests.
+- **Runner verdict:** PASS. Each adapter was tested on D3D12; the Microsoft Basic Render Driver was rejected as a software renderer.
+- **G16:** 72/72 searches are identical to `BatchedMcts` on each adapter. G16's round digests are identical across the two adapters for all 72 searches.
+- **Not met:** `npm run check` still fails, because of the 2 CRLF failures in `test/gpu-cpu/select-wgsl.test.ts`. They predate Phase A and are verified against the baseline in §8.
+
+This is GPU-resident **descent**, not GPU MCTS (§5). No performance claim is made. The resolution counts in §4 are frequencies, not measurements of overhead.
+
+The pre-Revision 1 validation, in which G14 and G16 failed, is kept unchanged in §11 as history, with one correction marked there.
+
+## 1. Commits
+
+Local branch `feat/milestone3-gpu-descent`. Nothing was pushed, merged, rebased or amended.
+
+| Commit | Content |
+|---|---|
+| `07ca021` … `cd8ce2a` | D0–D6 (§11.1) |
+| `e4d011f` | Spec Revision 1: ambiguity criterion with proof, forced-prefix resumption, new tests and mutants (§17) |
+| `846e3c9` | Revision 1 implementation (files below) |
+| `6502824` | G12 resolves `AMBIGUOUS` stops with the oracle, as the host does, and compares only GPU-taken steps with `GpuSelector` |
+| this commit | This report |
+
+**Files changed by Revision 1:**
+- **Source:** `src/gpu/descend.wgsl.ts` (shared `scoreEdge`, `ambiguityBound`, ambiguity pass, forced prefix, status `AMBIGUOUS` = 3, 48-byte params), `src/gpu/descend.ts` (prefix written into `paths`, which gains `COPY_DST`) and `src/gpu/gpu-batched.ts` (`#resolve`, the progress guard and the new counters).
+- **Test helpers:** `test/helpers/descend-model.ts`, `descent-reference.ts` (forced and injected reference rounds; the checker enforces Lemma A and the T̂ margin; the f32 step emulator) and `descent-mutants.ts` (A1–A4).
+- **Tests:** `test/gpu-cpu/{descend-wgsl,descend-host,descent-equivalence,gpu-batched-host}.test.ts`, `test/gpu/descent-harness.ts`, `test/gpu/g12-descent-b1.gpu-test.ts`, and the new `test/gpu/g17-ambiguity.gpu-test.ts`.
+
+**Unchanged and verified** with `git diff --exit-code b7104e9`:
+- `src/chess`, `src/search`, `src/mcts`, `src/engine`, `src/index.ts` and `app/`.
+- All nine Milestone 2 `src/gpu` files, the Milestone 2 spec and `docs/benchmarks/**`.
+- `scripts/run-gpu-tests.mjs`, `vitest.gpu.config.ts`, `package.json` and `package-lock.json`.
+- Every test file that existed at `b7104e9`.
+
+`b433cb1` is an ancestor of HEAD. The Step 0 artifacts and the pre-revision artifacts still match their `SHA256SUMS`.
+
+## 2. Review of the pre-Revision 1 divergences
+
+The review was made from the preserved records of the 2026-11-28T00-29 run.
+
+| Adapter | Test | Searches | Failing | Failing without a divergent step | FAIL steps | Divergent accepted steps | Largest f64 gap |
+|---|---|---|---|---|---|---|---|
+| RTX 5060 | G16 | 72 | 17 | 0 | 0 | 102 | 2.8 × 10⁻¹⁷ |
+| RTX 5060 | G14 | 36 | 12 | 0 | 0 | 96 | 1.4 × 10⁻¹⁷ |
+| Intel iGPU | G16 | 72 | 21 | 0 | 0 | 87 | 2.8 × 10⁻¹⁷ |
+| Intel iGPU | G14 | 36 | 16 | 0 | 0 | 82 | 1.1 × 10⁻¹⁶ |
+
+G14 "failing" counts searches that were non-STRICT or not equal after every batch.
+
+**Every mismatch is explained by numerical ambiguity, and there was no other cause:**
+- Every failing search had at least one accepted step where the GPU took an admissible edge other than the f64 oracle's.
+- No search with zero such steps failed.
+- No step was ever outside the admissible set.
+- Of the recorded first divergences, 15 of 17 (RTX G16) and 15 of 21 (Intel G16) had an f64 gap of exactly 0. The rest were one f64 ulp.
+
+**Representative comparison.** At the fifty-move root every child is a draw (q = 0), and the priors are k/87. The edges a1a6 (P = 3/87, N = 2) and a1f1 (P = 5/87, N = 4) have u = C·S/87 exactly in real arithmetic. f64 rounding makes them exactly equal, so Stage 1 picks a1a6 by its larger prior. f32 rounding makes a1f1's score larger.
+
+**Correction to the earlier report.** It said no divergent step occurred in a discarded walk in G16. In fact 4 did on each adapter, one in each of the four `mate-in-one-white|B16` searches. So the G16 totals of 106 (RTX) and 91 (Intel) divergent steps are 102 + 4 and 87 + 4. Section 11 is annotated accordingly.
+
+## 3. Revision 1 in brief
+
+**Ambiguity test (spec §17.2).** At each non-forced step, the kernel tests **every** edge j ≠ g against its f32 pick g. The step is ambiguous when fl(s_g − s_j) ≤ fl(T̂_g + T̂_j), where:
+- T̂ = ((|q| + u) + [k ≥ 1]·|W|/N′)·2⁻²⁰ + (2⁻¹¹⁸ + C(S + 2)·2⁻¹²³), evaluated in f32;
+- T̂ covers the virtual-loss-adjusted inputs through k, N′ and the |W|/N′ term of τ′.
+
+There are two exact special cases:
+- **n′ = 0:** the step is ambiguous only when the node's prior flags are set.
+- **Safely tied unvisited edges:** edges with identical f64 inputs are excluded, since the oracle and the kernel break their tie the same way.
+
+**Lemma A** (spec §17.2, with proof): an unflagged pick equals Stage 1's pick on the CPU's f64 virtual-loss-adjusted statistics. It rests on T̂ ≥ 1.43·τ′ and the error bound τ′ of §8.2.
+
+**Resolution (spec §17.4).**
+- On `AMBIGUOUS`, the host calls `selectPuctAction` on the authoritative f64 statistics, adjusted by the CPU virtual-loss map, with Stage 1's tie-break. This is `BatchedMcts.#walk`'s exact call.
+- The next round resumes **the same walk** from a forced prefix: the partial path plus the CPU's choice.
+- Nothing is committed at a resolution. Reservations, pending leaves, terminal commits, the collision flag and the simulation count are unchanged.
+- The ambiguity is ignored if a truncation in the same round made the partial walk stale.
+- A progress guard poisons the search if the kernel stops inside a forced prefix.
+- Rounds per batch are at most 1 + terminal events + resolutions; G13–G17 assert this per batch.
+
+## 4. Acceptance results (official run, both adapters)
+
+All rows pass on both adapters. Where the two adapters' counts differ, both are given.
+
+| Test | Result |
+|---|---|
+| PF-1–PF-6, host smoke, lifetime, G1–G11 | **Pass**, unchanged. G5: 26,625 selections, all EXACT. G11 maximum ρ: RTX 0.165 / 0.233 / 0.277, Intel 0.186 / 0.233 / 0.212. Cross-adapter: 99/99 workloads with identical results |
+| G12 | **Pass** (2/2). 144 walks, 299 walk steps. 291 GPU selections are bit-identical to Milestone 2 `GpuSelector`, and 8 were CPU resolutions. 0 FAIL. Maximum ρ ≤ 0.30. Mutant D7: 16 failing cases |
+| G13 | **Pass** (7/7). 246 rounds, 4,293 steps, all EXACT, 0 FAIL, **0 unflagged divergence**. 75 rounds stopped `AMBIGUOUS`; stops were 123 FULL, 12 COLLISION, 36 TERMINAL_CHILD. 102 rounds started mid-batch. The vl buffer equalled the CPU map after every round. Maximum ρ 0.41 |
+| G14 | **Pass** (5/5). 36 searches, all STRICT and equal to `BatchedMcts` after **every** batch (previously 12 and 16 failed). 0 FAIL in 24,289 steps. Hand-placed new terminals at the first, a middle and the last walk all pass. Mutant D6: 18/18 |
+| G15 | **Pass** (2/2). 36 searches, 19,975 rounds, 0 inconsistencies at the sync points; growth from 2 nodes in 8 searches |
+| G16 | **Pass**: 72/72 searches. STRICT; describe, calls, traces and simulations equal to `BatchedMcts`; deterministic over 3 repetitions; B = 1 equals `SerialMcts` (24/24); round bound held. 71,323 steps per run: 70,762 EXACT, 561 NEAR_TIE where the GPU took the oracle's edge, **0 NEAR_TIE where it took another edge, 0 FAIL**. Round digests identical across adapters |
+| G17 | **Pass** (5/5). 45 searches: 24 zero-value exact-tie searches on all six roots and all 21 previously divergent G16 configurations. All are STRICT and equal to `BatchedMcts`. The unambiguous cases (fresh roots at n′ = 0 and a clear winner) produced no `AMBIGUOUS` |
+
+### 4.1 Ambiguity resolution (counts per adapter; identical on both)
+
+| Workload | Checked steps | Rounds | CPU resolutions | Extra dispatches (forced-prefix rounds) | Ignored after truncation | Resolutions after a terminal restart | Most per walk |
+|---|---|---|---|---|---|---|---|
+| G16 (72 searches) | 71,323 | 22,633 | 1,141 (1.60 % of checked steps) | 1,141 (5.04 % of rounds) | 152 | 240 | 1 |
+| G17 (45 searches) | 36,932 | 16,613 | 4,344 (11.8 %) | 4,344 (26.1 %) | 201 | 305 | 3 |
+| G12 | 299 walk steps | 152 | 8 | 8 | — | — | — |
+
+**Coverage of the requested cases.**
+- **Ambiguity with virtual loss present:** 3,233 occurrences in G17.
+- **Several resolutions in one walk:** up to 3 in G17 on hardware, and up to 6 in REF-2.
+- **CPU-only exercise (REF-2):** 23,504 injected resolutions over the whole G16 grid. All 72 searches equal `BatchedMcts`, with zero commit violations.
+
+"Checked steps" counts each step every time the round checker validates it, so forced steps are counted again. These frequencies describe this workload only. **They are not a measurement of overhead, and no performance conclusion is drawn from them.**
+
+### 4.2 Shader mutation tests (failing cases, RTX / Intel)
+
+| Mutant | Target | Failing cases |
+|---|---|---|
+| D1 virtual loss ignored | G13 | 196 / 196 of 246 |
+| D2 n′ excludes virtual loss | G13 | 190 / 190 |
+| D3 unvisited test on N | G13 | 105 / 105 |
+| D4 virtual loss on the leaf only | G13 | 149 / 149 |
+| D5 no collision check | G13 | 12 / 12 (every collision case) |
+| D6 past a terminal child | G14 | 18 / 18 |
+| D7 child off by one | G12 | 16 / 16 |
+| D8 virtual loss decremented | G13 | 191 / 191 |
+| **A1** ambiguity never reported | G17 | 30 / 30 of 39 |
+| **A2** forced prefix ignored | G17 | 26 / 30 of 39 |
+| **A3** ambiguity test inverted | G17 (c) | 4 / 4 unambiguous cases flagged |
+| **A4** T̂ = 0 | G17 | 5 / 9 of 39 |
+
+The Milestone 2 mutants M1–M6 still fail their unchanged targets.
+
+### 4.3 Numerical bound validation
+
+- **Proof.** Spec §17.2: the Claim T̂ ≥ 1.43·τ′ and Lemma A.
+- **CPU (EQ-3).** Hand cases: the fifty-move exact tie, a near-tie, a tie created by virtual loss, a clear winner, n′ = 0 with and without the prior-collision flag, and a safe tie. A property test on 20,000 random nodes with value grids that produce many exact and near ties found every unflagged pick equal to the oracle, and T̂/τ′ ≥ 1.43 on every edge.
+- **Hardware.** For every diagnosed edge of G12 and G13, T̂ is recomputed in emulated f32 from the GPU's own q₃₂ and u₃₂. The smallest T̂/τ′ was **1.44144** on both adapters, above the required 1.43. The bound is tight but holds, as designed: 2⁻²⁰/11.1u ≈ 1.441.
+- **Lemma A on hardware.** The round checker failed every unflagged step that differed from the oracle. None occurred in G12–G17.
+
+## 5. CPU/GPU responsibilities after Revision 1
+
+**GPU:**
+- virtual-loss-adjusted PUCT selection at every **unambiguous** step;
+- the ambiguity test;
+- following forced prefixes;
+- collision and terminal-child detection;
+- virtual-loss updates of LEAF walks.
+
+**CPU:**
+- **selection at every ambiguous step**, on authoritative f64 statistics with Stage 1's tie-break;
+- walk validation, truncation and restart, and the virtual-loss rewrite;
+- chess rules, evaluation, expansion, backup and reporting.
+
+No selection is decided from rounded GPU statistics except where Lemma A proves it equals the oracle's.
+
+## 6. CPU suite
+
+`npx vitest run`: 1,050 of 1,052 pass.
+- **Phase A files:** ARENA 19, descend-host 18, DSC 20, EQ-2/EQ-3 12, and GpuBatchedMcts host 195 (REF-1 72, REF-2 72, HOST-2 including STRICT on the model, HOST-3, failure handling).
+- **The 2 failures** are the CRLF failures (§8).
+- `tsc` passes on both the source and the test configurations.
+
+## 7. Remaining limitations
+
+- **No performance measurement or claim.** Each resolution costs one extra dispatch and readback.
+- **Assumptions on the hardware.** Lemma A rests on Milestone 2 assumptions A1–A7: correct rounding of + and ×, division within 2.5 ULP, and deterministic re-evaluation within a dispatch. PF-2, PF-3 and G10 check these per adapter.
+- **Tight margin.** The bound's margin is narrow (observed 1.4414 against 1.43). Any change to the constants needs a revised derivation (§17.2).
+- **Tested scope.** Only the synthetic and zero-value evaluators were used (no live Lc0). Two adapters on one machine; no browser.
+- **Unexplained slow setup.** In the pre-revision run, G12's device setup on the RTX 5060 once timed out after 120 s (§11.3). It did not recur in the official Revision 1 run.
+
+## 8. CRLF baseline verification (non-mutating)
+
+Evidence is in `artifacts/m3-phaseA-rev1/crlf-baseline-check.txt`.
+- `git diff b7104e9` shows no change to `test/gpu-cpu/select-wgsl.test.ts` or to the Milestone 2 spec it reads.
+- The checked-out spec has 1,074 CR bytes, while its blob at `b7104e9` and at HEAD has 0. With CR stripped, the working copy equals the blob.
+- With `core.autocrlf=true`, which was left unchanged, exports of both `b7104e9` and HEAD fail the same 2 tests.
+- With `git -c core.autocrlf=false archive` (LF), both exports pass 20/20.
+
+The failures are therefore a checkout line-ending artifact that predates Phase A and is unchanged by it. `npm run check` fails at its test step because of them, and this report does not hide that.
+
+## 9. Acceptance verdict
+
+| Criterion (spec §14, §17.8) | Status |
+|---|---|
+| R-1: preserved files unchanged; G1–G11 pass | Met. `npm run check` fails only through the pre-existing CRLF tests (§8) |
+| R-2: CPU suite (ARENA, DSC, EQ-2, EQ-3, REF-1, REF-2, HOST-2, HOST-3, EXP-1) | Met |
+| R-3: G12–G17 pass; D1–D8 and A1–A4 fail their targets | Met on both adapters |
+| R-4: provenance recorded | Met (§1; the run reports) |
+| R-5: no claim of speedup or of GPU expansion, backup, chess rules or inference | Met |
+
+## 10. Reproducing
+
+```powershell
+npx tsc -p tsconfig.json --noEmit; npx tsc -p tsconfig.test.json --noEmit
+npx vitest run                                     # expect 1050/1052 (2 pre-existing CRLF failures)
+npm run test:gpu                                   # G1–G17 on every hardware adapter
+git -c core.autocrlf=false archive b7104e9 | tar -x -C <empty dir>   # LF export for the CRLF check
+git diff --exit-code b7104e9 -- src/chess src/search src/mcts src/engine src/index.ts app docs/MILESTONE2_GPU_SELECTION_SPEC.md docs/benchmarks scripts/run-gpu-tests.mjs vitest.gpu.config.ts package.json package-lock.json
+```
+
+## 11. Pre-Revision 1 validation (superseded; kept as history)
+
+The text below is the report as it stood at `cd8ce2a`. Its acceptance verdict, its G14/G16 results and its §9 options are superseded by §1–§10 above.
+
+### 11.0 Original summary
+
 **Status: implemented; acceptance NOT met. Stopped for a decision.** This report covers the GPU-resident batched descent of `docs/MILESTONE3_GPU_DESCENT_SPEC.md`.
 
 **Overall result.**
@@ -11,7 +214,7 @@
 
 This is GPU-resident **descent**, not GPU MCTS. Chess rules, inference, expansion and backup run on the CPU (§2). No performance claim is made; nothing in Phase A measures speed.
 
-## 1. Commits and changed files
+### 11.1 Commits and changed files
 
 Branch `feat/milestone3-gpu-descent` (local), created from `b7104e9`, which contains `b433cb1` unchanged. Nothing was pushed, merged, rebased or amended.
 
@@ -33,7 +236,7 @@ Branch `feat/milestone3-gpu-descent` (local), created from `b7104e9`, which cont
 
 `git merge-base --is-ancestor b433cb1 HEAD` succeeds. The Step 0 artifacts in `artifacts/m3-step0/` still match their `SHA256SUMS`.
 
-## 2. Responsibilities as implemented
+### 11.2 Responsibilities as implemented
 
 | Component | Where | Code |
 |---|---|---|
@@ -47,7 +250,7 @@ Branch `feat/milestone3-gpu-descent` (local), created from `b7104e9`, which cont
 
 The kernel binds the tree and table buffers read-only and uses no atomics. Only thread 0 writes storage, and each virtual-loss update is followed by `storageBarrier()`. `better()`, the argmax reduction, and the k = 0 score expressions are textually identical to Milestone 2's kernel (DSC-1).
 
-## 3. Results on the applicable adapters
+### 11.3 Results on the applicable adapters
 
 Official run: `npm run test:gpu`, 2026-11-28 (report `node_modules/.cache/pcz-gpu/2026-11-28T00-29-12-733Z/report.json`, SHA-256 `036d76fa…`, copied to `artifacts/m3-phaseA/`).
 - Adapters: NVIDIA GeForce RTX 5060 Laptop GPU (D3D12, driver 32.0.16.1074, newer than Milestone 2's 32.0.15.9608) and Intel(R) Graphics (xe-lpg, 32.0.101.8860).
@@ -72,9 +275,9 @@ Official run: `npm run test:gpu`, 2026-11-28 (report `node_modules/.cache/pcz-gp
 - The 2 failures are the CRLF checkout failures in `test/gpu-cpu/select-wgsl.test.ts`, which predate Phase A. That test reads `docs/MILESTONE2_GPU_SELECTION_SPEC.md`, which `core.autocrlf=true` checks out with CRLF; they also occur at `b7104e9`. As a consequence, `npm run check` fails at its test step.
 - `tsc` passes on both the source and the test configurations, and `npm run typecheck:app` passes.
 
-## 4. Search equivalence (G16)
+### 11.4 Search equivalence (G16)
 
-Each search is compared with `BatchedMcts` (same options and synthetic evaluator) on: STRICT, `describe()`, evaluator calls, BatchTraces, simulations, `SerialMcts` when B = 1, determinism over 3 runs, the round bound, and zero FAIL. A failing cell lists the criteria that failed. "Divergent steps" counts accepted steps where the GPU took an admissible edge other than the oracle's. No divergent step occurred in a discarded walk in any G16 search.
+Each search is compared with `BatchedMcts` (same options and synthetic evaluator) on: STRICT, `describe()`, evaluator calls, BatchTraces, simulations, `SerialMcts` when B = 1, determinism over 3 runs, the round bound, and zero FAIL. A failing cell lists the criteria that failed. "Divergent steps" counts accepted steps where the GPU took an admissible edge other than the oracle's. **[Corrected in §2: 4 divergent steps per adapter did occur in discarded walks, one in each mate-in-one-white B16 search.]** ~~No divergent step occurred in a discarded walk in any G16 search.~~
 
 | Configuration | Steps | RTX 5060 | Divergent steps (RTX) | Intel iGPU | Divergent steps (Intel) |
 |---|---|---|---|---|---|
@@ -160,7 +363,7 @@ Each search is compared with `BatchedMcts` (same options and synthetic evaluator
 - **The adapters differ.** 55 of 72 round digests are identical across adapters; the 17 that differ are failing searches. The Intel iGPU also diverges on mate-in-one-white B = 16, which the RTX 5060 does not. This is consistent with WGSL's division accuracy (2.5 ULP) and FMA freedom (Milestone 2 A2, A4).
 - **None of this was a FAIL.** Every divergent pick lies in the admissible set A computed with τ′.
 
-## 5. Shader mutation tests
+### 11.5 Shader mutation tests
 
 Every mutant applies exactly once (DSC-1) and fails its target on both adapters.
 
@@ -177,7 +380,7 @@ Every mutant applies exactly once (DSC-1) and fails its target on both adapters.
 
 The Milestone 2 mutants M1–M6 still fail their G1–G5 targets (unchanged tests).
 
-## 6. Defect found and fixed during D5
+### 11.6 Defect found and fixed during D5
 
 **What went wrong.** The kernel adds one virtual loss per edge of each LEAF walk in the GPU buffer, but the CPU mirror did not record those increments. After a new terminal leaf truncated a round, the host set the discarded walks' slots in the mirror to the CPU map's value (0). The mirror already held 0, so nothing was marked dirty, and the GPU kept the stale reservations. The next round then selected with wrong virtual losses.
 
@@ -194,7 +397,7 @@ The Milestone 2 mutants M1–M6 still fail their G1–G5 targets (unchanged test
 - Committed terminal updates are flushed before the next round.
 - Simulation accounting matches `BatchedMcts`: REF-1 and G16 compare BatchTraces and `simulations`.
 
-## 7. Implementation details and interpretations needing review
+### 11.7 Implementation details and interpretations needing review
 
 None of these changes a bound, a tolerance, or an acceptance criterion. Each is stated so that it can be checked.
 
@@ -210,7 +413,7 @@ None of these changes a bound, a tolerance, or an acceptance criterion. Each is 
    - The natural workload never placed a new terminal at the last record of a multi-walk round. That case comes from a hand-placed test: the mate move ranked 4th by prior at B = 4. The first and middle cases use B = 16 with ranks 1 and 8.
 9. **Tables.** Tables are rebuilt by doubling (at least 64 entries) whenever rootVisits + B + 1 exceeds their length.
 
-## 8. Known limitations
+### 11.8 Known limitations
 
 - **G16 and G14 fail as described**, and Phase A is not accepted.
 - **No performance claim.** Rounds are sequential, there is one workgroup, and there is one readback per round. Nothing was timed except G13's diagnostic maximum round time (152–207 ms, including test setup and readback).
@@ -220,7 +423,7 @@ None of these changes a bound, a tolerance, or an acceptance criterion. Each is 
 - **G12 hook timeout:** the RTX 5060's slow device acquisition in the full run is unexplained (§3).
 - **Pre-existing CRLF failures** remain in `select-wgsl.test.ts`.
 
-## 9. Decision required
+### 11.9 Decision required
 
 The approved policy and the f32 kernel cannot both hold for exactly tied f64 scores. Options:
 
@@ -234,7 +437,7 @@ The approved policy and the f32 kernel cannot both hold for exactly tied f64 sco
 
 Phase B has not been started.
 
-## 10. Reproducing the validation
+### 11.10 Reproducing the validation
 
 From the worktree on `feat/milestone3-gpu-descent`, Node 24, after `npm ci`:
 
