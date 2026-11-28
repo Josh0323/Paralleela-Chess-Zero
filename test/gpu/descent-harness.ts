@@ -107,18 +107,18 @@ export interface SearchRun {
   readonly traces: readonly BatchTrace[];
   readonly calls: readonly (readonly string[])[];
   readonly view: TreeView;
-  /** describe() after every batch */
+  /** describe() after every batch, when requested (G14); empty otherwise, to bound memory */
   readonly views: readonly TreeView[];
   readonly simulations: number;
 }
 
-export async function runCpuSearch(config: DescentConfig, evaluator: RecordingEvaluator = recordingEvaluator()): Promise<SearchRun> {
+export async function runCpuSearch(config: DescentConfig, evaluator: RecordingEvaluator = recordingEvaluator(), perBatchViews = false): Promise<SearchRun> {
   const search = await BatchedMcts.create(config.root, evaluator, { puct: config.puct, batchSize: config.batchSize });
   const traces: BatchTrace[] = [];
   const views: TreeView[] = [];
   while (search.simulations < config.nodes) {
     traces.push(await search.runBatch(config.nodes - search.simulations));
-    views.push(search.describe());
+    if (perBatchViews) views.push(search.describe());
   }
   return { traces, calls: evaluator.calls, view: search.describe(), views, simulations: search.simulations };
 }
@@ -138,7 +138,13 @@ export interface GpuSearchRun extends SearchRun {
   readonly roundBoundViolations: readonly string[];
 }
 
-export async function runGpuSearch(device: GpuDeviceLike, config: DescentConfig, extra: GpuBatchedMctsTestHooks = {}, evaluator: RecordingEvaluator = recordingEvaluator()): Promise<GpuSearchRun> {
+export async function runGpuSearch(
+  device: GpuDeviceLike,
+  config: DescentConfig,
+  extra: GpuBatchedMctsTestHooks = {},
+  evaluator: RecordingEvaluator = recordingEvaluator(),
+  perBatchViews = false,
+): Promise<GpuSearchRun> {
   const stats = new DescentStats();
   const hashed: string[] = [];
   let strict = true;
@@ -171,7 +177,7 @@ export async function runGpuSearch(device: GpuDeviceLike, config: DescentConfig,
       const rounds = after.rounds - before.rounds;
       const events = after.terminalChildStops - before.terminalChildStops + (after.newTerminalTruncations - before.newTerminalTruncations);
       if (rounds > 1 + events) roundBoundViolations.push(`batch ${traces.length}: ${rounds} rounds for ${events} terminal events`);
-      views.push(search.describe());
+      if (perBatchViews) views.push(search.describe());
       const { root, simulations } = gpuBatchedTreeAccess(search);
       checkTree(root, simulations);
     }

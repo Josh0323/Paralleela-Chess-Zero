@@ -50,8 +50,8 @@ describe('G14 terminal handling and restart', () => {
     const positions = { first: 0, middle: 0, last: 0 };
     const mismatches: string[] = [];
     for (const config of descentGrid({ roots: ROOTS })) {
-      const cpu = await runCpuSearch(config);
-      const run = await runGpuSearch(ctx.device, config);
+      const cpu = await runCpuSearch(config, undefined, true);
+      const run = await runGpuSearch(ctx.device, config, {}, undefined, true);
       for (const k of ['first', 'middle', 'last'] as const) positions[k] += run.truncationPositions[k];
       const firstDiff = run.views.findIndex((v, i) => JSON.stringify(v) !== JSON.stringify(cpu.views[i]));
       const same = {
@@ -80,8 +80,8 @@ describe('G14 terminal handling and restart', () => {
     const root = DESCENT_ROOTS.find(([name]) => name === 'mate-in-one-black')![1];
     const config = { key: `mate-in-one-black|B${batchSize}|N100|pmcts-v4|mate-rank-${rank}`, root, puct: DESCENT_PUCTS[0]![1], batchSize, nodes: 100 };
     const evaluator = () => rankedEvaluator(root, 'd8h4', rank);
-    const cpu = await runCpuSearch(config, evaluator());
-    const run = await runGpuSearch(ctx.device, config, {}, evaluator());
+    const cpu = await runCpuSearch(config, evaluator(), true);
+    const run = await runGpuSearch(ctx.device, config, {}, evaluator(), true);
     await writeReport(`g14-placed-${position}`, { truncationPositions: run.truncationPositions, strict: run.strict, fails: run.stats.counts.FAIL, ...run.search.protocolCounts });
     expect(run.stats.failures).toEqual([]);
     expect(run.truncationPositions[position]).toBeGreaterThan(0);
