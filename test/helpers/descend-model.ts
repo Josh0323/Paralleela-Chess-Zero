@@ -6,7 +6,7 @@
  * tested on the CPU. It makes no claim about the real kernel: G12–G16 compare the real kernel on real hardware.
  */
 
-import { DESCEND_BINDINGS, DESCEND_STATUS, WALK_KIND } from '../../src/gpu/descend.wgsl.js';
+import { AMBIGUITY_BOUND, DESCEND_BINDINGS, DESCEND_STATUS, WALK_KIND } from '../../src/gpu/descend.wgsl.js';
 import { EDGE, EDGE_RECORD_BYTES, NODE, NODE_HEADER_BYTES, NONE } from '../../src/gpu/layout.js';
 import type { DispatchContext } from './mock-gpu.js';
 
@@ -41,6 +41,7 @@ export function descendModelDispatch(context: DispatchContext, options: ModelOpt
     pathCapacity: params.getUint32(20, true),
     unvisitedValue: params.getFloat32(24, true),
     diagStride: params.getUint32(28, true),
+    prefixLength: params.getUint32(32, true),
   };
   const node = (i: number, field: number) => nodes.getUint32(i * NODE_HEADER_BYTES + 4 * field, true);
   const edgeU = (s: number, off: number) => edges.getUint32(s * EDGE_RECORD_BYTES + off, true);
@@ -82,18 +83,27 @@ export function descendModelDispatch(context: DispatchContext, options: ModelOpt
     let bP = 0;
     let bK = NONE;
     let bI = NONE;
-    for (let i = 0; i < edgeCount; i++) {
-      const slot = edgeStart + i;
+    const scoreOf = (slot: number) => {
       const visits = edgeU(slot, EDGE.visits);
-      const prior = edgeF(slot, EDGE.prior);
       const totalValue = edgeF(slot, EDGE.totalValue);
-      const key = edgeU(slot, EDGE.moveKey);
       const k = getVl(slot);
       const nv = visits + k;
       const nf = f(nv);
       const q = nv === 0 ? p.unvisitedValue : k === 0 ? f(totalValue / nf) : f(f(totalValue - f(k)) / nf);
-      const u = f(C * f(f(prior * S) / f(1 + nf)));
-      const sc = f(q + u);
+      const u = f(C * f(f(edgeF(slot, EDGE.prior) * S) / f(1 + nf)));
+      return { q, u, sc: f(q + u), k, visits, totalValue };
+    };
+    // §17.2 T̂, each f32 operation emulated in the kernel's order
+    const bound = (r: ReturnType<typeof scoreOf>) => {
+      let x = f(Math.abs(r.q) + r.u);
+      if (r.k > 0) x = f(x + f(Math.abs(r.totalValue) / f(r.visits + r.k)));
+      return f(f(x * AMBIGUITY_BOUND.rel) + f(AMBIGUITY_BOUND.abs + f(f(C * f(S + 2)) * AMBIGUITY_BOUND.absCS)));
+    };
+    for (let i = 0; i < edgeCount; i++) {
+      const slot = edgeStart + i;
+      const prior = edgeF(slot, EDGE.prior);
+      const key = edgeU(slot, EDGE.moveKey);
+      const { q, u, sc } = scoreOf(slot);
       if (DIAG) {
         const d = (c.cursor * p.diagStride + i) * 3 * 4;
         diag.setFloat32(d, q, true);
@@ -107,9 +117,34 @@ export function descendModelDispatch(context: DispatchContext, options: ModelOpt
         bI = i;
       }
     }
+    const forced = c.cursor < p.prefixLength;
+    let ambiguous = false;
+    if (!forced && inRange) {
+      const flags = node(c.node, NODE.flags);
+      if (n === 0) ambiguous = flags !== 0;
+      else {
+        const g = scoreOf(edgeStart + bI);
+        const tg = bound(g);
+        const gPrior = edgeF(edgeStart + bI, EDGE.prior);
+        for (let j = 0; j < edgeCount; j++) {
+          if (j === bI) continue;
+          const r = scoreOf(edgeStart + j);
+          if (r.visits === 0 && g.visits === 0 && r.k === 0 && g.k === 0 && edgeF(edgeStart + j, EDGE.prior) === gPrior && flags === 0) continue;
+          if (f(bS - r.sc) <= f(tg + bound(r))) ambiguous = true;
+        }
+      }
+    }
     if (nRaw !== node(c.node, NODE.visitSum)) return stop(DESCEND_STATUS.VISIT_SUM_MISMATCH, c.node, nRaw);
     if (!inRange) return stop(DESCEND_STATUS.TABLE_RANGE, c.node, n);
-    const slot = edgeStart + bI;
+    let slot: number;
+    if (forced) {
+      slot = paths.getUint32(4 * c.cursor, true);
+      if (slot < edgeStart || slot >= edgeStart + edgeCount) return stop(DESCEND_STATUS.INVALID_NODE, c.node, slot);
+    } else if (ambiguous) {
+      return stop(DESCEND_STATUS.AMBIGUOUS, c.start, c.cursor - c.start);
+    } else {
+      slot = edgeStart + bI;
+    }
     paths.setUint32(4 * c.cursor, slot, true);
     const child = edgeU(slot, EDGE.child);
     const len = c.cursor + 1 - c.start;

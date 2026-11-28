@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { PMCTS_V4_TABLE1_PUCT, type Evaluation, type Evaluator, type PuctOptions } from '../../src/index.js';
+import { DESCEND_STATUS } from '../../src/gpu/descend.wgsl.js';
 import { GpuDescentError } from '../../src/gpu/descent-errors.js';
 import { GpuBatchedMcts, gpuBatchedArena, gpuBatchedTreeAccess, type GpuBatchedMctsTestHooks } from '../../src/gpu/gpu-batched.js';
 import { BatchedMcts, batchedTreeAccess, type BatchTrace } from '../../src/mcts/batched.js';
@@ -83,16 +84,16 @@ describe('HOST-2 GpuBatchedMcts on the kernel model', () => {
     let divergent = 0;
     const hooks: GpuBatchedMctsTestHooks = {
       afterRound: (info, round) => {
-        const check = checkRound({ root: info.root, virtual: info.virtual, options: info.options, tables: info.selection, mirror: info.mirror, round });
+        const check = checkRound({ root: info.root, virtual: info.virtual, options: info.options, tables: info.selection, mirror: info.mirror, round, prefix: info.prefix });
         failures.push(...check.failures);
         divergent += check.steps.filter((s) => !s.agrees).length;
       },
     };
     const { gpu } = await compare(config, hooks, device);
-    // HOST-2 is about the host protocol: identical searches and zero FAIL. STRICT is a G16 criterion on real hardware;
-    // admissible divergence of the JavaScript model is recorded here, not asserted (see the Phase A report)
+    // Revision 1: with ambiguity resolution the model must be STRICT too (the checker also asserts Lemma A per step)
     expect(failures).toEqual([]);
     modelDivergence.set(config.key, divergent);
+    expect(divergent, `${config.key}: divergent steps`).toBe(0);
     const arena = gpuBatchedArena(gpu);
     expectMirrorMatchesTree(arena.mirror, gpuBatchedTreeAccess(gpu).root as never);
     const back = await arena.readBack();
@@ -260,5 +261,101 @@ describe('HOST-2 failure handling', () => {
     await expect(finished.runBatch()).rejects.toMatchObject({ code: 'terminal-root' });
     const search = await create({});
     await expect(search.runBatch(0)).rejects.toMatchObject({ code: 'invalid-budget' });
+  });
+});
+
+// ---- Revision 1 (§17.8): REF-2 and HOST-3 ----
+
+function hashText(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+/** Declares about one non-forced step in three ambiguous, deterministically per search */
+function injector() {
+  let calls = 0;
+  return (walk: number, node: { state: { history(): readonly string[] } }, depth: number) => hashText(`${node.state.history().join(' ')}|${walk}|${depth}|${calls++}`) % 3 === 0;
+}
+
+describe('REF-2 ambiguity resolution in the production host loop equals BatchedMcts over the G16 grid', () => {
+  const totals = { ambiguityResolutions: 0, resolutionsAfterRestart: 0, ambiguityIgnoredAfterTruncation: 0, forcedPrefixRounds: 0, maxResolutionsPerWalk: 0, withVirtualLoss: 0, noCommitViolations: 0 };
+  it.each(descentGrid().map((c) => [c.key, c] as const))('%s', async (_, config) => {
+    const device = new MockDevice();
+    const inject = injector();
+    let search: GpuBatchedMcts | null = null;
+    let simulationsAtAmbiguity: number | null = null;
+    const hooks: GpuBatchedMctsTestHooks = {
+      roundSource: (info) => referenceRoundSource(info, inject),
+      beforeRound: (info) => {
+        // Nothing is committed when an ambiguity is resolved: the resumed round starts from the same simulation count
+        if (simulationsAtAmbiguity !== null && info.prefix.length > 0 && search !== null && search.simulations !== simulationsAtAmbiguity) totals.noCommitViolations++;
+        simulationsAtAmbiguity = null;
+      },
+      afterRound: (info, round) => {
+        if (round.status.code === DESCEND_STATUS.AMBIGUOUS) {
+          if (info.virtual.size > 0 || round.records.length > 0) totals.withVirtualLoss++;
+          if (round.records.length === 0) simulationsAtAmbiguity = search?.simulations ?? null;
+        }
+      },
+    };
+    const cpuEvaluator = recordingEvaluator();
+    const gpuEvaluator = recordingEvaluator();
+    const cpu = await BatchedMcts.create(config.root, cpuEvaluator, { puct: config.puct, batchSize: config.batchSize });
+    search = await GpuBatchedMcts.create(config.root, gpuEvaluator, { puct: config.puct, batchSize: config.batchSize }, { device: device.asDevice() }, hooks);
+    const cpuTraces = await runToBudget(cpu, config.nodes);
+    const gpuTraces = await runToBudget(search, config.nodes, () => {
+      const { root, simulations } = gpuBatchedTreeAccess(search!);
+      checkTree(root, simulations);
+    });
+    expect(gpuTraces, config.key).toEqual(cpuTraces);
+    expect(gpuEvaluator.calls, config.key).toEqual(cpuEvaluator.calls);
+    expect(search.describe(), config.key).toEqual(cpu.describe());
+    expect(search.simulations).toBe(cpu.simulations);
+    const c = search.protocolCounts;
+    for (const k of ['ambiguityResolutions', 'resolutionsAfterRestart', 'ambiguityIgnoredAfterTruncation', 'forcedPrefixRounds'] as const) totals[k] += c[k];
+    totals.maxResolutionsPerWalk = Math.max(totals.maxResolutionsPerWalk, c.maxResolutionsPerWalk);
+  }, 120_000);
+
+  it('exercised resolution with virtual loss, after a terminal restart, after truncation, and twice within one walk', async () => {
+    const out = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env['PCZ_REF2_OUT'];
+    if (out !== undefined) ((await import('node:' + 'fs')) as { writeFileSync(p: string, d: string): void }).writeFileSync(out, JSON.stringify(totals));
+    expect(totals.ambiguityResolutions).toBeGreaterThan(0);
+    expect(totals.withVirtualLoss).toBeGreaterThan(0);
+    expect(totals.resolutionsAfterRestart).toBeGreaterThan(0);
+    expect(totals.ambiguityIgnoredAfterTruncation).toBeGreaterThan(0);
+    expect(totals.maxResolutionsPerWalk).toBeGreaterThanOrEqual(2);
+    expect(totals.forcedPrefixRounds).toBe(totals.ambiguityResolutions);
+    expect(totals.noCommitViolations).toBe(0);
+  });
+});
+
+describe('HOST-3 ambiguity protocol', () => {
+  it('poisons the search when the kernel reports ambiguity inside the forced prefix it was given', async () => {
+    const device = modelDevice();
+    let rounds = 0;
+    const gpu = await GpuBatchedMcts.create(DESCENT_ROOTS[0]![1], syntheticEvaluator(), { puct: PUCT, batchSize: 4 }, { device: device.asDevice() }, {
+      roundSource: async (info) => {
+        rounds++;
+        // Always ambiguous at the root, even when the host forces the first step: a non-advancing kernel
+        const r = await referenceRoundSource(info, () => true);
+        return { ...r, records: [], status: { code: DESCEND_STATUS.AMBIGUOUS, walksProduced: 0, failNode: 0, failDetail: 0 } };
+      },
+    });
+    await expectGpuError(gpu.runBatch(), 'kernel-status');
+    expect(rounds).toBe(2);
+    expect(gpu.simulations).toBe(0);
+    await expectGpuError(gpu.runBatch(), 'gpu-failed');
+  });
+
+  it('writes the forced prefix into the paths buffer before the dispatch, and the kernel model follows it', async () => {
+    const device = modelDevice();
+    const gpu = await GpuBatchedMcts.create(DESCENT_ROOTS[5]![1], syntheticEvaluator(), { puct: PUCT, batchSize: 1 }, { device: device.asDevice() });
+    const cpu = await BatchedMcts.create(DESCENT_ROOTS[5]![1], syntheticEvaluator(), { puct: PUCT, batchSize: 1 });
+    await runToBudget(gpu, 100);
+    await runToBudget(cpu, 100);
+    expect(gpu.protocolCounts.ambiguityResolutions).toBeGreaterThan(0);
+    expect(device.created.filter((b) => b.label === 'pcz-descend-paths' && b.writes.includes('writeBuffer')).length).toBe(gpu.protocolCounts.forcedPrefixRounds);
+    expect(gpu.describe()).toEqual(cpu.describe());
   });
 });

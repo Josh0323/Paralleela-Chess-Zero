@@ -85,8 +85,9 @@ describe('HOST-2 GpuDescender', () => {
     expect(bindings.get(DESCEND_BINDINGS.vl)).toBe(arena.vl);
     expect(bindings.get(DESCEND_BINDINGS.tables)).toBe(tables.buffer);
     expect(new Set(device.liveBuffers)).toEqual(live);
-    expect(round.status.code).toBe(DESCEND_STATUS.FULL);
-    expect(round.records).toHaveLength(16);
+    // Revision 1: a round either fills or stops AMBIGUOUS (§17.3); the checker validates either
+    expect([DESCEND_STATUS.FULL, DESCEND_STATUS.AMBIGUOUS]).toContain(round.status.code);
+    if (round.status.code === DESCEND_STATUS.FULL) expect(round.records).toHaveLength(16);
     const check = checkRound({ root, virtual: new Map(), options: PUCT, tables: selection, mirror, round });
     expect(check.failures).toEqual([]);
     expect(check.strict).toBe(true);
@@ -221,10 +222,19 @@ describe('reference round and kernel model agree from mid-batch virtual-loss sta
       const round = await descender.round(arena, tables, { want, maxDepth: 256, pathCapacity: want * (mirror.maxNodeDepth + 1) });
       const check = checkRound({ root, virtual, options: PUCT, tables: selection, mirror, round });
       expect(check.failures).toEqual([]);
-      // When strict, the model's walks are exactly the reference round's walks, with the same stop
+      // Every model walk is the reference round's walk (Lemma A makes the model strict); an AMBIGUOUS stop ends the round early,
+      // so its walks are then a prefix of the reference's, and its partial walk is a prefix of the reference's next walk
+      expect(check.strict).toBe(true);
       const reference = referenceRound(root, virtual, want, PUCT);
-      if (check.strict) {
-        expect(round.records.map((r) => [...round.paths.subarray(r.pathStart, r.pathStart + r.pathLength)])).toEqual(reference.records.map((r) => r.edges.map((e) => mirror.edgeSlot(e)!)));
+      const ours = round.records.map((r) => [...round.paths.subarray(r.pathStart, r.pathStart + r.pathLength)]);
+      const theirs = reference.records.map((r) => r.edges.map((e) => mirror.edgeSlot(e)!));
+      if (round.status.code === DESCEND_STATUS.AMBIGUOUS) {
+        expect(ours).toEqual(theirs.slice(0, ours.length));
+        const partial = [...round.paths.subarray(round.status.failNode, round.status.failNode + round.status.failDetail)];
+        const next = theirs[ours.length] ?? reference.collision!.edges.map((e) => mirror.edgeSlot(e)!);
+        expect(partial).toEqual(next.slice(0, partial.length));
+      } else {
+        expect(ours).toEqual(theirs);
         expect(['FULL', 'COLLISION', 'TERMINAL_CHILD'][round.status.code]).toBe(reference.stop);
       }
       const back = new Uint32Array((await arena.readBack()).vl.slice().buffer);

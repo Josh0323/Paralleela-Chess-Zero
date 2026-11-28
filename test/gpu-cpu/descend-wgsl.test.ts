@@ -142,8 +142,9 @@ describe('DSC-2 struct sizes', () => {
     expect(DESCEND_WGSL).toContain('@workgroup_size(WG)');
     expect(DESCEND_WGSL).toContain('const WG: u32 = 256u;');
     const arrays = [...DESCEND_WGSL.matchAll(/var<workgroup> \w+: array<(u32|f32), WG>;/g)].length;
-    expect(20 + 24 + arrays * 256 * 4).toBe(DESCEND_WORKGROUP_MEMORY_BYTES);
-    expect(struct(DESCEND_WGSL, 'Check')).toHaveLength(5);
+    // Revision 1: Check carries the node flags (§17.2), so it is 6 words
+    expect(24 + 24 + arrays * 256 * 4).toBe(DESCEND_WORKGROUP_MEMORY_BYTES);
+    expect(struct(DESCEND_WGSL, 'Check')).toHaveLength(6);
     expect(struct(DESCEND_WGSL, 'Ctl')).toHaveLength(6);
   });
 });

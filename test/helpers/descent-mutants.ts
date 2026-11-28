@@ -24,6 +24,14 @@ export const DESCENT_MUTANTS = Object.freeze({
   D7: ['c.node = child;', 'c.node = child + 1u;'],
   /** Virtual loss decremented instead of incremented */
   D8: ['vl[sl] = vl[sl] + 1u;', 'vl[sl] = vl[sl] - 1u;'],
+  /** Revision 1: ambiguity never reported */
+  A1: ['else if (ambiguous) { stop(&c, 3u, c.start, c.cursor - c.start); }', 'else if (false) { stop(&c, 3u, c.start, c.cursor - c.start); }'],
+  /** Revision 1: the forced prefix is ignored (the kernel selects instead) */
+  A2: ['else if (ctl.cursor < params.prefixLength) {', 'else if (false) {'],
+  /** Revision 1: the ambiguity test inverted, flagging separated edges instead of close ones */
+  A3: ['if (sg - rj.sc <= tg + ambiguityBound(ej, kj, rj, C, S)) { amb = 1u; }', 'if (sg - rj.sc > tg + ambiguityBound(ej, kj, rj, C, S)) { amb = 1u; }'],
+  /** Revision 1: T̂ = 0, so only exact f32 ties are flagged */
+  A4: ['return x * TAU_REL + (TAU_ABS + (C * (S + 2.0)) * TAU_ABS_CS);', 'return 0.0 * x;'],
 } as const);
 
 export type DescentMutant = keyof typeof DESCENT_MUTANTS;

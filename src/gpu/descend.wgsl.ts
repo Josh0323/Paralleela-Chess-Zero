@@ -33,6 +33,8 @@ export const DESCEND_STATUS = Object.freeze({
   FULL: 0,
   COLLISION: 1,
   TERMINAL_CHILD: 2,
+  /** Revision 1 (§17.3): a non-forced step was numerically ambiguous; the host selects it on the CPU */
+  AMBIGUOUS: 3,
   INVALID_NODE: 10,
   TERMINAL: 11,
   EMPTY_NODE: 12,
@@ -48,12 +50,15 @@ export const WALK_KIND = Object.freeze({ LEAF: 0, TERMINAL_CHILD: 1 });
 export const DESCEND_ENTRY_POINT = 'main';
 export const DESCEND_DIAG_OVERRIDE = 'DIAG';
 export const DESCEND_WORKGROUP_SIZE = 256;
-export const DESCEND_PARAMS_BYTES = 32;
+/** Revision 1: eight words, prefixLength and three pad words (§17.3) */
+export const DESCEND_PARAMS_BYTES = 48;
 export const WALK_RECORD_BYTES = 16;
 export const DESCENT_STATUS_BYTES = 16;
 export const DESCEND_DIAG_VALUES_PER_EDGE = 3;
-/** wCheck (20 bytes), wCtl (24 bytes), six arrays of 256 four-byte values */
-export const DESCEND_WORKGROUP_MEMORY_BYTES = 20 + 24 + 6 * DESCEND_WORKGROUP_SIZE * 4;
+/** wCheck (24 bytes), wCtl (24 bytes), six arrays of 256 four-byte values */
+export const DESCEND_WORKGROUP_MEMORY_BYTES = 24 + 24 + 6 * DESCEND_WORKGROUP_SIZE * 4;
+/** §17.2 constants of T̂ */
+export const AMBIGUITY_BOUND = Object.freeze({ rel: 2 ** -20, abs: 2 ** -118, absCS: 2 ** -123 });
 /** Storage buffers bound by the kernel (§3.3) */
 export const DESCEND_STORAGE_BUFFERS = 8;
 export const DESCEND_BINDING_COUNT = 9;
@@ -87,6 +92,10 @@ struct DescendParams {
   pathCapacity: u32,
   unvisitedValue: f32,
   diagStride: u32,
+  prefixLength: u32,
+  _pad0: u32,
+  _pad1: u32,
+  _pad2: u32,
 }
 
 struct WalkRecord {
@@ -117,7 +126,7 @@ const WG: u32 = 256u;
 const NONE: u32 = 0xFFFFFFFFu;
 override DIAG: bool = false;
 
-struct Check { status: u32, edgeStart: u32, edgeCount: u32, visitSum: u32, node: u32 }
+struct Check { status: u32, edgeStart: u32, edgeCount: u32, visitSum: u32, node: u32, flags: u32 }
 // Loop control, written only by thread 0 and read by all through workgroupUniformLoad
 struct Ctl { done: u32, node: u32, depth: u32, walk: u32, cursor: u32, start: u32 }
 var<workgroup> wCheck: Check;
@@ -138,6 +147,29 @@ fn better(sa: f32, pa: f32, ka: u32, ia: u32, sb: f32, pb: f32, kb: u32, ib: u32
   return ka < kb;
 }
 
+struct Scored { q: f32, u: f32, sc: f32 }
+
+// The §4 score of one edge with k virtual losses; both the argmax and the ambiguity pass use it, so both see the same values (A6)
+fn scoreEdge(e: EdgeRecord, k: u32, C: f32, S: f32) -> Scored {
+  let nv = e.visits + k;
+  let nf = f32(nv);
+  var q: f32;
+  if (nv == 0u) { q = params.unvisitedValue; } else if (k == 0u) { q = e.totalValue / nf; } else { q = (e.totalValue - f32(k)) / nf; }
+  let u = C * ((e.prior * S) / (1.0 + nf));
+  let sc = q + u;
+  return Scored(q, u, sc);
+}
+
+// §17.2: T̂ = ((|q| + u) + [k ≥ 1] |W| / N′) · 2^-20 + (2^-118 + (C · (S + 2)) · 2^-123), evaluated in this order
+const TAU_REL: f32 = 0x1p-20f;
+const TAU_ABS: f32 = 0x1p-118f;
+const TAU_ABS_CS: f32 = 0x1p-123f;
+fn ambiguityBound(e: EdgeRecord, k: u32, r: Scored, C: f32, S: f32) -> f32 {
+  var x = abs(r.q) + r.u;
+  if (k > 0u) { x = x + abs(e.totalValue) / f32(e.visits + k); }
+  return x * TAU_REL + (TAU_ABS + (C * (S + 2.0)) * TAU_ABS_CS);
+}
+
 fn stop(c: ptr<function, Ctl>, code: u32, failNode: u32, failDetail: u32) {
   status[0] = DescentStatus(code, (*c).walk, failNode, failDetail);
   (*c).done = 1u;
@@ -152,13 +184,13 @@ fn main(@builtin(local_invocation_index) lid: u32) {
 
     // 1. The current node's header, checked by thread 0
     if (lid == 0u) {
-      var c = Check(0u, 0u, 0u, 0u, ctl.node);
+      var c = Check(0u, 0u, 0u, 0u, ctl.node, 0u);
       if (ctl.cursor >= params.pathCapacity) { c.status = 16u; }
       else if (ctl.node >= params.nodeCount) { c.status = 10u; }
       else {
         let h = nodes[ctl.node];
         if (h.kind == 1u) { c.status = 11u; } else if (h.edgeCount == 0u) { c.status = 12u; }
-        c.edgeStart = h.edgeStart; c.edgeCount = h.edgeCount; c.visitSum = h.visitSum;
+        c.edgeStart = h.edgeStart; c.edgeCount = h.edgeCount; c.visitSum = h.visitSum; c.flags = h.flags;
       }
       wCheck = c;
     }
@@ -197,13 +229,9 @@ fn main(@builtin(local_invocation_index) lid: u32) {
       let slot = chk.edgeStart + i;
       let e = edges[slot];
       let k = vl[slot];
-      let nv = e.visits + k;
-      let nf = f32(nv);
-      var q: f32;
-      if (nv == 0u) { q = params.unvisitedValue; } else if (k == 0u) { q = e.totalValue / nf; } else { q = (e.totalValue - f32(k)) / nf; }
-      let u = C * ((e.prior * S) / (1.0 + nf));
-      let sc = q + u;
-      if (DIAG) { let d = (ctl.cursor * params.diagStride + i) * 3u; diag[d] = q; diag[d + 1u] = u; diag[d + 2u] = sc; }
+      let r = scoreEdge(e, k, C, S);
+      let sc = r.sc;
+      if (DIAG) { let d = (ctl.cursor * params.diagStride + i) * 3u; diag[d] = r.q; diag[d + 1u] = r.u; diag[d + 2u] = sc; }
       if (better(sc, e.prior, e.moveKey, i, bS, bP, bK, bI)) { bS = sc; bP = e.prior; bK = e.moveKey; bI = i; }
     }
     wScore[lid] = bS; wPrior[lid] = bP; wKey[lid] = bK; wIdx[lid] = bI;
@@ -217,13 +245,52 @@ fn main(@builtin(local_invocation_index) lid: u32) {
       workgroupBarrier();
     }
 
-    // 4. Thread 0 records the step and advances the walk
+    // 4. §17.2 ambiguity test, at non-forced steps only: is the f32 pick g certainly the f64 oracle's pick?
+    let forced = ctl.cursor < params.prefixLength;
+    var amb = 0u;
+    if (!forced && inRange) {
+      if (n == 0u) {
+        if (chk.flags != 0u) { amb = 1u; }
+      } else {
+        let gi = wIdx[0];
+        let ge = edges[chk.edgeStart + gi];
+        let gk = vl[chk.edgeStart + gi];
+        let sg = wScore[0];
+        let tg = ambiguityBound(ge, gk, scoreEdge(ge, gk, C, S), C, S);
+        for (var j = lid; j < chk.edgeCount; j += WG) {
+          if (j == gi) { continue; }
+          let sj = chk.edgeStart + j;
+          let ej = edges[sj];
+          let kj = vl[sj];
+          // Safely tied (§17.2): identical f64 inputs, so the oracle breaks the tie by key exactly as the kernel did
+          if (ej.visits == 0u && ge.visits == 0u && kj == 0u && gk == 0u && ej.prior == ge.prior && chk.flags == 0u) { continue; }
+          let rj = scoreEdge(ej, kj, C, S);
+          if (sg - rj.sc <= tg + ambiguityBound(ej, kj, rj, C, S)) { amb = 1u; }
+        }
+      }
+    }
+    wSum[lid] = amb;
+    workgroupBarrier();
+    for (var st = WG / 2u; st > 0u; st /= 2u) {
+      if (lid < st) { wSum[lid] = max(wSum[lid], wSum[lid + st]); }
+      workgroupBarrier();
+    }
+    let ambiguous = wSum[0] != 0u;
+
+    // 5. Thread 0 records the step and advances the walk
     if (lid == 0u) {
       var c = ctl;
+      var slot = NONE;
       if (nRaw != chk.visitSum) { stop(&c, 13u, chk.node, nRaw); }
       else if (!inRange) { stop(&c, 14u, chk.node, n); }
-      else {
-        let slot = chk.edgeStart + wIdx[0];
+      else if (ctl.cursor < params.prefixLength) {
+        let forcedSlot = paths[c.cursor];
+        if (forcedSlot < chk.edgeStart || forcedSlot >= chk.edgeStart + chk.edgeCount) { stop(&c, 10u, chk.node, forcedSlot); }
+        else { slot = forcedSlot; }
+      }
+      else if (ambiguous) { stop(&c, 3u, c.start, c.cursor - c.start); }
+      else { slot = chk.edgeStart + wIdx[0]; }
+      if (slot != NONE) {
         paths[c.cursor] = slot;
         let child = edges[slot].child;
         let len = c.cursor + 1u - c.start;

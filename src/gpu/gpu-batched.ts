@@ -32,10 +32,10 @@ import {
   type TreeView,
 } from '../mcts/report.js';
 import type { TreeAccess } from '../mcts/serial.js';
-import type { EdgeStats } from '../search/edge.js';
+import { applyVirtualLoss, type EdgeStats } from '../search/edge.js';
 import { assertUnitValue } from '../search/errors.js';
 import { assertExplorationSchedule } from '../search/exploration.js';
-import type { PuctOptions } from '../search/select.js';
+import { selectPuctAction, type PuctOptions } from '../search/select.js';
 import { backupPath, type PerspectiveValue } from '../search/value.js';
 import { GpuTreeArena, MAX_LEGAL_MOVES, TreeMirror } from './arena.js';
 import { GpuDescender, type DescentRound } from './descend.js';
@@ -67,6 +67,8 @@ export interface RoundInfo {
   readonly virtual: ReadonlyMap<TreeEdge, number>;
   readonly want: number;
   readonly pathCapacity: number;
+  /** Revision 1: the forced prefix of walk 0 (edge slots), empty when none (§17.3) */
+  readonly prefix: Uint32Array;
   readonly options: PuctOptions;
   readonly selection: SelectionTables;
   readonly tables: GpuSelectionTables;
@@ -97,6 +99,12 @@ export interface ProtocolCounts {
   readonly discardedRecords: number;
   readonly collisions: number;
   readonly collisionsAfterTruncation: number;
+  /** Revision 1 (§17.6) */
+  readonly ambiguityResolutions: number;
+  readonly ambiguityIgnoredAfterTruncation: number;
+  readonly forcedPrefixRounds: number;
+  readonly maxResolutionsPerWalk: number;
+  readonly resolutionsAfterRestart: number;
 }
 
 interface Walk {
@@ -136,7 +144,20 @@ export class GpuBatchedMcts {
   #pending = false;
   #failed: GpuDescentError | null = null;
   #disposed = false;
-  readonly #counts = { batches: 0, rounds: 0, terminalChildStops: 0, newTerminalTruncations: 0, discardedRecords: 0, collisions: 0, collisionsAfterTruncation: 0 };
+  readonly #counts = {
+    batches: 0,
+    rounds: 0,
+    terminalChildStops: 0,
+    newTerminalTruncations: 0,
+    discardedRecords: 0,
+    collisions: 0,
+    collisionsAfterTruncation: 0,
+    ambiguityResolutions: 0,
+    ambiguityIgnoredAfterTruncation: 0,
+    forcedPrefixRounds: 0,
+    maxResolutionsPerWalk: 0,
+    resolutionsAfterRestart: 0,
+  };
 
   private constructor(
     root: SearchNode,
@@ -296,13 +317,18 @@ export class GpuBatchedMcts {
       const states: ChessState[] = [];
       let terminals = 0;
       let collided = false;
+      // Revision 1 (§17.3, §17.4): the forced prefix of the next round's walk 0, and resolution bookkeeping
+      let prefix: Uint32Array = new Uint32Array(0);
+      let restarted = false;
+      let chain = 0;
 
       while (walks.length + terminals < size && !collided) {
         const want = size - walks.length - terminals;
-        const round = await this.#round(root, virtual, want);
+        const round = await this.#round(root, virtual, want, prefix);
         this.#counts.rounds++;
+        if (prefix.length > 0) this.#counts.forcedPrefixRounds++;
         const code = round.status.code;
-        if (code !== DESCEND_STATUS.FULL && code !== DESCEND_STATUS.COLLISION && code !== DESCEND_STATUS.TERMINAL_CHILD) {
+        if (code !== DESCEND_STATUS.FULL && code !== DESCEND_STATUS.COLLISION && code !== DESCEND_STATUS.TERMINAL_CHILD && code !== DESCEND_STATUS.AMBIGUOUS) {
           throw this.#poison(new GpuDescentError('kernel-status', `The descent kernel stopped with status ${code} (node ${round.status.failNode}, detail ${round.status.failDetail})`));
         }
         let truncated = false;
@@ -343,6 +369,9 @@ export class GpuBatchedMcts {
         }
         const discarded = round.records.length - index;
         this.#counts.discardedRecords += discarded;
+        if (truncated) restarted = true;
+        const usedPrefix = prefix;
+        prefix = new Uint32Array(0);
         if (code === DESCEND_STATUS.COLLISION) {
           if (truncated) this.#counts.collisionsAfterTruncation++;
           else {
@@ -354,6 +383,27 @@ export class GpuBatchedMcts {
           }
         } else if (code === DESCEND_STATUS.FULL && round.records.length !== want) {
           throw this.#poison(new GpuDescentError('invalid-walk', `FULL with ${round.records.length} of ${want} walks`));
+        } else if (code === DESCEND_STATUS.AMBIGUOUS) {
+          if (truncated) {
+            // §17.4 (1): the partial walk saw statistics that a terminal commit has since changed
+            this.#counts.ambiguityIgnoredAfterTruncation++;
+            chain = 0;
+          } else {
+            const start = round.status.failNode;
+            const length = round.status.failDetail;
+            // §17.4 (3): the kernel must not stop inside the forced prefix of the walk it was resuming
+            if (round.records.length === 0 && length < usedPrefix.length) {
+              throw this.#poison(new GpuDescentError('kernel-status', `AMBIGUOUS after ${length} steps inside a forced prefix of ${usedPrefix.length}`));
+            }
+            if (round.records.length >= want) throw this.#poison(new GpuDescentError('invalid-walk', `AMBIGUOUS after ${round.records.length} of ${want} walks`));
+            prefix = this.#resolve(root, round, start, length, virtual);
+            chain = round.records.length === 0 && usedPrefix.length > 0 ? chain + 1 : 1;
+            this.#counts.ambiguityResolutions++;
+            if (restarted) this.#counts.resolutionsAfterRestart++;
+            this.#counts.maxResolutionsPerWalk = Math.max(this.#counts.maxResolutionsPerWalk, chain);
+          }
+        } else {
+          chain = 0;
         }
         // Make the GPU virtual losses equal the CPU map again: drops a truncated walk's and every discarded walk's reservations
         this.#syncVirtualLoss(round, virtual);
@@ -411,13 +461,47 @@ export class GpuBatchedMcts {
     });
   }
 
-  async #round(root: ExpandedNode, virtual: ReadonlyMap<TreeEdge, number>, want: number): Promise<DescentRound> {
+  /**
+   * §17.4: the ambiguous step is selected on the CPU with BatchedMcts.#walk's exact call (Stage 1 selectPuctAction on the
+   * authoritative f64 statistics, each adjusted by the CPU virtual-loss map, Stage 1 tie-break); returns the next forced prefix
+   */
+  #resolve(root: ExpandedNode, round: DescentRound, start: number, length: number, virtual: ReadonlyMap<TreeEdge, number>): Uint32Array {
+    const invalid = (detail: string) => this.#poison(new GpuDescentError('invalid-walk', `Ambiguous walk at path position ${start}: ${detail}`));
+    if (!Number.isSafeInteger(length) || length < 0 || !Number.isSafeInteger(start) || start < 0 || start + length > round.paths.length) {
+      throw invalid(`length ${length} does not fit the ${round.paths.length} path entries`);
+    }
+    const slots: number[] = [];
+    let node: ExpandedNode = root;
+    for (let t = 0; t < length; t++) {
+      const slot = round.paths[start + t]!;
+      const index = this.#mirror.nodeIndex(node)!;
+      const edge = node.edges[slot - this.#mirror.edgeStart(index)];
+      if (edge === undefined || this.#mirror.edge(slot) !== edge) throw invalid(`step ${t} selects slot ${slot}, outside node ${index}'s edges`);
+      if (edge.child === null || edge.child.kind !== 'expanded') throw invalid(`step ${t} ends at edge ${edge.action}, which has no expanded child`);
+      slots.push(slot);
+      node = edge.child;
+    }
+    const selection = selectPuctAction(
+      node.edges.map((edge) => {
+        const losses = virtual.get(edge);
+        return { action: edge.action, stats: losses === undefined ? edge.stats : applyVirtualLoss(edge.stats, losses) };
+      }),
+      this.#options.puct,
+    );
+    const chosen = node.edges[selection.index];
+    if (chosen === undefined) throw new MctsError('invariant-violation', `Selection returned index ${selection.index} outside ${node.edges.length} edges`);
+    slots.push(this.#mirror.edgeSlot(chosen)!);
+    return Uint32Array.from(slots);
+  }
+
+  async #round(root: ExpandedNode, virtual: ReadonlyMap<TreeEdge, number>, want: number, prefix: Uint32Array): Promise<DescentRound> {
     await this.#gpu(() => this.#arena.flush());
     const info: RoundInfo = {
       root,
       virtual: new Map(virtual),
       want,
       pathCapacity: want * (this.#mirror.maxNodeDepth + 1),
+      prefix,
       options: this.#options.puct,
       selection: this.#selection!,
       tables: this.#tables!,
@@ -430,7 +514,7 @@ export class GpuBatchedMcts {
       const result =
         source !== undefined
           ? await source(info)
-          : await this.#descender.round(this.#arena, info.tables, { want, maxDepth: this.#maxDepth, pathCapacity: info.pathCapacity, diagnostics: this.#hooks.diagnostics === true });
+          : await this.#descender.round(this.#arena, info.tables, { want, maxDepth: this.#maxDepth, pathCapacity: info.pathCapacity, diagnostics: this.#hooks.diagnostics === true, prefix });
       // The readback completed, so buffers retired by growth are no longer referenced by queued work
       this.#arena.releaseRetired();
       for (const t of this.#retiredTables.splice(0)) t.destroy();

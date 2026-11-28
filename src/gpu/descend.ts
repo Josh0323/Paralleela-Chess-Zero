@@ -60,6 +60,8 @@ export interface RoundOptions {
   /** Path entries reserved; the host passes want × (deepest node depth + 1), which no walk can exceed */
   readonly pathCapacity: number;
   readonly diagnostics?: boolean;
+  /** Revision 1 (§17.3): edge slots walk 0 must follow before selecting; written to paths[0 .. length) before the dispatch */
+  readonly prefix?: Uint32Array;
 }
 
 const REQUIRED: readonly [keyof GpuLimitsLike, number][] = [
@@ -136,6 +138,8 @@ export class GpuDescender {
     for (const [name, value] of [['want', want], ['maxDepth', maxDepth], ['pathCapacity', pathCapacity]] as const) {
       if (!Number.isSafeInteger(value) || value < 1 || value > 0xffffffff) throw new GpuDescentError('invalid-options', `${name} must be a positive u32, received ${String(value)}`);
     }
+    const prefix = options.prefix ?? new Uint32Array(0);
+    if (prefix.length > pathCapacity) throw new GpuDescentError('invalid-options', `A forced prefix of ${prefix.length} slots does not fit ${pathCapacity} path entries`);
     const diagnostics = options.diagnostics === true;
     const diagStride = diagnostics ? arena.mirror.maxEdgeCount : 0;
     const walkBytes = want * WALK_RECORD_BYTES;
@@ -157,7 +161,8 @@ export class GpuDescender {
       const staging = await scoped(device, 'descent dispatch', () => {
         const paramsBuffer = buffer(DESCEND_PARAMS_BYTES, BUFFER_USAGE.UNIFORM | BUFFER_USAGE.COPY_DST, 'pcz-descend-params');
         const walksBuffer = buffer(walkBytes, BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_SRC, 'pcz-descend-walks');
-        const pathsBuffer = buffer(pathBytes, BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_SRC, 'pcz-descend-paths');
+        const pathsBuffer = buffer(pathBytes, BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_SRC | BUFFER_USAGE.COPY_DST, 'pcz-descend-paths');
+        if (prefix.length > 0) device.queue.writeBuffer(pathsBuffer, 0, new Uint8Array(prefix.buffer, prefix.byteOffset, prefix.byteLength));
         const statusBuffer = buffer(DESCENT_STATUS_BYTES, BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_SRC, 'pcz-descend-status');
         const diagBuffer = buffer(diagBytes, BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_SRC, 'pcz-descend-diag');
         const read = {
@@ -178,6 +183,7 @@ export class GpuDescender {
             pathCapacity,
             unvisitedValue32: tables.unvisitedValue32,
             diagStride,
+            prefixLength: prefix.length,
           }),
         );
         const pipeline = diagnostics ? this.#pipelines.diag : this.#pipelines.plain;
@@ -261,15 +267,17 @@ export interface DescendParams {
   readonly pathCapacity: number;
   readonly unvisitedValue32: number;
   readonly diagStride: number;
+  readonly prefixLength?: number;
 }
 
-/** DescendParams (§3.3), little-endian */
+/** DescendParams (§3.3, §17.3), little-endian */
 export function encodeDescendParams(p: DescendParams): Uint8Array {
   const bytes = new Uint8Array(DESCEND_PARAMS_BYTES);
   const view = new DataView(bytes.buffer);
   [p.nodeCount, p.edgeCount, p.tableLength, p.want, p.maxDepth, p.pathCapacity].forEach((w, i) => view.setUint32(4 * i, w, true));
   view.setFloat32(24, p.unvisitedValue32, true);
   view.setUint32(28, p.diagStride, true);
+  view.setUint32(32, p.prefixLength ?? 0, true);
   return bytes;
 }
 

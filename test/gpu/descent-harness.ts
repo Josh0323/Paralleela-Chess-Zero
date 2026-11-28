@@ -134,8 +134,10 @@ export interface GpuSearchRun extends SearchRun {
   readonly digest: string;
   /** Position of each truncating record in its round: first, middle or last */
   readonly truncationPositions: { first: number; middle: number; last: number };
-  /** Batches that needed more than 1 + (terminal events) rounds (§5.3); must be empty */
+  /** Batches that needed more than 1 + (terminal events) + (ambiguity resolutions) rounds (§17.4); must be empty */
   readonly roundBoundViolations: readonly string[];
+  /** AMBIGUOUS stops in rounds dispatched with virtual losses present (§17.8 G17 (d)) */
+  readonly ambiguityWithVirtualLoss: number;
 }
 
 export async function runGpuSearch(
@@ -150,12 +152,14 @@ export async function runGpuSearch(
   let strict = true;
   let divergentAcceptedSteps = 0;
   let divergentDiscardedSteps = 0;
+  let ambiguityWithVirtualLoss = 0;
   const truncationPositions = { first: 0, middle: 0, last: 0 };
   const search = await GpuBatchedMcts.create(config.root, evaluator, { puct: config.puct, batchSize: config.batchSize }, { device }, {
     ...extra,
     afterRound: async (info, round) => {
-      const check = checkRound({ root: info.root, virtual: info.virtual, options: info.options, tables: info.selection, mirror: info.mirror, round });
+      const check = checkRound({ root: info.root, virtual: info.virtual, options: info.options, tables: info.selection, mirror: info.mirror, round, prefix: info.prefix });
       stats.add(check, round, config.key);
+      if (round.status.code === 3 && (info.virtual.size > 0 || round.records.length > 0)) ambiguityWithVirtualLoss++;
       strict &&= check.strict;
       divergentAcceptedSteps += check.steps.filter((s) => !s.agrees).length - check.divergentDiscardedSteps;
       divergentDiscardedSteps += check.divergentDiscardedSteps;
@@ -175,13 +179,15 @@ export async function runGpuSearch(
       traces.push(await search.runBatch(config.nodes - search.simulations));
       const after = search.protocolCounts;
       const rounds = after.rounds - before.rounds;
-      const events = after.terminalChildStops - before.terminalChildStops + (after.newTerminalTruncations - before.newTerminalTruncations);
-      if (rounds > 1 + events) roundBoundViolations.push(`batch ${traces.length}: ${rounds} rounds for ${events} terminal events`);
+      // Revision 1 (§17.4): at most 1 + terminal events + ambiguity resolutions rounds per batch
+      const events =
+        after.terminalChildStops - before.terminalChildStops + (after.newTerminalTruncations - before.newTerminalTruncations) + (after.ambiguityResolutions - before.ambiguityResolutions);
+      if (rounds > 1 + events) roundBoundViolations.push(`batch ${traces.length}: ${rounds} rounds for ${events} terminal and ambiguity events`);
       if (perBatchViews) views.push(search.describe());
       const { root, simulations } = gpuBatchedTreeAccess(search);
       checkTree(root, simulations);
     }
-    return { traces, calls: evaluator.calls, view: search.describe(), views, simulations: search.simulations, search, stats, strict, divergentAcceptedSteps, divergentDiscardedSteps, digest: await sha256Hex(hashed.join('|')), truncationPositions, roundBoundViolations };
+    return { traces, calls: evaluator.calls, view: search.describe(), views, simulations: search.simulations, search, stats, strict, divergentAcceptedSteps, divergentDiscardedSteps, digest: await sha256Hex(hashed.join('|')), truncationPositions, roundBoundViolations, ambiguityWithVirtualLoss };
   } finally {
     search.dispose();
   }
