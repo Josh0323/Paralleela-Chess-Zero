@@ -1,6 +1,8 @@
 # Milestone 3 Phase A: Implementation and Validation Report
 
-**Status: Phase A acceptance MET after Revision 1** (`docs/MILESTONE3_GPU_DESCENT_SPEC.md` §17).
+**Status: Phase A GPU acceptance criteria MET after Revision 1** (`docs/MILESTONE3_GPU_DESCENT_SPEC.md` §17). G1–G17 pass on both hardware adapters, and the Phase A CPU tests pass.
+
+**`npm run check` still FAILS** because of 2 pre-existing tests in `test/gpu-cpu/select-wgsl.test.ts`. They fail only on the CRLF checkout of the Milestone 2 spec they read, are verified identical at the `b7104e9` baseline, and pass on an LF export (§8). Those tests and their assertions are unchanged.
 
 Official run: `npm run test:gpu`, 2026-11-28 (`node_modules/.cache/pcz-gpu/2026-11-28T02-43-12-353Z/report.json`, SHA-256 `03b32627…`, preserved in `artifacts/m3-phaseA-rev1/`).
 - **RTX 5060:** PASSED, 134/134 tests.
@@ -57,7 +59,16 @@ G14 "failing" counts searches that were non-STRICT or not equal after every batc
 - No step was ever outside the admissible set.
 - Of the recorded first divergences, 15 of 17 (RTX G16) and 15 of 21 (Intel G16) had an f64 gap of exactly 0. The rest were one f64 ulp.
 
-**Representative comparison.** At the fifty-move root every child is a draw (q = 0), and the priors are k/87. The edges a1a6 (P = 3/87, N = 2) and a1f1 (P = 5/87, N = 4) have u = C·S/87 exactly in real arithmetic. f64 rounding makes them exactly equal, so Stage 1 picks a1a6 by its larger prior. f32 rounding makes a1f1's score larger.
+**Representative comparison** (corrected; reconstructed from the evidence).
+- **Hardware record.** On both adapters, the first divergence of `fifty-move-one-ply|B1|N100|pmcts-v4` was "oracle 3, gpu 5, gap 0" (G14/G16 records, run 2026-11-28T00-29). The tree first differed after batch 29.
+- **CPU reconstruction.** The search is deterministic, so a CPU replay of `BatchedMcts` (`artifacts/m3-phaseA-rev1/tie-evidence2.mjs` and its output; run with `node <script> <worktree>` after `npm run build`; no hardware rerun) recovers the state just before that step, after 29 simulations, n = 29:
+  - root edge 3 is **a1a5**: P = 8/87, N = 3, W = 0;
+  - root edge 5 is **a1a7**: P = 6/87, N = 2, W = 0.
+- **The tie.** Every child is a draw, so q = 0 for both. P/(1 + N) is 8/87/4 = 6/87/3 = 2/87, so the two scores are equal in real arithmetic, and the f64 scores are bit-identical (0.1549349547002803).
+- **Stage 1's pick.** It breaks the exact tie by the larger prior and picks **a1a5**.
+- **The GPU's pick.** The kernel picked **a1a7** on both adapters. A correctly rounded f32 emulation of the kernel's expression also ties exactly, at 0.15493494, and would pick a1a5 by its f32 prior. So the hardware's f32 arithmetic must have made a1a7's score strictly larger. That is within WGSL's 2.5-ULP division allowance and its FMA freedom (M2 A2, A4).
+- **What is not known.** G14 and G16 did not record diagnostics, so the hardware's f32 values themselves are not available.
+- **Correction.** An earlier version of this paragraph named a1a6 (3/87, N = 2) and a1f1 (5/87, N = 4) and said Stage 1 picked a1a6 "by its larger prior". That was wrong on two counts: a1a6 has the smaller prior, and that pair came from the JavaScript kernel model during debugging, where the f64 gap was 2.8 × 10⁻¹⁷ (not 0) and the divergence occurred at simulation 77, not on hardware.
 
 **Correction to the earlier report.** It said no divergent step occurred in a discarded walk in G16. In fact 4 did on each adapter, one in each of the four `mate-in-one-white|B16` searches. So the G16 totals of 106 (RTX) and 91 (Intel) divergent steps are 102 + 4 and 87 + 4. Section 11 is annotated accordingly.
 
@@ -356,7 +367,7 @@ Each search is compared with `BatchedMcts` (same options and synthetic evaluator
 
 **What the failures have in common:**
 - **Every failing search fails STRICT.** The f64 score gap at the first divergent step is 0 (an exact f64 tie) or one ulp (1.4 × 10⁻¹⁷ to 5.6 × 10⁻¹⁷). The τ′ margins there are about 10⁻⁷.
-- **Example.** At the fifty-move root every child is a draw (q = 0), and the priors are k/87. a1a6 (P = 3/87, N = 2) and a1f1 (P = 5/87, N = 4) have u = C·S/87 exactly in real arithmetic. f64 rounding makes them equal, so Stage 1 picks a1a6 by its larger prior. f32 rounding makes a1f1's score larger.
+- **Example.** **[Corrected; see §2.]** On hardware, the fifty-move B = 1 divergence was a1a5 (P = 8/87, N = 3) against a1a7 (P = 6/87, N = 2), with bit-identical f64 scores. Stage 1 picked a1a5 by its larger prior, and the GPU picked a1a7. ~~The a1a6/a1f1 example previously given here came from the JavaScript model, and it misstated the tie-break.~~
 - **Which failures change the result:**
   - Fifty-move searches end with identical trees and calls; only STRICT fails, because the visit order changes. At B = 1 the trees differ from batch 29 until the end.
   - Five 800-node searches on the start and middlegame roots, and four mate-in-one-white B = 16 searches on Intel only, change evaluator calls, and some change the final tree.
