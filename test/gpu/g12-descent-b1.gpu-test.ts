@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import { PMCTS_V4_TABLE1_PUCT, type PuctOptions } from '../../src/index.js';
 import { GpuDescender } from '../../src/gpu/descend.js';
+import { DESCEND_STATUS } from '../../src/gpu/descend.wgsl.js';
 import { serializeTree } from '../../src/gpu/snapshot.js';
 import { uploadSnapshot } from '../../src/gpu/upload.js';
 import type { ExpandedNode } from '../../src/mcts/node.js';
@@ -42,15 +43,35 @@ describe('G12 descent without virtual loss', () => {
     const descender = await GpuDescender.create(ctx.device);
     const stats = new DescentStats();
     let m2Compared = 0;
+    let cpuResolved = 0;
+    let walkSteps = 0;
     for (const { name, root } of await trees()) {
       for (const [optionName, options] of QUERY_OPTIONS) {
         const label = `${name} ${optionName}`;
         const setup = await arenaFor(ctx.device, root, options, 1);
         try {
-          const result = await checkedRound(descender, setup, options, 1);
-          expectClean(result, label);
-          stats.add(result.check, result.round, label);
+          // Revision 1: an AMBIGUOUS stop is resolved with the oracle (as the host does, §17.4) and the walk resumes from the
+          // forced prefix; the positions decided on the CPU are not GPU selections, so they are not compared with GpuSelector
+          let prefix: Uint32Array = new Uint32Array(0);
+          const cpuPositions = new Set<number>();
+          let result: CheckedRound;
+          for (;;) {
+            result = await checkedRound(descender, setup, options, 1, new Map(), true, prefix);
+            expectClean(result, label);
+            stats.add(result.check, result.round, label);
+            if (result.round.status.code !== DESCEND_STATUS.AMBIGUOUS) break;
+            const { failNode, failDetail } = result.round.status;
+            const partial = [...result.round.paths.subarray(failNode, failNode + failDetail)];
+            expect(partial.length, `${label}: progress`).toBeGreaterThanOrEqual(prefix.length);
+            let at: ExpandedNode = root;
+            for (const slot of partial) at = at.edges[slot - setup.mirror.edgeStart(setup.mirror.nodeIndex(at)!)]!.child as ExpandedNode;
+            const choice = analyzeStep(at.edges, new Map(), options, setup.selection).oracle.index;
+            cpuPositions.add(partial.length);
+            prefix = Uint32Array.from([...partial, setup.mirror.edgeStart(setup.mirror.nodeIndex(at)!) + choice]);
+          }
           expect(result.round.records).toHaveLength(1);
+          cpuResolved += cpuPositions.size;
+          walkSteps += result.round.records[0]!.pathLength;
 
           // Milestone 2 GpuSelector on the breadth-first snapshot, at every node of the walk
           const snap = serializeTree(describeNode(root));
@@ -70,6 +91,7 @@ describe('G12 descent without virtual loss', () => {
             }
             const m2 = await ctx.selector.select(snapshot, setup.tables, bfs);
             m2.results.forEach((r, t) => {
+              if (cpuPositions.has(t)) return;
               expect({ local: r.localIndex, key: r.moveKey, n: r.parentVisits, status: r.status }, `${label} step ${t}`).toEqual({ ...steps[t], status: 0 });
               m2Compared++;
             });
@@ -81,11 +103,12 @@ describe('G12 descent without virtual loss', () => {
         }
       }
     }
-    await writeReport('g12', { stats: stats.summary(), m2Compared });
+    await writeReport('g12', { stats: stats.summary(), m2Compared, cpuResolved, walkSteps });
     expect(stats.failures).toEqual([]);
     expect(stats.counts.FAIL).toBe(0);
-    expect(stats.counts.steps).toBeGreaterThan(200);
-    expect(m2Compared).toBe(stats.counts.steps);
+    expect(walkSteps).toBeGreaterThan(200);
+    // Every step of every walk is either a GPU selection bit-identical to Milestone 2 or a CPU resolution
+    expect(m2Compared + cpuResolved).toBe(walkSteps);
     expect(stats.maxRatio.score).toBeLessThanOrEqual(1);
   });
 

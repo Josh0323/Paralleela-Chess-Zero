@@ -74,10 +74,11 @@ export async function checkedRound(
   want: number,
   virtual: ReadonlyMap<TreeEdge, number> = new Map(),
   diagnostics = true,
+  prefix: Uint32Array = new Uint32Array(0),
 ): Promise<CheckedRound> {
   const pathCapacity = want * (setup.mirror.maxNodeDepth + 1);
-  const round = await descender.round(setup.arena, setup.tables, { want, maxDepth: 256, pathCapacity, diagnostics });
-  const check = checkRound({ root: setup.root, virtual, options, tables: setup.selection, mirror: setup.mirror, round });
+  const round = await descender.round(setup.arena, setup.tables, { want, maxDepth: 256, pathCapacity, diagnostics, prefix });
+  const check = checkRound({ root: setup.root, virtual, options, tables: setup.selection, mirror: setup.mirror, round, prefix });
   const back = await setup.arena.readBack();
   const vl = new Uint32Array(back.vl.buffer, back.vl.byteOffset, back.vl.byteLength / 4);
   let vlMatches = true;
