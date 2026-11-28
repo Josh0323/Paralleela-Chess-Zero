@@ -1,6 +1,6 @@
 # Milestone 3 Phase A: GPU-Resident Batched Descent with Virtual Loss
 
-Status: **draft for approval. No production code exists yet.** Once approved, this document is normative for the new Phase A files listed in §12. A change to any rule here needs a reviewed revision of this document first.
+Status: **approved (§16 decisions approved); Revision 1 (§17, numerical ambiguity resolution) approved for implementation.** This document is normative for the Phase A files listed in §12 and §17.9. A change to any rule here needs a reviewed revision of this document first. Where §17 and an earlier section disagree, §17 governs.
 
 **Relationship to Milestone 2.**
 - This document **supersedes** `docs/MILESTONE2_GPU_SELECTION_SPEC.md` only where §2.3 says so, and only for the new Phase A code.
@@ -462,3 +462,152 @@ Each mutant is a string substitution in test code only, passed through `{ kernel
 1. **Near-tie divergence in G16.** Recommended: G16 requires STRICT searches. Any admissible-divergent search fails G16 until a written amendment reclassifies that exact case. G12–G13 accept admissible `NEAR_TIE` steps on random trees. M2 recorded 0 `NEAR_TIE` in 279,620 selections, so this is expected to be satisfiable.
 2. **No edit to `src/mcts/batched.ts`.** Recommended: `GpuBatchedMcts` reimplements `runBatch`'s control flow in `src/gpu/`, reusing the exported helpers, and G16 and REF-1 enforce identity. The alternative is adding a gather hook to `BatchedMcts`, which would modify the unmerged teammate branch.
 3. **Branch and commits.** Recommended: a new local branch `feat/milestone3-gpu-descent` from `b7104e9`. The first local commit holds this spec, the findings document and the `.gitignore` entry `artifacts/`. After that, one local commit per step D1–D6. Nothing is pushed or merged.
+
+## 17. Revision 1: numerical ambiguity resolution
+
+**Why.** The first validation (`docs/MILESTONE3_PHASE_A_REPORT.md`, §11) failed G14 and G16, though no step was ever outside the admissible set.
+- **Cause.** At some steps, two edges' f64 scores were exactly equal, or one ulp apart (|gap| ≤ 1.1 × 10⁻¹⁶). Stage 1 broke the tie by prior, and the f32 kernel ordered the two scores the other way.
+- **Requirement kept.** Exact behavioural equivalence with `BatchedMcts` remains required. Revision 1 makes the kernel detect every step at which its pick might differ from the f64 oracle, and hands that one selection to the CPU, which decides it with `BatchedMcts`'s exact semantics.
+
+### 17.1 What changes and what does not
+
+| | Before Revision 1 | Revision 1 |
+|---|---|---|
+| Kernel | Always takes its f32 argmax | Takes its f32 argmax only when the step is **unambiguous** (§17.2). Otherwise it stops the round with status `AMBIGUOUS` |
+| Ambiguous step | Not detected | Selected by the CPU: Stage 1 `selectPuctAction` on the CPU's f64 statistics, adjusted by the CPU virtual-loss map, with Stage 1's tie-break (§17.4) |
+| Resumption | — | The next round resumes **the same walk** from a host-supplied forced prefix (§17.3) |
+| §8.3 STRICT, G16 | Required | Required, unchanged |
+| τ′ (§8.2), admissible set, classification | — | Unchanged; τ′ is now also the basis of the GPU criterion |
+
+### 17.2 The ambiguity criterion (kernel)
+
+At a step of a non-forced walk at node X, the kernel selects g as before (f32 scores, strict order of M2 §5). With the same scores s₃₂ for every edge, it then decides whether g is certainly the f64 oracle's pick.
+
+**Notation.**
+- For an edge with f32 inputs (P₃₂, W₃₂, N, k), the kernel's q₃₂, u₃₂ and s₃₂ are as in §4, and N′ = N + k.
+- T̂ is evaluated in f32, in this order:
+
+  T̂ = ((|q₃₂| + u₃₂) + [k ≥ 1]·(|W₃₂| / f32(N′))) · 2⁻²⁰ + (2⁻¹¹⁸ + (C₃₂·(S₃₂ + 2)) · 2⁻¹²³)
+
+  The W term is computed only when k ≥ 1. C₃₂ and S₃₂ are read at n′.
+
+**Rule.** The step is **ambiguous** exactly when one of these holds:
+1. **n′ = 0** and the node's flags (`SUBNORMAL_PRIOR`, `PRIOR_F32_COLLISION`, M2 §3.1) are not both 0.
+2. **n′ ≥ 1** and some edge j ≠ g that is not *safely tied* with g satisfies fl(s₃₂,g − s₃₂,j) ≤ fl(T̂_g + T̂_j).
+
+Edge j is **safely tied** with g when N_j = N_g = 0, k_j = k_g = 0, P₃₂,j = P₃₂,g, and the node's flags are 0. Every edge of X is tested, not only the runner-up.
+
+**Guarantee (Lemma A).** Under M2 assumptions A1–A7, the §3.6 bounds and the §3.5 virtual-loss bounds: if a non-forced step is not ambiguous, then g equals Stage 1 `selectPuctAction`'s index on the CPU's virtual-loss-adjusted f64 statistics.
+
+**Proof.**
+- **(i) n′ = 0.** Every N′ is 0, so every q₆₄ = v and every u₆₄ = 0 exactly (√0 = 0). The f32 scores are all fround(v) exactly, so the f64 scores are all equal and the f32 scores are all equal. Stage 1 then picks the larger f64 prior, then the smaller MoveId. The kernel picks the larger f32 prior, then the smaller key (M2 §3.4: key order = MoveId order). With the flags 0, fround is strictly order-preserving on this node's priors (no two different f64 priors share an f32 value) and no prior flushes. So both orders agree.
+- **(ii) Safely tied j.**
+  - N = 0 forces W = 0 (Stage 0 edge invariants), so g and j have identical f64 inputs: equal P₆₄, because flags = 0 and P₃₂ are equal; W = 0; N = 0; k = 0.
+  - Hence s₆₄,g = s₆₄,j and P₆₄,g = P₆₄,j, and Stage 1 decides between them by MoveId.
+  - Their f32 inputs are also identical, so s₃₂ and P₃₂ are equal (A6), and the kernel decides by key, which is the same order.
+  - Since the kernel chose g, g precedes j in both orders.
+- **(iii) Other j, n′ ≥ 1.**
+  - By §8.2, |s₃₂,x − s₆₄,x| ≤ τ′_x for every edge x.
+  - **Claim:** T̂_x ≥ 1.43 τ′_x.
+    - Write X = |q₃₂| + u₃₂ + [k ≥ 1]·|W₃₂|/N′.
+    - From the component bounds of §8.2 and M2 §6.2: |q₆₄| ≤ (|q₃₂| + 1.01u|W|/N′ + 3.02η)/(1 − 6.05u); u₆₄ ≤ (u₃₂ + A_u)/(1 − 10.08u); and |W| ≤ (1 + u)|W₃₂| + 2⁻¹²⁶.
+    - Hence τ′_x ≤ 11.11u·X + (6 + 1.04·C₃₂(S₃₂ + 2))·η. The largest relative coefficient of τ′ is 11.1u; the cross terms are of order u² or η.
+    - The f32 evaluation of T̂ uses one division (≤ 5u, A2), two additions and one addition in the constant part (≤ u each, A1), and products with powers of two, which are exact unless they underflow. So T̂ ≥ (1 − 8u)·2⁻²⁰·X + (1 − 3u)(2⁻¹¹⁸ + 2⁻¹²³·C₃₂(S₃₂ + 2)). A flushed product is covered by the 2⁻¹¹⁸ term, since it implies a true value below 2⁻¹²⁶.
+    - 2⁻²⁰(1 − 8u) = 15.99u ≥ 1.43 × 11.11u; 2⁻¹¹⁸ = 256η ≥ 1.43 × 6η; 2⁻¹²³ = 8η ≥ 1.43 × 1.04η. ∎ (Claim)
+  - Suppose the oracle could prefer j, which requires s₆₄,j ≥ s₆₄,g.
+    - Then D = s₃₂,g − s₃₂,j ≥ 0 satisfies D ≤ τ′_g + τ′_j ≤ (T̂_g + T̂_j)/1.43.
+    - Correctly rounded subtraction gives fl(D) ≤ D(1 + u) + η, and fl(T̂_g + T̂_j) ≥ (T̂_g + T̂_j)(1 − u).
+    - Since (1 + u)/1.43 < 1 − u and T̂ ≥ 256η, it follows that fl(D) ≤ fl(T̂_g + T̂_j). So j would have made the step ambiguous.
+  - Hence, when no j does, s₆₄,g > s₆₄,j strictly for every non-safely-tied j. The oracle's pick is then g, without needing its tie-break. ∎ (Lemma A)
+
+**Validation.**
+- EQ-3 (§17.8) checks the Claim T̂ ≥ 1.43 τ′ on every diagnosed edge of G12, G13 and G17, with T̂ recomputed in emulated f32 from the GPU's own q₃₂ and u₃₂.
+- The round checker (§17.7) asserts Lemma A on hardware for every taken, non-forced step.
+- These constants change only through a revised written derivation, never by fitting to data.
+
+**Not claimed.** The criterion is conservative: some ambiguous steps would have been resolved the same way by the GPU. Their number is reported, not minimised.
+
+### 17.3 Forced prefix and resumption (kernel and host)
+
+**New parameter and buffer use.**
+- `DescendParams` grows to 48 bytes: the eight words of §3.3, then `prefixLength` (u32) and three pad words.
+- Before a round, the host may write a forced prefix of `prefixLength` edge slots into `paths[0 .. prefixLength)`. `paths` gains `COPY_DST` usage.
+
+**Kernel.**
+- While `cursor < prefixLength`, the step takes `paths[cursor]` instead of selecting, and performs no ambiguity test. It still computes n′ and checks the visit sum and the table range, and it checks that the forced slot lies in the current node's edge range (`INVALID_NODE` otherwise).
+- After the forced slot, the walk ends or continues exactly as at a selected step (§5.2), with the same collision, terminal-child, LEAF, virtual-loss and FULL rules.
+- Only walk 0 of a round can be forced.
+
+**`AMBIGUOUS` status.**
+- New status `AMBIGUOUS` = 3, with `failNode` = the start position of the walk in progress and `failDetail` = the number of steps it had already taken.
+- Those steps' slots are in `paths[failNode .. failNode + failDetail)`.
+- The walk is not recorded, and its virtual losses are not added. Earlier records of the round are valid as usual.
+
+### 17.4 Host resolution (§5.3 extended)
+
+The round's records are processed exactly as in §5.3. Then, if the status is `AMBIGUOUS`:
+1. If a record of the round was discarded (a new terminal leaf truncated the round), the ambiguity is **ignored**: the partial walk was computed from a state that no longer exists. The next round starts without a forced prefix.
+2. **Otherwise the host resolves the ambiguity:**
+   1. It validates the partial path structurally (§7.2: each step's child is expanded) and finds the node X at its end.
+   2. It computes `selectPuctAction` on X's edges, each adjusted by `applyVirtualLoss(edge.stats, k)` for the CPU map's k (k = 0: the stats themselves). This is exactly `BatchedMcts.#walk`'s call, on the authoritative f64 statistics and with Stage 1's tie-break.
+   3. The forced prefix of the next round is the partial path plus the chosen edge's slot.
+3. **Progress guard.** An `AMBIGUOUS` status whose `failDetail` is shorter than the forced prefix of that round is a kernel error (`kernel-status`; the search is poisoned).
+
+**Termination.**
+- Each resolution makes the forced prefix one step longer than the previous ambiguous position of the same walk, and a walk has at most (tree depth + 1) steps.
+- Each round produces at least one record, a terminal event, a collision, or a longer forced prefix.
+- So a batch needs at most 1 + (terminal events) + (ambiguity resolutions) rounds, and the number of resolutions in one batch is at most B × (depth + 1).
+
+**State preserved.**
+- **No commit at resolution.** Pending walks and their reservations (the CPU map and the GPU vl, which §5.3's sync keeps equal), terminal commits, the collision flag and the simulation count are unchanged, so nothing can be committed twice.
+- **No stale state.** The prefix exists only between consecutive rounds of one batch. It is cleared by truncation, at batch end, and on any failure.
+
+### 17.5 Responsibilities (supersedes §1.2 and §7.1 for selection)
+
+**GPU:**
+- virtual-loss-adjusted PUCT selection at every unambiguous step;
+- the ambiguity test;
+- following forced prefixes;
+- collision and terminal-child detection;
+- virtual-loss updates of LEAF walks.
+
+**CPU:**
+- selection at every ambiguous step, on authoritative f64 statistics;
+- everything listed in §1.2 as CPU work, unchanged: chess rules, evaluation, expansion, backup and reporting.
+
+No step's selection is decided from rounded GPU statistics alone, except where Lemma A proves the result equals the oracle's.
+
+### 17.6 Counters (reported, not used for performance claims)
+
+`GpuBatchedMcts.protocolCounts` adds:
+- `ambiguityResolutions`;
+- `ambiguityIgnoredAfterTruncation`;
+- `forcedPrefixRounds`, the extra dispatches caused by resolutions;
+- `maxResolutionsPerWalk`;
+- `resolutionsAfterRestart`, resolutions in a round dispatched after a terminal truncation in the same batch.
+
+### 17.7 Round checker (tests)
+
+The round checker additionally:
+- accepts the forced prefix and the `AMBIGUOUS` status;
+- requires every taken, non-forced step to equal the oracle (Lemma A);
+- requires every forced step to equal the oracle, since the host's choice is the oracle's.
+
+A step outside the admissible set remains a FAIL as before.
+
+### 17.8 Tests added by Revision 1
+
+| ID | Content |
+|---|---|
+| EQ-3 (CPU) | T̂ ≥ 1.43 τ′ on hand-built and emulated cases: k = 0 and k ≥ 1, unvisited, large C, tiny values. Lemma A's special cases: n′ = 0 with and without flags; safe ties |
+| DSC-3 (CPU) | `DescendParams` is 48 bytes; status 3 is emitted; the forced-prefix and ambiguity text is present; mutants A1–A4 apply exactly once |
+| REF-2 (CPU) | The production host loop with reference rounds that declare `AMBIGUOUS` at pseudo-random non-forced steps equals `BatchedMcts` over the whole G16 grid. This exercises resolution after virtual loss, after a terminal restart, and several times within one walk. Required: ≥ 1 resolution of each kind, and a walk with ≥ 2 resolutions |
+| HOST-3 (CPU) | On the kernel model: the progress guard poisons on a non-advancing `AMBIGUOUS`; truncation clears the prefix; nothing is committed at resolution; prefixes are written before dispatch |
+| G17 (GPU) | Targeted ambiguity workloads on real hardware: (a) exact ties: a zero-value evaluator on all six roots, so every W = 0; (b) near-ties: the G16 configurations that failed before Revision 1; (c) unambiguous selections: a dominant-edge root and fresh roots with flags 0 must report no `AMBIGUOUS` at the first walk; (d) ambiguity after virtual loss, (e) after a terminal restart, (f) ≥ 2 resolutions within one walk. Each search must equal `BatchedMcts` (describe, calls, traces, simulations), be STRICT with zero FAIL, and need at most 1 + terminal events + resolutions rounds per batch |
+| Mutants | A1: ambiguity test disabled → G17/G16 divergence (FAIL of STRICT/equivalence). A2: forced prefix ignored → progress guard or divergence. A3: test inverted (flags unambiguous steps only) → G17(c) fails. A4: T̂ = 0 → divergence on the near-tie workload. Each must fail its target on both adapters |
+
+G12–G16 keep every earlier requirement. G16's grid, criteria and repetitions are unchanged.
+
+### 17.9 Files
+
+The Revision 1 code changes `src/gpu/descend.wgsl.ts`, `src/gpu/descend.ts`, `src/gpu/gpu-batched.ts` and their tests and helpers. No Milestone 2 file and no file outside `src/gpu` and `test/` changes.
