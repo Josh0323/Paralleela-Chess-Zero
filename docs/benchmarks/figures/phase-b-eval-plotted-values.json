@@ -1,0 +1,1684 @@
+{
+ "source": "docs/benchmarks/MILESTONE3_PHASE_B_EVAL_2026-11-29.json",
+ "stamp": "2026-11-29T05-33-33-464Z",
+ "trajectories": 4096,
+ "samplesPerValue": 15,
+ "latency": {
+  "start|N16|cpu": {
+   "median": 8.500355399999993,
+   "min": 7.8917022,
+   "max": 9.1677395,
+   "n": 15
+  },
+  "start|N16|gpu": {
+   "median": 8.796688699999999,
+   "min": 8.033892400000001,
+   "max": 9.270401100000003,
+   "n": 15
+  },
+  "start|N64|cpu": {
+   "median": 6.8036846000000075,
+   "min": 6.493107199999999,
+   "max": 7.378674400000018,
+   "n": 15
+  },
+  "start|N64|gpu": {
+   "median": 7.175865300000005,
+   "min": 6.610210999999981,
+   "max": 7.516675300000003,
+   "n": 15
+  },
+  "start|N256|cpu": {
+   "median": 5.8059226999999956,
+   "min": 5.468608000000008,
+   "max": 6.101917600000015,
+   "n": 15
+  },
+  "start|N256|gpu": {
+   "median": 5.809392599999992,
+   "min": 5.606505999999994,
+   "max": 6.196458700000018,
+   "n": 15
+  },
+  "seeded-midgame|N16|cpu": {
+   "median": 18.43951860000001,
+   "min": 17.457434300000024,
+   "max": 20.25282830000005,
+   "n": 15
+  },
+  "seeded-midgame|N16|gpu": {
+   "median": 19.08759289999999,
+   "min": 17.86584269999998,
+   "max": 20.88630549999996,
+   "n": 15
+  },
+  "seeded-midgame|N64|cpu": {
+   "median": 16.452096300000093,
+   "min": 15.4005294,
+   "max": 17.80112970000005,
+   "n": 15
+  },
+  "seeded-midgame|N64|gpu": {
+   "median": 16.95785160000005,
+   "min": 15.54471459999995,
+   "max": 17.533849700000022,
+   "n": 15
+  },
+  "seeded-midgame|N256|cpu": {
+   "median": 13.011970899999957,
+   "min": 12.56957739999995,
+   "max": 14.609056400000002,
+   "n": 15
+  },
+  "seeded-midgame|N256|gpu": {
+   "median": 13.25394180000003,
+   "min": 11.798287899999996,
+   "max": 15.346160999999963,
+   "n": 15
+  }
+ },
+ "gpuOverhead": {
+  "start|N16": {
+   "totalPercent": {
+    "median": 3.160322048994768,
+    "min": -1.5528524551970735,
+    "max": 10.236470241305362,
+    "n": 15
+   },
+   "loopPercent": {
+    "median": 2.9596553839058792,
+    "min": -1.7307919310078024,
+    "max": 10.076922133725287,
+    "n": 15
+   },
+   "gpuSlowerTotal": 14,
+   "gpuSlowerLoop": 13,
+   "selectorDeltaMs": {
+    "median": 424.53080000002956,
+    "min": 324.18290000009074,
+    "max": 473.55719999996654,
+    "n": 15
+   },
+   "setupDeltaMs": {
+    "median": 15.099000000001979,
+    "min": 5.475299999998242,
+    "max": 23.907200000001467,
+    "n": 15
+   },
+   "evaluatorDeltaMs": {
+    "median": -125.09340000007069,
+    "min": -381.5195000000822,
+    "max": 349.2131999999474,
+    "n": 15
+   },
+   "networkDeltaMs": {
+    "median": -47.83069999986037,
+    "min": -149.6306999999797,
+    "max": 278.2316000000137,
+    "n": 15
+   },
+   "otherLoopDeltaMs": {
+    "median": -48.513799999898765,
+    "min": -118.29949999970268,
+    "max": 63.769799999994575,
+    "n": 15
+   },
+   "ratioOfMediansTotalPercent": 3.486128356468554,
+   "pairs": 15,
+   "sameMove": 15,
+   "sameRootValue": 15,
+   "sameTop5": 15
+  },
+  "start|N64": {
+   "totalPercent": {
+    "median": 1.8545986994244812,
+    "min": -1.9992914929507388,
+    "max": 10.487574344027006,
+    "n": 15
+   },
+   "loopPercent": {
+    "median": 1.6732002111892408,
+    "min": -2.3032625074528412,
+    "max": 10.340620458167592,
+    "n": 15
+   },
+   "gpuSlowerTotal": 12,
+   "gpuSlowerLoop": 11,
+   "selectorDeltaMs": {
+    "median": 125.4753000002529,
+    "min": 115.81190000026254,
+    "max": 148.44709999999031,
+    "n": 15
+   },
+   "setupDeltaMs": {
+    "median": 17.742599999997765,
+    "min": 8.832500000004075,
+    "max": 21.478999999992084,
+    "n": 15
+   },
+   "evaluatorDeltaMs": {
+    "median": -88.98050000000512,
+    "min": -281.4232000000484,
+    "max": 397.72660000014,
+    "n": 15
+   },
+   "networkDeltaMs": {
+    "median": -15.016999999876134,
+    "min": -135.7740000000631,
+    "max": 150.36830000008922,
+    "n": 15
+   },
+   "otherLoopDeltaMs": {
+    "median": 68.70139999991807,
+    "min": -53.730700000116485,
+    "max": 169.2547000000195,
+    "n": 15
+   },
+   "ratioOfMediansTotalPercent": 5.470281500115348,
+   "pairs": 15,
+   "sameMove": 15,
+   "sameRootValue": 15,
+   "sameTop5": 15
+  },
+  "start|N256": {
+   "totalPercent": {
+    "median": 1.3142848143947061,
+    "min": -7.045302007609145,
+    "max": 6.269841135530463,
+    "n": 15
+   },
+   "loopPercent": {
+    "median": 1.106387563298017,
+    "min": -7.390745631920915,
+    "max": 6.43300387809107,
+    "n": 15
+   },
+   "gpuSlowerTotal": 8,
+   "gpuSlowerLoop": 8,
+   "selectorDeltaMs": {
+    "median": 38.23640000008163,
+    "min": 31.07880000001751,
+    "max": 43.398999999888474,
+    "n": 15
+   },
+   "setupDeltaMs": {
+    "median": 12.801000000006752,
+    "min": -5.555999999982305,
+    "max": 19.173399999999674,
+    "n": 15
+   },
+   "evaluatorDeltaMs": {
+    "median": 18.62099999995553,
+    "min": -386.8031999999657,
+    "max": 227.82489999991958,
+    "n": 15
+   },
+   "networkDeltaMs": {
+    "median": -10.019400000048336,
+    "min": -102.34459999998217,
+    "max": 39.63520000001881,
+    "n": 15
+   },
+   "otherLoopDeltaMs": {
+    "median": -13.484500000049593,
+    "min": -105.17830000002868,
+    "max": 78.16010000021197,
+    "n": 15
+   },
+   "ratioOfMediansTotalPercent": 0.05976483290066614,
+   "pairs": 15,
+   "sameMove": 15,
+   "sameRootValue": 15,
+   "sameTop5": 15
+  },
+  "seeded-midgame|N16": {
+   "totalPercent": {
+    "median": 3.278175932360128,
+    "min": -1.4107025489501712,
+    "max": 8.300486927440032,
+    "n": 15
+   },
+   "loopPercent": {
+    "median": 3.2786592126445635,
+    "min": -1.4777899496059788,
+    "max": 8.21008306732578,
+    "n": 15
+   },
+   "gpuSlowerTotal": 14,
+   "gpuSlowerLoop": 14,
+   "selectorDeltaMs": {
+    "median": 428.9576999997953,
+    "min": 387.3510999997379,
+    "max": 462.8265000007814,
+    "n": 15
+   },
+   "setupDeltaMs": {
+    "median": 14.12350000004517,
+    "min": 0.6517000000458211,
+    "max": 30.714399999997113,
+    "n": 15
+   },
+   "evaluatorDeltaMs": {
+    "median": 102.25940000003902,
+    "min": -357.9625999998534,
+    "max": 711.2901999998721,
+    "n": 15
+   },
+   "networkDeltaMs": {
+    "median": 16.424200000881683,
+    "min": -506.75740000011865,
+    "max": 291.67430000012973,
+    "n": 15
+   },
+   "otherLoopDeltaMs": {
+    "median": 44.05990000010934,
+    "min": -315.7851999998675,
+    "max": 429.78030000039143,
+    "n": 15
+   },
+   "ratioOfMediansTotalPercent": 3.5145944645213145,
+   "pairs": 15,
+   "sameMove": 15,
+   "sameRootValue": 15,
+   "sameTop5": 15
+  },
+  "seeded-midgame|N64": {
+   "totalPercent": {
+    "median": 2.0225015006455793,
+    "min": -6.488541005350235,
+    "max": 7.842951650455299,
+    "n": 15
+   },
+   "loopPercent": {
+    "median": 1.9520878547725884,
+    "min": -6.5676629146396825,
+    "max": 8.19682361597125,
+    "n": 15
+   },
+   "gpuSlowerTotal": 12,
+   "gpuSlowerLoop": 12,
+   "selectorDeltaMs": {
+    "median": 127.71609999937937,
+    "min": 108.55030000058468,
+    "max": 147.96699999982957,
+    "n": 15
+   },
+   "setupDeltaMs": {
+    "median": 12.546199999982491,
+    "min": -49.382800000021234,
+    "max": 19.677400000044145,
+    "n": 15
+   },
+   "evaluatorDeltaMs": {
+    "median": -59.691399999544956,
+    "min": -916.5797000005841,
+    "max": 684.5386999991024,
+    "n": 15
+   },
+   "networkDeltaMs": {
+    "median": 10.999299999559298,
+    "min": -237.6790000004694,
+    "max": 298.75380000052974,
+    "n": 15
+   },
+   "otherLoopDeltaMs": {
+    "median": 233.87579999910668,
+    "min": -367.8495999998413,
+    "max": 512.5557999998564,
+    "n": 15
+   },
+   "ratioOfMediansTotalPercent": 3.074108556001809,
+   "pairs": 15,
+   "sameMove": 15,
+   "sameRootValue": 15,
+   "sameTop5": 15
+  },
+  "seeded-midgame|N256": {
+   "totalPercent": {
+    "median": 0.9251830807539774,
+    "min": -6.1361609500090175,
+    "max": 7.937143192228335,
+    "n": 15
+   },
+   "loopPercent": {
+    "median": 0.8294578636809824,
+    "min": -6.285041118730561,
+    "max": 7.895468878505629,
+    "n": 15
+   },
+   "gpuSlowerTotal": 9,
+   "gpuSlowerLoop": 9,
+   "selectorDeltaMs": {
+    "median": 29.94059999997262,
+    "min": 25.616599999833852,
+    "max": 45.72409999964293,
+    "n": 15
+   },
+   "setupDeltaMs": {
+    "median": 11.76859999995213,
+    "min": -0.4650999999139458,
+    "max": 22.98729999992065,
+    "n": 15
+   },
+   "evaluatorDeltaMs": {
+    "median": 35.58469999989029,
+    "min": -568.3712999999989,
+    "max": 567.285700000124,
+    "n": 15
+   },
+   "networkDeltaMs": {
+    "median": -6.202800000086427,
+    "min": -77.86579999991227,
+    "max": 45.20080000022426,
+    "n": 15
+   },
+   "otherLoopDeltaMs": {
+    "median": 61.371800000430085,
+    "min": -241.2019999998156,
+    "max": 400.59499999985565,
+    "n": 15
+   },
+   "ratioOfMediansTotalPercent": 1.859602222135881,
+   "pairs": 15,
+   "sameMove": 15,
+   "sameRootValue": 15,
+   "sameTop5": 15
+  }
+ },
+ "uniqueLeaves": {
+  "start|N16": {
+   "identicalAcross30Searches": true,
+   "uniqueEvaluated": 4062,
+   "duplicateTrajectories": 34,
+   "survivingTrajectories": 4062,
+   "terminalTrajectories": 0,
+   "createdNodes": 4062,
+   "createdTerminalNodes": 0,
+   "nodeCount": 4063,
+   "evaluatorCalls": 257,
+   "iterationsWithoutCall": 0,
+   "networkSlots": 4112,
+   "terminalSurvivors": 0,
+   "meanLoopBatch": 15.8671875,
+   "minLoopBatch": 10,
+   "maxLoopBatch": 16,
+   "paddedSlotUtilization": 0.9880836575875487,
+   "accountingShortfall": 0
+  },
+  "start|N64": {
+   "identicalAcross30Searches": true,
+   "uniqueEvaluated": 3939,
+   "duplicateTrajectories": 157,
+   "survivingTrajectories": 3939,
+   "terminalTrajectories": 0,
+   "createdNodes": 3939,
+   "createdTerminalNodes": 0,
+   "nodeCount": 3940,
+   "evaluatorCalls": 65,
+   "iterationsWithoutCall": 0,
+   "networkSlots": 4160,
+   "terminalSurvivors": 0,
+   "meanLoopBatch": 61.546875,
+   "minLoopBatch": 16,
+   "maxLoopBatch": 64,
+   "paddedSlotUtilization": 0.9471153846153846,
+   "accountingShortfall": 0
+  },
+  "start|N256": {
+   "identicalAcross30Searches": true,
+   "uniqueEvaluated": 3415,
+   "duplicateTrajectories": 681,
+   "survivingTrajectories": 3415,
+   "terminalTrajectories": 0,
+   "createdNodes": 3415,
+   "createdTerminalNodes": 0,
+   "nodeCount": 3416,
+   "evaluatorCalls": 17,
+   "iterationsWithoutCall": 0,
+   "networkSlots": 4352,
+   "terminalSurvivors": 0,
+   "meanLoopBatch": 213.4375,
+   "minLoopBatch": 19,
+   "maxLoopBatch": 251,
+   "paddedSlotUtilization": 0.7849264705882353,
+   "accountingShortfall": 0
+  },
+  "seeded-midgame|N16": {
+   "identicalAcross30Searches": true,
+   "uniqueEvaluated": 3991,
+   "duplicateTrajectories": 67,
+   "survivingTrajectories": 4029,
+   "terminalTrajectories": 35,
+   "createdNodes": 4000,
+   "createdTerminalNodes": 9,
+   "nodeCount": 4001,
+   "evaluatorCalls": 257,
+   "iterationsWithoutCall": 0,
+   "networkSlots": 4112,
+   "terminalSurvivors": 29,
+   "meanLoopBatch": 15.58984375,
+   "minLoopBatch": 9,
+   "maxLoopBatch": 16,
+   "paddedSlotUtilization": 0.9708171206225681,
+   "accountingShortfall": 3
+  },
+  "seeded-midgame|N64": {
+   "identicalAcross30Searches": true,
+   "uniqueEvaluated": 3791,
+   "duplicateTrajectories": 281,
+   "survivingTrajectories": 3815,
+   "terminalTrajectories": 17,
+   "createdNodes": 3799,
+   "createdTerminalNodes": 8,
+   "nodeCount": 3800,
+   "evaluatorCalls": 65,
+   "iterationsWithoutCall": 0,
+   "networkSlots": 4160,
+   "terminalSurvivors": 16,
+   "meanLoopBatch": 59.234375,
+   "minLoopBatch": 21,
+   "maxLoopBatch": 64,
+   "paddedSlotUtilization": 0.9115384615384615,
+   "accountingShortfall": 7
+  },
+  "seeded-midgame|N256": {
+   "identicalAcross30Searches": true,
+   "uniqueEvaluated": 3039,
+   "duplicateTrajectories": 1049,
+   "survivingTrajectories": 3047,
+   "terminalTrajectories": 7,
+   "createdNodes": 3042,
+   "createdTerminalNodes": 3,
+   "nodeCount": 3043,
+   "evaluatorCalls": 17,
+   "iterationsWithoutCall": 0,
+   "networkSlots": 4352,
+   "terminalSurvivors": 5,
+   "meanLoopBatch": 189.9375,
+   "minLoopBatch": 36,
+   "maxLoopBatch": 244,
+   "paddedSlotUtilization": 0.6985294117647058,
+   "accountingShortfall": 1
+  }
+ },
+ "selectorLatency": {
+  "start|N16|cpu": {
+   "median": 6.925800000099116,
+   "min": 6.324200000104611,
+   "max": 8.182200000035664,
+   "n": 15
+  },
+  "start|N16|gpu": {
+   "median": 431.5593000000081,
+   "min": 330.69520000002376,
+   "max": 480.5557999999146,
+   "n": 15
+  },
+  "start|N64|cpu": {
+   "median": 4.38509999983944,
+   "min": 3.816500000131782,
+   "max": 4.799900000216439,
+   "n": 15
+  },
+  "start|N64|gpu": {
+   "median": 129.7430999999633,
+   "min": 120.1944000000949,
+   "max": 153.0046999999322,
+   "n": 15
+  },
+  "start|N256|cpu": {
+   "median": 2.5505999999586493,
+   "min": 2.129499999951804,
+   "max": 2.9826999999932013,
+   "n": 15
+  },
+  "start|N256|gpu": {
+   "median": 40.81729999999516,
+   "min": 33.5006000000576,
+   "max": 45.857300000003306,
+   "n": 15
+  },
+  "seeded-midgame|N16|cpu": {
+   "median": 8.752400000172202,
+   "min": 8.37040000007255,
+   "max": 9.809299999615178,
+   "n": 15
+  },
+  "seeded-midgame|N16|gpu": {
+   "median": 437.77209999988554,
+   "min": 396.5792999997502,
+   "max": 471.290200000396,
+   "n": 15
+  },
+  "seeded-midgame|N64|cpu": {
+   "median": 5.400299999746494,
+   "min": 4.675400000065565,
+   "max": 6.107699999702163,
+   "n": 15
+  },
+  "seeded-midgame|N64|gpu": {
+   "median": 133.3349999996135,
+   "min": 114.65800000028685,
+   "max": 152.88570000010077,
+   "n": 15
+  },
+  "seeded-midgame|N256|cpu": {
+   "median": 4.136000000056811,
+   "min": 3.1516000003321096,
+   "max": 5.115400000242516,
+   "n": 15
+  },
+  "seeded-midgame|N256|gpu": {
+   "median": 34.11350000021048,
+   "min": 28.76820000016596,
+   "max": 50.015299999620765,
+   "n": 15
+  }
+ },
+ "derived": {
+  "start|N16|cpu": {
+   "totalMs": {
+    "median": 8500.355399999993,
+    "min": 7891.7022,
+    "max": 9167.7395,
+    "n": 15
+   },
+   "setupMs": {
+    "median": 11.824300000000221,
+    "min": 9.781099999992875,
+    "max": 18.23240000000078,
+    "n": 15
+   },
+   "selectorSetupMs": {
+    "median": 0.0007000000041443855,
+    "min": 0.0004000000044470653,
+    "max": 0.0025000000023283064,
+    "n": 15
+   },
+   "searchCreateMs": {
+    "median": 11.823200000006182,
+    "min": 9.78059999999823,
+    "max": 18.23170000000391,
+    "n": 15
+   },
+   "loopMs": {
+    "median": 8488.531099999993,
+    "min": 7881.837800000001,
+    "max": 9157.6888,
+    "n": 15
+   },
+   "selectorMs": {
+    "median": 6.925800000099116,
+    "min": 6.324200000104611,
+    "max": 8.182200000035664,
+    "n": 15
+   },
+   "selectorMsPerIteration": {
+    "median": 0.027053906250387172,
+    "min": 0.024703906250408636,
+    "max": 0.03196171875013931,
+    "n": 15
+   },
+   "evaluatorMs": {
+    "median": 6977.445300000079,
+    "min": 6475.734199999992,
+    "max": 7498.069000000003,
+    "n": 15
+   },
+   "networkMs": {
+    "median": 2913.106999999931,
+    "min": 2594.2306000000317,
+    "max": 3044.744900000049,
+    "n": 15
+   },
+   "evaluatorOutsideOrtMs": {
+    "median": 4067.373400000055,
+    "min": 3808.8532000000123,
+    "max": 4470.245300000002,
+    "n": 15
+   },
+   "evaluatorOutsideOrtShare": {
+    "median": 0.5855161410064822,
+    "min": 0.5692223157687797,
+    "max": 0.5999080826574348,
+    "n": 15
+   },
+   "otherLoopMs": {
+    "median": 1491.4692999999825,
+    "min": 1408.4581000000326,
+    "max": 1660.0941999999595,
+    "n": 15
+   },
+   "trajectoriesPerSecond": {
+    "median": 481.8622054320227,
+    "min": 446.78407365305264,
+    "max": 519.0261740996765,
+    "n": 15
+   },
+   "uniqueEvaluatedPerSecond": {
+    "median": 477.8623726720889,
+    "min": 443.0754167916748,
+    "max": 514.7178513654507,
+    "n": 15
+   },
+   "loopUniqueEvaluatedPerSecond": {
+    "median": 478.5280223571312,
+    "min": 443.5616986678997,
+    "max": 515.3620390411992,
+    "n": 15
+   }
+  },
+  "start|N16|gpu": {
+   "totalMs": {
+    "median": 8796.688699999999,
+    "min": 8033.892400000001,
+    "max": 9270.401100000003,
+    "n": 15
+   },
+   "setupMs": {
+    "median": 27.182800000002317,
+    "min": 23.707699999999022,
+    "max": 33.771600000000035,
+    "n": 15
+   },
+   "selectorSetupMs": {
+    "median": 15.268299999996088,
+    "min": 12.943599999998696,
+    "max": 19.809699999997974,
+    "n": 15
+   },
+   "searchCreateMs": {
+    "median": 11.639000000002852,
+    "min": 9.990999999998166,
+    "max": 14.733699999997043,
+    "n": 15
+   },
+   "loopMs": {
+    "median": 8767.660600000003,
+    "min": 8009.1139,
+    "max": 9242.898000000001,
+    "n": 15
+   },
+   "selectorMs": {
+    "median": 431.5593000000081,
+    "min": 330.69520000002376,
+    "max": 480.5557999999146,
+    "n": 15
+   },
+   "selectorMsPerIteration": {
+    "median": 1.6857785156250316,
+    "min": 1.2917781250000928,
+    "max": 1.8771710937496664,
+    "n": 15
+   },
+   "evaluatorMs": {
+    "median": 6857.090099999754,
+    "min": 6326.653100000032,
+    "max": 7257.962800000023,
+    "n": 15
+   },
+   "networkMs": {
+    "median": 2886.9627000001783,
+    "min": 2523.9693000000007,
+    "max": 3028.0199000000503,
+    "n": 15
+   },
+   "evaluatorOutsideOrtMs": {
+    "median": 3966.740799999927,
+    "min": 3729.5101000001814,
+    "max": 4249.888900000122,
+    "n": 15
+   },
+   "evaluatorOutsideOrtShare": {
+    "median": 0.5825617125578078,
+    "min": 0.5602920731470494,
+    "max": 0.6010577377792394,
+    "n": 15
+   },
+   "otherLoopMs": {
+    "median": 1446.3767000000444,
+    "min": 1360.688599999943,
+    "max": 1564.9287999999797,
+    "n": 15
+   },
+   "trajectoriesPerSecond": {
+    "median": 465.6297545234266,
+    "min": 441.83633003754267,
+    "max": 509.8400371904408,
+    "n": 15
+   },
+   "uniqueEvaluatedPerSecond": {
+    "median": 461.76466378763644,
+    "min": 438.16874331359827,
+    "max": 505.6079665692311,
+    "n": 15
+   },
+   "loopUniqueEvaluatedPerSecond": {
+    "median": 463.2934810455595,
+    "min": 439.47255503631,
+    "max": 507.1722103989556,
+    "n": 15
+   }
+  },
+  "start|N64|cpu": {
+   "totalMs": {
+    "median": 6803.684600000008,
+    "min": 6493.107199999999,
+    "max": 7378.674400000018,
+    "n": 15
+   },
+   "setupMs": {
+    "median": 21.916299999982584,
+    "min": 20.30140000002575,
+    "max": 25.204100000002654,
+    "n": 15
+   },
+   "selectorSetupMs": {
+    "median": 0.0005999999993946403,
+    "min": 0.0003000000142492354,
+    "max": 0.0016000000177882612,
+    "n": 15
+   },
+   "searchCreateMs": {
+    "median": 21.9146999999939,
+    "min": 20.300900000002002,
+    "max": 25.20360000000801,
+    "n": 15
+   },
+   "loopMs": {
+    "median": 6781.997299999988,
+    "min": 6471.190900000016,
+    "max": 7353.470300000015,
+    "n": 15
+   },
+   "selectorMs": {
+    "median": 4.38509999983944,
+    "min": 3.816500000131782,
+    "max": 4.799900000216439,
+    "n": 15
+   },
+   "selectorMsPerIteration": {
+    "median": 0.06851718749749125,
+    "min": 0.059632812502059096,
+    "max": 0.07499843750338187,
+    "n": 15
+   },
+   "evaluatorMs": {
+    "median": 5499.828299999936,
+    "min": 5236.201700000063,
+    "max": 5923.155099999858,
+    "n": 15
+   },
+   "networkMs": {
+    "median": 1379.4823000000324,
+    "min": 1269.8628999999491,
+    "max": 1531.3679999999295,
+    "n": 15
+   },
+   "evaluatorOutsideOrtMs": {
+    "median": 4138.03710000022,
+    "min": 3897.759500000102,
+    "max": 4391.787099999929,
+    "n": 15
+   },
+   "evaluatorOutsideOrtShare": {
+    "median": 0.7488249577741051,
+    "min": 0.7247717520761007,
+    "max": 0.7618854843466868,
+    "n": 15
+   },
+   "otherLoopMs": {
+    "median": 1308.827299999888,
+    "min": 1251.9516999998305,
+    "max": 1449.59750000012,
+    "n": 15
+   },
+   "trajectoriesPerSecond": {
+    "median": 602.0267312214906,
+    "min": 555.1132599102069,
+    "max": 630.8227900503476,
+    "n": 15
+   },
+   "uniqueEvaluatedPerSecond": {
+    "median": 578.9509995804326,
+    "min": 533.8357252896252,
+    "max": 606.6433032246874,
+    "n": 15
+   },
+   "loopUniqueEvaluatedPerSecond": {
+    "median": 580.8023544922389,
+    "min": 535.6654530854624,
+    "max": 608.6978518899806,
+    "n": 15
+   }
+  },
+  "start|N64|gpu": {
+   "totalMs": {
+    "median": 7175.865300000005,
+    "min": 6610.210999999981,
+    "max": 7516.675300000003,
+    "n": 15
+   },
+   "setupMs": {
+    "median": 39.93059999999241,
+    "min": 32.12899999998626,
+    "max": 43.384299999976065,
+    "n": 15
+   },
+   "selectorSetupMs": {
+    "median": 15.824699999997392,
+    "min": 12.214599999977509,
+    "max": 20.90199999997276,
+    "n": 15
+   },
+   "searchCreateMs": {
+    "median": 22.482300000003306,
+    "min": 19.201500000010128,
+    "max": 26.81710000001476,
+    "n": 15
+   },
+   "loopMs": {
+    "median": 7133.521199999988,
+    "min": 6567.532299999992,
+    "max": 7482.491200000019,
+    "n": 15
+   },
+   "selectorMs": {
+    "median": 129.7430999999633,
+    "min": 120.1944000000949,
+    "max": 153.0046999999322,
+    "n": 15
+   },
+   "selectorMsPerIteration": {
+    "median": 2.0272359374994267,
+    "min": 1.8780375000014828,
+    "max": 2.3906984374989406,
+    "n": 15
+   },
+   "evaluatorMs": {
+    "median": 5618.935100000002,
+    "min": 5201.070399999997,
+    "max": 5886.4416000001365,
+    "n": 15
+   },
+   "networkMs": {
+    "median": 1395.4054999999935,
+    "min": 1297.1601000001829,
+    "max": 1491.5983999999735,
+    "n": 15
+   },
+   "evaluatorOutsideOrtMs": {
+    "median": 4185.762699999905,
+    "min": 3847.147400000016,
+    "max": 4435.597300000169,
+    "n": 15
+   },
+   "evaluatorOutsideOrtShare": {
+    "median": 0.7490408444424788,
+    "min": 0.7243554626029397,
+    "max": 0.7601045075773885,
+    "n": 15
+   },
+   "otherLoopMs": {
+    "median": 1415.299800000008,
+    "min": 1269.2480999999098,
+    "max": 1496.962400000164,
+    "n": 15
+   },
+   "trajectoriesPerSecond": {
+    "median": 570.8022417867845,
+    "min": 544.9217688038219,
+    "max": 619.6473909834364,
+    "n": 15
+   },
+   "uniqueEvaluatedPerSecond": {
+    "median": 548.923347265172,
+    "min": 524.0348748335582,
+    "max": 595.8962580770888,
+    "n": 15
+   },
+   "loopUniqueEvaluatedPerSecond": {
+    "median": 552.18171917678,
+    "min": 526.4289518977303,
+    "max": 599.76865283175,
+    "n": 15
+   }
+  },
+  "start|N256|cpu": {
+   "totalMs": {
+    "median": 5805.9226999999955,
+    "min": 5468.608000000007,
+    "max": 6101.917600000015,
+    "n": 15
+   },
+   "setupMs": {
+    "median": 79.54780000000028,
+    "min": 76.96650000000955,
+    "max": 96.3579000000027,
+    "n": 15
+   },
+   "selectorSetupMs": {
+    "median": 0.0005999999993946403,
+    "min": 0.0003000000142492354,
+    "max": 0.0016999999934341758,
+    "n": 15
+   },
+   "searchCreateMs": {
+    "median": 79.54720000000088,
+    "min": 76.96590000001015,
+    "max": 96.3570999999938,
+    "n": 15
+   },
+   "loopMs": {
+    "median": 5728.369500000001,
+    "min": 5391.04740000001,
+    "max": 6024.951100000006,
+    "n": 15
+   },
+   "selectorMs": {
+    "median": 2.5505999999586493,
+    "min": 2.129499999951804,
+    "max": 2.9826999999932013,
+    "n": 15
+   },
+   "selectorMsPerIteration": {
+    "median": 0.15941249999741558,
+    "min": 0.13309374999698775,
+    "max": 0.18641874999957508,
+    "n": 15
+   },
+   "evaluatorMs": {
+    "median": 4781.424700000061,
+    "min": 4526.459299999959,
+    "max": 5018.648900000029,
+    "n": 15
+   },
+   "networkMs": {
+    "median": 1314.77290000004,
+    "min": 1271.2914000000164,
+    "max": 1394.6081000000413,
+    "n": 15
+   },
+   "evaluatorOutsideOrtMs": {
+    "median": 3477.261200000037,
+    "min": 3227.0350000000035,
+    "max": 3674.363800000079,
+    "n": 15
+   },
+   "evaluatorOutsideOrtShare": {
+    "median": 0.7270065142318465,
+    "min": 0.7022415745807857,
+    "max": 0.735719310326767,
+    "n": 15
+   },
+   "otherLoopMs": {
+    "median": 1012.6370000000752,
+    "min": 938.6094000000448,
+    "max": 1101.4149000000034,
+    "n": 15
+   },
+   "trajectoriesPerSecond": {
+    "median": 705.4864853781128,
+    "min": 671.2643907220231,
+    "max": 749.0023055227207,
+    "n": 15
+   },
+   "uniqueEvaluatedPerSecond": {
+    "median": 588.1924676675428,
+    "min": 559.6601304481711,
+    "max": 624.4733577539284,
+    "n": 15
+   },
+   "loopUniqueEvaluatedPerSecond": {
+    "median": 596.155677457608,
+    "min": 566.8095795831433,
+    "max": 633.4576097401765,
+    "n": 15
+   }
+  },
+  "start|N256|gpu": {
+   "totalMs": {
+    "median": 5809.392599999992,
+    "min": 5606.505999999994,
+    "max": 6196.458700000017,
+    "n": 15
+   },
+   "setupMs": {
+    "median": 91.80160000000615,
+    "min": 87.48200000001816,
+    "max": 100.63850000000093,
+    "n": 15
+   },
+   "selectorSetupMs": {
+    "median": 14.994399999995949,
+    "min": 12.432000000000698,
+    "max": 16.4548000000068,
+    "n": 15
+   },
+   "searchCreateMs": {
+    "median": 76.97860000000219,
+    "min": 75.03630000000703,
+    "max": 85.75969999999506,
+    "n": 15
+   },
+   "loopMs": {
+    "median": 5717.043799999985,
+    "min": 5512.753400000016,
+    "max": 6104.657100000011,
+    "n": 15
+   },
+   "selectorMs": {
+    "median": 40.81729999999516,
+    "min": 33.5006000000576,
+    "max": 45.857300000003306,
+    "n": 15
+   },
+   "selectorMsPerIteration": {
+    "median": 2.5510812499996973,
+    "min": 2.0937875000036,
+    "max": 2.8660812500002066,
+    "n": 15
+   },
+   "evaluatorMs": {
+    "median": 4789.650600000052,
+    "min": 4586.41750000004,
+    "max": 5053.406299999944,
+    "n": 15
+   },
+   "networkMs": {
+    "median": 1303.6227000000072,
+    "min": 1270.0580999999365,
+    "max": 1395.8637000000163,
+    "n": 15
+   },
+   "evaluatorOutsideOrtMs": {
+    "median": 3471.5924999998824,
+    "min": 3240.034500000038,
+    "max": 3657.542599999928,
+    "n": 15
+   },
+   "evaluatorOutsideOrtShare": {
+    "median": 0.7268077615468681,
+    "min": 0.706441247444222,
+    "max": 0.7384472010269889,
+    "n": 15
+   },
+   "otherLoopMs": {
+    "median": 996.4600999999675,
+    "min": 955.8762999998871,
+    "max": 1081.5332000000635,
+    "n": 15
+   },
+   "trajectoriesPerSecond": {
+    "median": 705.0651043966293,
+    "min": 661.0227225431178,
+    "max": 730.5797942604546,
+    "n": 15
+   },
+   "uniqueEvaluatedPerSecond": {
+    "median": 587.8411453892795,
+    "min": 551.1212396202997,
+    "max": 609.1137688963507,
+    "n": 15
+   },
+   "loopUniqueEvaluatedPerSecond": {
+    "median": 597.3366864882178,
+    "min": 559.4089797443322,
+    "max": 619.4726577103903,
+    "n": 15
+   }
+  },
+  "seeded-midgame|N16|cpu": {
+   "totalMs": {
+    "median": 18439.51860000001,
+    "min": 17457.434300000023,
+    "max": 20252.828300000052,
+    "n": 15
+   },
+   "setupMs": {
+    "median": 13.321899999980815,
+    "min": 11.147500000020955,
+    "max": 22.839099999982864,
+    "n": 15
+   },
+   "selectorSetupMs": {
+    "median": 0.0005000000237487257,
+    "min": 0.0002999999560415745,
+    "max": 0.0013000000035390258,
+    "n": 15
+   },
+   "searchCreateMs": {
+    "median": 13.321599999966566,
+    "min": 11.146999999997206,
+    "max": 22.838800000026822,
+    "n": 15
+   },
+   "loopMs": {
+    "median": 18423.982100000023,
+    "min": 17441.285600000003,
+    "max": 20239.23510000005,
+    "n": 15
+   },
+   "selectorMs": {
+    "median": 8.752400000172202,
+    "min": 8.37040000007255,
+    "max": 9.809299999615178,
+    "n": 15
+   },
+   "selectorMsPerIteration": {
+    "median": 0.03418906250067266,
+    "min": 0.0326968750002834,
+    "max": 0.03831757812349679,
+    "n": 15
+   },
+   "evaluatorMs": {
+    "median": 12229.765800000634,
+    "min": 11557.470199999865,
+    "max": 14127.516399999557,
+    "n": 15
+   },
+   "networkMs": {
+    "median": 2818.172300000093,
+    "min": 2629.6792999996687,
+    "max": 5012.187200000859,
+    "n": 15
+   },
+   "evaluatorOutsideOrtMs": {
+    "median": 9289.76890000049,
+    "min": 8725.871799999906,
+    "max": 10069.11590000015,
+    "n": 15
+   },
+   "evaluatorOutsideOrtShare": {
+    "median": 0.7683471797487721,
+    "min": 0.6452180936770304,
+    "max": 0.7793791074993192,
+    "n": 15
+   },
+   "otherLoopMs": {
+    "median": 6153.433699999587,
+    "min": 5862.807600000699,
+    "max": 6605.308199999621,
+    "n": 15
+   },
+   "trajectoriesPerSecond": {
+    "median": 222.13161248146673,
+    "min": 202.2433577832677,
+    "max": 234.62783417148503,
+    "n": 15
+   },
+   "uniqueEvaluatedPerSecond": {
+    "median": 216.437320657601,
+    "min": 197.0588967072806,
+    "max": 228.61320463339763,
+    "n": 15
+   },
+   "loopUniqueEvaluatedPerSecond": {
+    "median": 216.6198370329504,
+    "min": 197.191246619789,
+    "max": 228.82487515713862,
+    "n": 15
+   }
+  },
+  "seeded-midgame|N16|gpu": {
+   "totalMs": {
+    "median": 19087.59289999999,
+    "min": 17865.84269999998,
+    "max": 20886.30549999996,
+    "n": 15
+   },
+   "setupMs": {
+    "median": 27.587699999974575,
+    "min": 22.678599999984726,
+    "max": 44.30760000000009,
+    "n": 15
+   },
+   "selectorSetupMs": {
+    "median": 14.9372999999905,
+    "min": 11.993100000021514,
+    "max": 19.436699999962002,
+    "n": 15
+   },
+   "searchCreateMs": {
+    "median": 12.504899999999907,
+    "min": 10.685499999963213,
+    "max": 24.87090000003809,
+    "n": 15
+   },
+   "loopMs": {
+    "median": 19061.943900000013,
+    "min": 17835.591799999995,
+    "max": 20841.99789999996,
+    "n": 15
+   },
+   "selectorMs": {
+    "median": 437.77209999988554,
+    "min": 396.5792999997502,
+    "max": 471.290200000396,
+    "n": 15
+   },
+   "selectorMsPerIteration": {
+    "median": 1.710047265624553,
+    "min": 1.5491378906240243,
+    "max": 1.8409773437515469,
+    "n": 15
+   },
+   "evaluatorMs": {
+    "median": 12365.309400000027,
+    "min": 11587.437300000165,
+    "max": 14069.656899999129,
+    "n": 15
+   },
+   "networkMs": {
+    "median": 2786.0096000001067,
+    "min": 2693.1184000000358,
+    "max": 4602.113700000336,
+    "n": 15
+   },
+   "evaluatorOutsideOrtMs": {
+    "median": 9544.126900000265,
+    "min": 8830.203099999926,
+    "max": 10504.168400000257,
+    "n": 15
+   },
+   "evaluatorOutsideOrtShare": {
+    "median": 0.7718469947869031,
+    "min": 0.6729050514372797,
+    "max": 0.7791779287125725,
+    "n": 15
+   },
+   "otherLoopMs": {
+    "median": 6200.552700001339,
+    "min": 5792.272799999744,
+    "max": 6878.070300000138,
+    "n": 15
+   },
+   "trajectoriesPerSecond": {
+    "median": 214.58965629972138,
+    "min": 196.10935979079727,
+    "max": 229.2643044483989,
+    "n": 15
+   },
+   "uniqueEvaluatedPerSecond": {
+    "median": 209.08870075492874,
+    "min": 191.08214231569139,
+    "max": 223.38716773768553,
+    "n": 15
+   },
+   "loopUniqueEvaluatedPerSecond": {
+    "median": 209.37004226520662,
+    "min": 191.4883601442071,
+    "max": 223.76605412106377,
+    "n": 15
+   }
+  },
+  "seeded-midgame|N64|cpu": {
+   "totalMs": {
+    "median": 16452.096300000092,
+    "min": 15400.5294,
+    "max": 17801.12970000005,
+    "n": 15
+   },
+   "setupMs": {
+    "median": 22.254200000083074,
+    "min": 20.54440000001341,
+    "max": 84.39540000003763,
+    "n": 15
+   },
+   "selectorSetupMs": {
+    "median": 0.0006000000284984708,
+    "min": 0.0002999999560415745,
+    "max": 0.001500000013038516,
+    "n": 15
+   },
+   "searchCreateMs": {
+    "median": 22.253300000098534,
+    "min": 20.543799999984913,
+    "max": 84.39500000001863,
+    "n": 15
+   },
+   "loopMs": {
+    "median": 16426.020900000003,
+    "min": 15379.984999999986,
+    "max": 17777.55520000006,
+    "n": 15
+   },
+   "selectorMs": {
+    "median": 5.400299999746494,
+    "min": 4.675400000065565,
+    "max": 6.107699999702163,
+    "n": 15
+   },
+   "selectorMsPerIteration": {
+    "median": 0.08437968749603897,
+    "min": 0.07305312500102445,
+    "max": 0.0954328124953463,
+    "n": 15
+   },
+   "evaluatorMs": {
+    "median": 10685.70689999964,
+    "min": 10028.295499999775,
+    "max": 11499.99400000088,
+    "n": 15
+   },
+   "networkMs": {
+    "median": 1331.7953999999445,
+    "min": 1241.0951999999816,
+    "max": 1476.2401999997674,
+    "n": 15
+   },
+   "evaluatorOutsideOrtMs": {
+    "median": 9353.911499999696,
+    "min": 8772.31849999912,
+    "max": 10088.078900001245,
+    "n": 15
+   },
+   "evaluatorOutsideOrtShare": {
+    "median": 0.8764482002372438,
+    "min": 0.860502870716449,
+    "max": 0.8796038892777726,
+    "n": 15
+   },
+   "otherLoopMs": {
+    "median": 5759.64520000061,
+    "min": 5349.528699999559,
+    "max": 6293.99389999907,
+    "n": 15
+   },
+   "trajectoriesPerSecond": {
+    "median": 248.96523368879,
+    "min": 230.097756099153,
+    "max": 265.9648829994117,
+    "n": 15
+   },
+   "uniqueEvaluatedPerSecond": {
+    "median": 230.42656272319405,
+    "min": 212.96401205368386,
+    "max": 246.1603690065356,
+    "n": 15
+   },
+   "loopUniqueEvaluatedPerSecond": {
+    "median": 230.7923521514574,
+    "min": 213.24641984517572,
+    "max": 246.48918708308256,
+    "n": 15
+   }
+  },
+  "seeded-midgame|N64|gpu": {
+   "totalMs": {
+    "median": 16957.851600000053,
+    "min": 15544.714599999948,
+    "max": 17533.84970000002,
+    "n": 15
+   },
+   "setupMs": {
+    "median": 34.735900000086986,
+    "min": 32.59330000006594,
+    "max": 45.115600000019185,
+    "n": 15
+   },
+   "selectorSetupMs": {
+    "median": 13.252399999997579,
+    "min": 12.13890000001993,
+    "max": 19.022400000016205,
+    "n": 15
+   },
+   "searchCreateMs": {
+    "median": 21.290299999993294,
+    "min": 20.319000000017695,
+    "max": 26.09320000000298,
+    "n": 15
+   },
+   "loopMs": {
+    "median": 16916.109399999958,
+    "min": 15510.58349999995,
+    "max": 17488.7341,
+    "n": 15
+   },
+   "selectorMs": {
+    "median": 133.3349999996135,
+    "min": 114.65800000028685,
+    "max": 152.88570000010077,
+    "n": 15
+   },
+   "selectorMsPerIteration": {
+    "median": 2.083359374993961,
+    "min": 1.791531250004482,
+    "max": 2.3888390625015745,
+    "n": 15
+   },
+   "evaluatorMs": {
+    "median": 10763.18089999957,
+    "min": 9968.60410000023,
+    "max": 11113.709699999832,
+    "n": 15
+   },
+   "networkMs": {
+    "median": 1334.514399999869,
+    "min": 1227.8734999992885,
+    "max": 1696.6380000000354,
+    "n": 15
+   },
+   "evaluatorOutsideOrtMs": {
+    "median": 9386.034799999674,
+    "min": 8722.456100000069,
+    "max": 9733.909400000179,
+    "n": 15
+   },
+   "evaluatorOutsideOrtShare": {
+    "median": 0.8760111520563663,
+    "min": 0.8469107560407197,
+    "max": 0.8793787294550408,
+    "n": 15
+   },
+   "otherLoopMs": {
+    "median": 5947.332500000019,
+    "min": 5408.774299999583,
+    "max": 6267.302500000107,
+    "n": 15
+   },
+   "trajectoriesPerSecond": {
+    "median": 241.5400309317477,
+    "min": 233.60528749142838,
+    "max": 263.4979223098772,
+    "n": 15
+   },
+   "uniqueEvaluatedPerSecond": {
+    "median": 223.55426202691785,
+    "min": 216.21036251953245,
+    "max": 243.87710534100205,
+    "n": 15
+   },
+   "loopUniqueEvaluatedPerSecond": {
+    "median": 224.10590463549553,
+    "min": 216.7681193117345,
+    "max": 244.41375787055415,
+    "n": 15
+   }
+  },
+  "seeded-midgame|N256|cpu": {
+   "totalMs": {
+    "median": 13011.970899999957,
+    "min": 12569.577399999951,
+    "max": 14609.056400000001,
+    "n": 15
+   },
+   "setupMs": {
+    "median": 81.76250000006985,
+    "min": 75.6581999999471,
+    "max": 91.77469999995083,
+    "n": 15
+   },
+   "selectorSetupMs": {
+    "median": 0.0006000000284984708,
+    "min": 0.00020000000949949026,
+    "max": 0.0024999999441206455,
+    "n": 15
+   },
+   "searchCreateMs": {
+    "median": 81.76200000010431,
+    "min": 75.6579999999376,
+    "max": 91.77379999996629,
+    "n": 15
+   },
+   "loopMs": {
+    "median": 12923.568699999945,
+    "min": 12492.591299999971,
+    "max": 14517.825900000054,
+    "n": 15
+   },
+   "selectorMs": {
+    "median": 4.136000000056811,
+    "min": 3.1516000003321096,
+    "max": 5.115400000242516,
+    "n": 15
+   },
+   "selectorMsPerIteration": {
+    "median": 0.25850000000355067,
+    "min": 0.19697500002075685,
+    "max": 0.3197125000151573,
+    "n": 15
+   },
+   "evaluatorMs": {
+    "median": 8558.627699999837,
+    "min": 8361.332400000072,
+    "max": 9685.728100000066,
+    "n": 15
+   },
+   "networkMs": {
+    "median": 1340.521200000192,
+    "min": 1268.2898000000278,
+    "max": 1462.3451999998651,
+    "n": 15
+   },
+   "evaluatorOutsideOrtMs": {
+    "median": 7254.045100000221,
+    "min": 7079.586600000039,
+    "max": 8223.3829000002,
+    "n": 15
+   },
+   "evaluatorOutsideOrtShare": {
+    "median": 0.8481590986762477,
+    "min": 0.8387050722720808,
+    "max": 0.8524914913310633,
+    "n": 15
+   },
+   "otherLoopMs": {
+    "median": 4351.967199999723,
+    "min": 4204.0078999996185,
+    "max": 4917.0127999999095,
+    "n": 15
+   },
+   "trajectoriesPerSecond": {
+    "median": 314.7870550494402,
+    "min": 280.37402881133374,
+    "max": 325.8661663517833,
+    "n": 15
+   },
+   "uniqueEvaluatedPerSecond": {
+    "median": 233.5541651111447,
+    "min": 208.02164881778398,
+    "max": 241.7742381696947,
+    "n": 15
+   },
+   "loopUniqueEvaluatedPerSecond": {
+    "median": 235.15176578122828,
+    "min": 209.32886376602633,
+    "max": 243.26418170744185,
+    "n": 15
+   }
+  },
+  "seeded-midgame|N256|gpu": {
+   "totalMs": {
+    "median": 13253.94180000003,
+    "min": 11798.287899999996,
+    "max": 15346.160999999964,
+    "n": 15
+   },
+   "setupMs": {
+    "median": 93.64520000002813,
+    "min": 87.40029999997932,
+    "max": 104.95490000001155,
+    "n": 15
+   },
+   "selectorSetupMs": {
+    "median": 14.98340000002645,
+    "min": 11.932399999932386,
+    "max": 19.226999999955297,
+    "n": 15
+   },
+   "searchCreateMs": {
+    "median": 78.70180000003893,
+    "min": 75.39879999996629,
+    "max": 87.06530000001658,
+    "n": 15
+   },
+   "loopMs": {
+    "median": 13154.530600000056,
+    "min": 11707.426800000016,
+    "max": 15247.155900000012,
+    "n": 15
+   },
+   "selectorMs": {
+    "median": 34.11350000021048,
+    "min": 28.76820000016596,
+    "max": 50.015299999620765,
+    "n": 15
+   },
+   "selectorMsPerIteration": {
+    "median": 2.132093750013155,
+    "min": 1.7980125000103726,
+    "max": 3.125956249976298,
+    "n": 15
+   },
+   "evaluatorMs": {
+    "median": 8661.406899999827,
+    "min": 7792.961100000073,
+    "max": 9986.91350000014,
+    "n": 15
+   },
+   "networkMs": {
+    "median": 1309.1368000000948,
+    "min": 1261.4949999997625,
+    "max": 1471.5154999997467,
+    "n": 15
+   },
+   "evaluatorOutsideOrtMs": {
+    "median": 7321.125000000116,
+    "min": 6530.874100000132,
+    "max": 8515.398000000394,
+    "n": 15
+   },
+   "evaluatorOutsideOrtShare": {
+    "median": 0.8477789711910264,
+    "min": 0.8380478249788864,
+    "max": 0.8572920526268593,
+    "n": 15
+   },
+   "otherLoopMs": {
+    "median": 4531.602100000251,
+    "min": 3962.805899999803,
+    "max": 5304.274700000184,
+    "n": 15
+   },
+   "trajectoriesPerSecond": {
+    "median": 309.04013777999165,
+    "min": 266.90714374754765,
+    "max": 347.16901593832114,
+    "n": 15
+   },
+   "uniqueEvaluatedPerSecond": {
+    "median": 229.29027800619988,
+    "min": 198.02998287324152,
+    "max": 257.5797459561909,
+    "n": 15
+   },
+   "loopUniqueEvaluatedPerSecond": {
+    "median": 231.0230666839596,
+    "min": 199.31586060584567,
+    "max": 259.5788170975364,
+    "n": 15
+   }
+  }
+ }
+}
