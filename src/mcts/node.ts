@@ -7,11 +7,11 @@
  */
 
 import type { MoveId } from '../chess/move.js';
-import type { ChessState } from '../chess/state.js';
+import type { ChessState, GameStatus } from '../chess/state.js';
 import type { Evaluator, Wdl } from '../engine/contract.js';
 import { initialEdgeStats, type EdgeStats } from '../search/edge.js';
 import { terminalValue, type PerspectiveValue } from '../search/value.js';
-import { readEvaluation } from './evaluation.js';
+import { readEvaluation, type LeafEvaluation } from './evaluation.js';
 
 /**
  * One edge (s, a) of an expanded node
@@ -93,10 +93,15 @@ export function frozenCopy(node: SearchNode): ReadonlySearchNode {
  */
 export async function prepareNode(state: ChessState, evaluator: Evaluator): Promise<SearchNode> {
   const status = state.status();
-  if (status.kind !== 'ongoing') {
-    return Object.freeze({ kind: 'terminal', state, terminal: terminalValue(status, state.sideToMove) });
-  }
-  const evaluation = await readEvaluation(state, evaluator);
+  if (status.kind !== 'ongoing') return terminalNode(state, status);
+  return expandedNode(state, await readEvaluation(state, evaluator));
+}
+
+export function terminalNode(state: ChessState, status: GameStatus): TerminalNode {
+  return Object.freeze({ kind: 'terminal', state, terminal: terminalValue(status, state.sideToMove) });
+}
+
+export function expandedNode(state: ChessState, evaluation: LeafEvaluation): ExpandedNode {
   const edges = state.legalMoveIds().map(
     (action, i): TreeEdge => ({ action, stats: initialEdgeStats(evaluation.priors[i]!), child: null }),
   );

@@ -6,16 +6,17 @@
  * A simulation already in flight always completes and commits, so an abort never leaves a half-applied simulation
  * The returned function holds no state between calls, so one instance can serve every request of a worker
  *
- * This module reads the core only through SerialMcts and its reports, and adds no search arithmetic of its own
+ * This module reads the core only through SerialMcts or BatchedMcts and their reports, and adds no search arithmetic of its own
  * Its only computations are comparisons for ordering and the substitution of unvisitedValue for an unvisited Q
  */
 
 import { compareMoveIds, type MoveId } from '../chess/move.js';
 import { ChessState } from '../chess/state.js';
-import type { RootChild, Search, SearchParams, SearchResult } from '../engine/contract.js';
+import type { Evaluator, RootChild, Search, SearchParams, SearchResult, Wdl } from '../engine/contract.js';
+import { BatchedMcts } from './batched.js';
 import { MctsError } from './errors.js';
 import type { RootEdgeStatistics } from './report.js';
-import { SerialMcts } from './serial.js';
+import { SerialMcts, type MctsOptions } from './serial.js';
 
 /**
  * Creates the serial CPU PUCT search as the contract's Search
@@ -35,15 +36,46 @@ import { SerialMcts } from './serial.js';
  * Errors from SerialMcts, the evaluator, yieldNow, and onProgress pass through as thrown
  */
 export function createSerialPuctSearch(): Search {
+  return puctSearch(
+    (root, evaluator, puct) => SerialMcts.create(root, evaluator, { puct }),
+    (mcts) => mcts.runSimulation(),
+  );
+}
+
+/**
+ * The same adapter over BatchedMcts: one yield, abort check and progress call per batch instead of per simulation
+ * The last batch is cut to the remaining budget, so nodes still equals params.nodes unless aborted
+ *
+ * @throws MctsError with code 'invalid-options' for a batchSize that is not a safe integer ≥ 1
+ */
+export function createBatchedPuctSearch(batchSize: number): Search {
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
+    throw new MctsError('invalid-options', `batchSize must be a safe integer ≥ 1, received ${String(batchSize)}`);
+  }
+  return puctSearch(
+    (root, evaluator, puct) => BatchedMcts.create(root, evaluator, { puct, batchSize }),
+    (mcts, remaining) => mcts.runBatch(remaining),
+  );
+}
+
+interface PuctTree {
+  readonly simulations: number;
+  rootStatistics(): readonly RootEdgeStatistics[];
+  rootWdl(): Wdl | null;
+  greedyAction(): MoveId;
+}
+
+function puctSearch<T extends PuctTree>(
+  create: (root: ChessState, evaluator: Evaluator, puct: MctsOptions['puct']) => Promise<T>,
+  step: (mcts: T, remaining: number) => Promise<unknown>,
+): Search {
   return async (start, params, evaluator, options = {}) => {
     validateParams(params);
     const root = ChessState.fromSnapshot(start);
     if (root.status().kind !== 'ongoing') {
       throw new MctsError('terminal-root', `Cannot search a finished game (${root.fen()})`);
     }
-    const mcts = await SerialMcts.create(root, evaluator, {
-      puct: { exploration: params.exploration, unvisitedValue: params.unvisitedValue },
-    });
+    const mcts = await create(root, evaluator, { exploration: params.exploration, unvisitedValue: params.unvisitedValue });
 
     // U4 and U9: a single legal move needs no search, and this return precedes the first yield, abort check, and progress call
     if (root.legalMoveIds().length === 1) return report(mcts, params, 'only-move');
@@ -52,7 +84,7 @@ export function createSerialPuctSearch(): Search {
       await options.yieldNow?.();
       // Checked before every simulation, including the first, so an abort that is already set runs no simulation
       if (options.signal?.aborted) break;
-      await mcts.runSimulation();
+      await step(mcts, params.nodes - mcts.simulations);
       // D19: the simulation has committed, so a throwing callback cannot undo it
       options.onProgress?.(Object.freeze({ nodes: mcts.simulations, best: chooseMove(mcts) }));
     }
@@ -67,7 +99,7 @@ function validateParams(params: SearchParams): void {
   if (params.algorithm !== 'puct' || params.backend !== 'cpu') {
     throw new MctsError(
       'unsupported-params',
-      `The serial search supports algorithm 'puct' on backend 'cpu', received '${String(params.algorithm)}' on '${String(params.backend)}'`,
+      `This search supports algorithm 'puct' on backend 'cpu', received '${String(params.algorithm)}' on '${String(params.backend)}'`,
     );
   }
   // Temperature sampling needs randomness and is planned for Stage 2C, so it is rejected rather than ignored
@@ -82,12 +114,12 @@ function validateParams(params: SearchParams): void {
 }
 
 /** D12 after at least one simulation; otherwise the highest prior, ties to the smaller MoveId (U1) */
-function chooseMove(mcts: SerialMcts): MoveId {
+function chooseMove(mcts: PuctTree): MoveId {
   if (mcts.simulations >= 1) return mcts.greedyAction();
   return [...mcts.rootStatistics()].sort(byVisitsThenPriorThenMove)[0]!.action;
 }
 
-function report(mcts: SerialMcts, params: SearchParams, stopReason: SearchResult['stopReason']): SearchResult {
+function report(mcts: PuctTree, params: SearchParams, stopReason: SearchResult['stopReason']): SearchResult {
   const children: RootChild[] = [...mcts.rootStatistics()].sort(byVisitsThenPriorThenMove).map((edge) =>
     Object.freeze({
       move: edge.action,

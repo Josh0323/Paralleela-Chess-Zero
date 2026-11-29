@@ -3,8 +3,11 @@ import type { ModelEntry } from '../src/engine/contract.js';
 /** Where a model's network runs: 'cpu' is ONNX Runtime's WebAssembly backend, 'gpu' its WebGPU backend */
 export type Device = 'cpu' | 'gpu';
 
-/** How a model picks its move: 'tree' runs the PUCT search, 'policy' plays the network's highest-prior move with no search. */
-export type SearchMode = 'tree' | 'policy';
+/** How a model picks its move: 'tree' runs the PUCT search, 'batched' runs it with virtual loss in batches, 'policy' plays the network's highest-prior move with no search. */
+export type SearchMode = 'tree' | 'batched' | 'policy';
+
+/** Most leaves per network call in 'batched' mode */
+export const BATCH_SIZE = 16;
 
 export interface EngineChoice {
   readonly model: ModelEntry;

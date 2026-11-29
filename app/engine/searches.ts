@@ -1,5 +1,5 @@
-import { ChessState, compareMoveIds, createSerialPuctSearch, type Search } from '../../src/index.js';
-import type { SearchMode } from '../models';
+import { ChessState, compareMoveIds, createBatchedPuctSearch, createSerialPuctSearch, type Search } from '../../src/index.js';
+import { BATCH_SIZE, type SearchMode } from '../models';
 
 // Plays the highest-prior move from a single network evaluation of the root, with no tree search
 // Reports every legal move unvisited, in prior order, so the info panel shows the raw policy
@@ -22,5 +22,7 @@ const policySearch: Search = async (start, params, evaluator) => {
 export const modelSearches: Record<SearchMode, Search> = {
   // Serial CPU PUCT: one network evaluation per simulation, so each call runs at batch 1
   tree: createSerialPuctSearch(),
+  // Virtual-loss PUCT: up to BATCH_SIZE leaves per network call
+  batched: createBatchedPuctSearch(BATCH_SIZE),
   policy: policySearch,
 };

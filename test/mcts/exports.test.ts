@@ -39,11 +39,11 @@ const uiParams = (seed: number): SearchParams => ({
 
 describe('package entry point', () => {
   it('exports the MCTS public surface, identical to src/mcts/index.js', () => {
-    for (const name of ['createSerialPuctSearch', 'SerialMcts', 'MctsError', 'assertTreeInvariants'] as const) {
+    for (const name of ['createSerialPuctSearch', 'createBatchedPuctSearch', 'SerialMcts', 'BatchedMcts', 'MctsError', 'assertTreeInvariants'] as const) {
       expect(typeof pkg[name], name).toBe('function');
       expect(pkg[name], name).toBe(mcts[name]);
     }
-    expect(Object.keys(mcts).sort()).toEqual(['MctsError', 'SerialMcts', 'assertTreeInvariants', 'createSerialPuctSearch']);
+    expect(Object.keys(mcts).sort()).toEqual(['BatchedMcts', 'MctsError', 'SerialMcts', 'assertTreeInvariants', 'createBatchedPuctSearch', 'createSerialPuctSearch']);
   });
 
   it('keeps every earlier export from the chess, search and engine layers', () => {

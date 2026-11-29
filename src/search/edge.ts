@@ -93,6 +93,21 @@ export function applyEdgeBackup(stats: EdgeStats, valueForParent: number): EdgeS
 }
 
 /**
+ * The statistics batched search scores an edge with while `losses` of its walks await evaluation
+ *
+ * Each pending walk counts as one visit worth −1 to the player choosing the edge; the result is never backed up
+ *
+ * @throws SearchError with code 'invalid-visit-count' unless losses is a nonnegative safe integer
+ */
+export function applyVirtualLoss(stats: EdgeStats, losses: number): EdgeStats {
+  assertEdgeStats(stats);
+  if (!Number.isSafeInteger(losses) || losses < 0) {
+    throw new SearchError('invalid-visit-count', `Virtual losses must be a nonnegative safe integer, received ${losses}`);
+  }
+  return createEdgeStats({ prior: stats.prior, visits: stats.visits + losses, totalValue: stats.totalValue - losses });
+}
+
+/**
  * Checks every EdgeStats invariant without copying
  *
  * @throws SearchError with code 'invalid-number', 'invalid-prior', 'invalid-visit-count', or 'inconsistent-statistics'

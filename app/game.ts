@@ -7,7 +7,7 @@ import { errorMessage, type EngineHost, type HostMessage } from './engine/host';
 import { clearModelCache, isModelCached } from './engine/model-cache';
 import { createWorkerHost } from './engine/worker-host';
 import { log } from './log';
-import { absoluteModelUrl, engineName, loadManifest, resolveEngine, type Device, type EngineChoice, type SearchMode } from './models';
+import { BATCH_SIZE, absoluteModelUrl, engineName, loadManifest, resolveEngine, type Device, type EngineChoice, type SearchMode } from './models';
 import { openPromotionPicker } from './promotion';
 import { arrowMoves, nodesPerSecond, sanOf, topMoves, wdlForWhite, type WhiteWdl } from './report';
 import { DEFAULT_SETTINGS, NODES_MAX, NODES_MIN, loadSettings, sanitizeSettings, saveSettings, type GameSettings, type SideChoice } from './settings';
@@ -20,6 +20,7 @@ const HAS_WEBGPU = 'gpu' in navigator;
 
 const SEARCH_MODES: readonly [SearchMode, string][] = [
   ['tree', 'Tree search (PUCT)'],
+  ['batched', `Batched tree search (${BATCH_SIZE} per batch)`],
   ['policy', 'Policy only (top prior)'],
 ];
 
@@ -105,7 +106,9 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     saveSettings(settings);
     if (settings.engineId !== prev.engineId || settings.device !== prev.device) loadEngine();
     if (settings.side !== prev.side) changeSide();
-    if (settings.search !== prev.search) log(`Move choice: ${settings.search === 'tree' ? 'tree search' : 'policy only'}, from the next engine move`);
+    if (settings.search !== prev.search) {
+      log(`Move choice: ${SEARCH_MODES.find(([mode]) => mode === settings.search)?.[1]}, from the next engine move`);
+    }
     render();
   });
 

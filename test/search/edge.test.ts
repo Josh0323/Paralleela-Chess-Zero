@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   applyEdgeBackup,
+  applyVirtualLoss,
   createEdgeStats,
   initialEdgeStats,
   meanActionValue,
@@ -76,6 +77,24 @@ describe('visit-count updates and the mean-value invariant', () => {
     expectSearchError(() => applyEdgeBackup(initialEdgeStats(1), -1 - Number.EPSILON), 'invalid-value');
     expectSearchError(() => applyEdgeBackup(initialEdgeStats(1), Number.NaN), 'invalid-number');
     expectSearchError(() => applyEdgeBackup(initialEdgeStats(1), Number.POSITIVE_INFINITY), 'invalid-number');
+  });
+});
+
+describe('applyVirtualLoss', () => {
+  it('adds k visits worth −1 each, keeps the prior and |W| ≤ N, and returns a new frozen object', () => {
+    const before = deepFreeze({ prior: 0.25, visits: 2, totalValue: 1.5 });
+    const after = applyVirtualLoss(before, 3);
+    expect(before).toEqual({ prior: 0.25, visits: 2, totalValue: 1.5 });
+    expect(after).toEqual({ prior: 0.25, visits: 5, totalValue: -1.5 });
+    expect(Object.isFrozen(after)).toBe(true);
+    expect(applyVirtualLoss(initialEdgeStats(0.5), 1)).toEqual({ prior: 0.5, visits: 1, totalValue: -1 });
+    expect(applyVirtualLoss(createEdgeStats({ prior: 1, visits: 4, totalValue: -4 }), 2).totalValue).toBe(-6);
+  });
+
+  it('rejects loss counts that are not nonnegative safe integers', () => {
+    for (const losses of [-1, 0.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      expectSearchError(() => applyVirtualLoss(initialEdgeStats(1), losses), 'invalid-visit-count');
+    }
   });
 });
 

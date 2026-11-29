@@ -81,7 +81,7 @@ describe('source separation of traversal and checker (I12, §17 criterion 4)', (
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/.*$/gm, '');
   // The production modules of §10.1; index.ts is the public barrel and re-exports assertTreeInvariants by design
-  const production = ['errors.ts', 'evaluation.ts', 'node.ts', 'serial.ts', 'report.ts', 'search.ts'];
+  const production = ['errors.ts', 'evaluation.ts', 'node.ts', 'serial.ts', 'batched.ts', 'report.ts', 'search.ts'];
 
   it('production modules contain no PUCT, logarithm, randomness, clock, or visit-increment arithmetic', () => {
     for (const name of production) {
@@ -104,17 +104,17 @@ describe('source separation of traversal and checker (I12, §17 criterion 4)', (
     for (const name of production) {
       // Subtractions of value-like operands; index arithmetic and the WDL sum tolerance are not value subtractions
       const hits = [...code(name).matchAll(/(\w[\w.]*)\s+-\s+(\w[\w.]*)/g)].map((match) => match[0]);
-      const values = hits.filter((hit) => !/length - 1|sum - 1|wdl\.w - wdl\.l/.test(hit));
+      const values = hits.filter((hit) => !/length - 1|sum - 1|wdl\.w - wdl\.l|nodes - mcts\.simulations/.test(hit));
       expect(values, name).toEqual([]);
     }
   });
 
-  it('the adapter reaches the core only through SerialMcts, MctsError, and report types, and imports no Stage 1 module (§14.1)', () => {
+  it('the adapter reaches the core only through SerialMcts, BatchedMcts, MctsError, and report types, and imports no Stage 1 module (§14.1)', () => {
     const imports = [...code('search.ts').matchAll(/from\s+'([^']+)'/g)].map((match) => match[1]);
-    expect(imports.sort()).toEqual(['../chess/move.js', '../chess/state.js', '../engine/contract.js', './errors.js', './report.js', './serial.js']);
+    expect(imports.sort()).toEqual(['../chess/move.js', '../chess/state.js', '../engine/contract.js', './batched.js', './errors.js', './report.js', './serial.js']);
     // report.js contributes types only, so no report function is reimplemented or bypassed
     expect(code('search.ts')).toMatch(/import type \{ RootEdgeStatistics \} from '\.\/report\.js'/);
-    expect(code('search.ts')).toMatch(/import type \{ RootChild, Search, SearchParams, SearchResult \} from '\.\.\/engine\/contract\.js'/);
+    expect(code('search.ts')).toMatch(/import type \{ Evaluator, RootChild, Search, SearchParams, SearchResult, Wdl \} from '\.\.\/engine\/contract\.js'/);
   });
 
   it('the checker uses no Stage 1 arithmetic, and the traversal calls every Stage 1 function it must reuse', () => {
