@@ -23,11 +23,18 @@ This file links each algorithmic requirement to the exact source that supports i
 ## Scope of research claims
 
 - The search is serial, single-threaded CPU code in one Web Worker; there is no parallel search and no GPU search.
-- Milestone 2 (`docs/MILESTONE2_GPU_SELECTION_SPEC.md`) adds an internal WebGPU kernel for batched PUCT *selection* on an immutable tree snapshot, verified against Stage 1 `selectPuctAction`. It is not exported through `src/index.ts`, and neither the search nor `app/` uses it. GPU expansion, backup, virtual loss (P16) and PMCTS (M1–M7) remain unimplemented. No full-search or full-engine speedup is claimed, and no PMCTS result is reproduced. Its selection-only benchmark is faster than the Stage 1 reference CPU loop only at large batches, and slower than a lean CPU loop at every measured batch size (spec §15.8).
+- Milestone 2 (`docs/MILESTONE2_GPU_SELECTION_SPEC.md`) adds an internal WebGPU kernel for batched PUCT *selection* on an immutable tree snapshot, verified against Stage 1 `selectPuctAction`. It is not exported through `src/index.ts`, and neither the search nor `app/` uses it. GPU expansion, backup and virtual loss (P16) remain unimplemented in Milestone 2; PMCTS is implemented separately in Milestone 3 Phase B (next item). No full-search or full-engine speedup is claimed, and no PMCTS result is reproduced. Its selection-only benchmark is faster than the Stage 1 reference CPU loop only at large batches, and slower than a lean CPU loop at every measured batch size (spec §15.8).
+- **Milestone 3 Phase B** (`docs/MILESTONE3_PHASE_B_PMCTS_SPEC.md`, report `docs/MILESTONE3_PHASE_B_REPORT.md`):
+  - Adds `ParticleMcts` (`src/pmcts/`), a float64 CPU implementation of PMCTS v4 Algorithm 2, with rows M1–M10 below.
+  - Particle selection can run on the GPU (`src/gpu/particle-select*.ts`): one invocation per particle, with paths byte-identical to the CPU reference.
+  - Expansion, backup, chess rules and policy computation stay on the CPU. Inference is the existing `Evaluator`.
+  - It is internal: not exported through `src/index.ts`, not used by `app/`, and not available through the engine contract.
+  - No playing-strength, speed or paper-result reproduction is claimed.
+- The serial and batched PUCT searches described in the following items are unchanged.
 - Its structure follows AGZ's Methods (select, expand and evaluate, back up). Its selection rule is MZ App. B Eq. (2): the AZ18 growing coefficient, evaluated with n = Σ_b N(s,b).
 - Its numerical configuration (MZ's constants on raw [−1, 1] Q, unvisited Q = 0, deterministic tie-breaks, greedy final move) is a project choice (Deviation 10).
 - The evaluator is `UniformEvaluator`, a placeholder whose outputs match LC0's uniform random backend (`network_random.cc` lines 66–86); there is no neural-network inference yet.
-- It does not reproduce PMCTS. PMCTS motivates a future GPU stage; its mechanisms (rows M1–M7) and its reported results are not attributed to this implementation.
+- The serial PUCT search does not reproduce PMCTS. PMCTS's mechanisms are implemented only by Phase B (rows M1–M10), and none of the paper's reported results are attributed to this project.
 - AZG and LC0 are cited only for the conventions noted in each row; the search does not match their selection rules exactly.
 
 ## Sources inspected
@@ -221,19 +228,34 @@ Rows P1–P10 are implemented by Stage 1, and Stage 2 implements P9's caching, P
 | P16 | Virtual loss for parallel search | AGZ › "Backup", p. 26; PMCTS v4 App. H.3 ("a return of −1") | Paper | Later GPU stage | Not implemented; not used in the serial baseline |
 | P17 | Whether claimable draws are terminal in search | FIDE Arts. 9.2, 9.3, 9.6; CJS semantics (R10, R11) | Project | Terminal-policy tests | **Resolved in Stage 2** (D3, T7): terminal at chess.js thresholds, deviating from FIDE claim rules |
 
-### PMCTS differences, for later stages (not implemented)
+### PMCTS (Milestone 3 Phase B, implemented)
 
-| # | Concept | Source and exact location |
-|---|---|---|
-| M1 | Stochastic selection from a higher-entropy proposal `π̂ ∝ π^{1/η}`, with sequential-importance-sampling weights | PMCTS v4 §3.3, Eq. (7) |
-| M2 | Particles and the self-normalized estimator | PMCTS v4 §2.3; App. C.3, Eq. (22) |
-| M3 | No resampling ("we leave its investigation in PMCTS to future work") | PMCTS v4 §3.3 |
-| M4 | Deduplication and effective sample size in the backup | PMCTS v4 §3.3, Eqs. (8)–(9) |
-| M5 | Batch-parallel expansion of up to N unique leaves | PMCTS v4 Alg. 1, step 5; Alg. 2, step 8; App. B.2; App. E.2 |
-| M6 | Root action `argmax_a π̄(a|s₁)` over visited actions | PMCTS v4 App. I.3; App. H.2, Eqs. (50)–(51) |
-| M7 | Q-completion for unvisited actions with v_mix (Gumbel baseline) | PMCTS v4 App. H.2, Eqs. (45)–(47) |
+Specification: `docs/MILESTONE3_PHASE_B_PMCTS_SPEC.md`, whose §12.1 classifies every rule by provenance.
 
-PMCTS v4 App. H.3 (p. 30) specifies unvisited-Q handling for its PUCT baselines: "the Q values of unvisited actions are completed with the value prediction v_φ(s) and normalized after virtual losses are added. After normalization, the normalized Q-values for unvisited actions are set to 0". This is consistent with MCTX `qtransform_by_parent_and_siblings` (`qtransforms.py` lines 54–85), where an unvisited action receives the minimum and normalizes to 0. It differs from this project's raw `unvisitedValue` (0 on [−1, 1]). PMCTS's own selection uses GumbelMCTS completed Q (v_mix, App. H.2 Eqs. (45)–(47)). PMCTS v4 does not state a two-player sign convention; that remains **unverified** in that source.
+Sources:
+- PMCTS v4, read from the rendered PDF pages 3, 5, 6, 17, 20, 21, 29, 30, 34 and 35.
+- MCTX at `428bfb7`: `qtransforms.py:88-194`, `policies.py:217-227`, `tree.py:136-143`, `search.py:272`.
+- PGX `examples/alphazero/train.py` `recurrent_fn` (read from `main` on 2026-11-28, not pinned to a commit), for the two-player discount −1.
+
+| # | Concept | Source and exact location | Implementation | Verification | Origin | Status |
+|---|---|---|---|---|---|---|
+| M1 | Stochastic selection from the higher-entropy proposal π̂ ∝ π^(1/η), η = 1.5, with SIS weights π/proposal | PMCTS v4 §3.3, Eq. (7); Table 2 | `policy.ts` `nodePolicy`; `thresholds.ts` `quantizeProposal`; `particle.ts` `#readSelection` | `policy.test.ts` PB-POL-3; `thresholds.test.ts` PB-THR-1…5; PB-ORD-1 | Paper; the integer quantization is Project (spec §5.1, §12.2): weights use π/q̂, where q̂ is the sampled quantized proposal, with full support. q̂ ≠ π̂ exactly | Verified |
+| M2 | Particles and the self-normalized estimator, per node | PMCTS v4 §2.3; Eq. (8); Alg. 2 step 12 | `backup.ts` `nodeBackups` | `backup.test.ts` PB-ESS-1, PB-W-1 | Paper; log-domain weights are Project | Verified |
+| M3 | No resampling | PMCTS v4 §3.3 | None (by design) | — | Paper | Implemented as specified |
+| M4 | Deduplication and ESS backup: v ← v + (ν − v)·ESS/(M + ESS), M ← M + ESS | PMCTS v4 §3.3, Eqs. (8)–(9); Alg. 2 steps 11–14 | `backup.ts` `deduplicate`, `nodeBackups`, `updatedStatistics` | PB-DD-1, PB-ESS-1, PB-RED-1, PB-ORD-1 | Paper; the survivor is the smallest particle index (Project) | Verified |
+| M5 | Batch expansion of up to N unique leaves | PMCTS v4 Alg. 2 step 8 | `particle.ts` `#iterate` (at most one `readEvaluations` call per iteration; none when no nonterminal leaf needs evaluation) | I-B4 (`invariants.ts`); PB-ORD-1 | Paper | Verified |
+| M6 | Root action argmax π̄(a\|s₁) over visited actions | PMCTS v4 Eqs. (50)–(51); App. I.3 | `particle.ts` `rootOutput` | PB-SIGN-1 | Paper; the tie-break is Project | Verified |
+| M7 | Completed Q with v_mix, the [0, 1] rescale, and β = (c_visit + max M)·c_scale | PMCTS v4 Eqs. (2), (45)–(47); Table 1; MCTX `qtransforms.py:88-194` | `policy.ts` `mixedValue`, `nodePolicy` | PB-POL-1, PB-POL-2 | Paper; the rescale is Reference code | Verified |
+| M8 | Retrospective reweighting with π_{i+1} on post-expansion statistics | PMCTS v4 Eq. (10); Alg. 2 steps 9–10; App. D.1 Eq. (27) | `particle.ts` `#commit` | PB-ORD-1 (hand-derived factors), PB-ORD-2 | Paper; the sibling set (B4) is Project | Verified |
+| M9 | Terminal trajectories: a pre-batch terminal node is on its trajectory (d = 1, M += ESS, exact value unchanged); a newly created terminal leaf starts at M = 1 | PMCTS v4 App. D.1, pp. 20–21; §2.2 | `particle.ts` `#commit`; I-B1 | `terminal.test.ts` PB-TERM-1; PB-SIGN-2 | Paper (spec §12.6) | Verified |
+| M10 | Two-player value perspective q = −v(child); \|γ\| = 1, r = 0, exact terminal values | Not stated in PMCTS v4; PGX `train.py` uses discount −1 (0 at terminal states) | `particle.ts` `perspective`, `terminalValue` | PB-SIGN-2 (depths 1–4: wins, losses, stalemate and fifty-move draws) | Reference code + Project (B1, B5) | Verified |
+
+**GPU particle selection (Phase B).** `src/gpu/particle-select.wgsl.ts` and `particle-select.ts` implement selection only. The kernel uses integer comparisons only, with one invocation per particle and no atomics or barriers (PMCTS v4 §3.1, "independently in parallel").
+- **PB-G1:** byte-equality with the CPU selector at every iteration of real searches.
+- **PB-G2:** whole-search equality.
+- Both were run on an NVIDIA RTX 5060 Laptop GPU and Intel Graphics (D3D12); see the Phase B report.
+
+PMCTS v4 App. H.3 (p. 30) specifies unvisited-Q handling for its PUCT baselines: "the Q values of unvisited actions are completed with the value prediction v_φ(s) and normalized after virtual losses are added. After normalization, the normalized Q-values for unvisited actions are set to 0". This is consistent with MCTX `qtransform_by_parent_and_siblings` (`qtransforms.py` lines 54–85), where an unvisited action receives the minimum and normalizes to 0. It differs from this project's raw `unvisitedValue` (0 on [−1, 1]). PMCTS's own selection uses GumbelMCTS completed Q (v_mix, App. H.2 Eqs. (45)–(47)). PMCTS v4 does not state a two-player sign convention. Phase B takes it from PGX's AlphaZero example (row M10), as Reference code + Project.
 
 ## Unverified or unavailable claims
 

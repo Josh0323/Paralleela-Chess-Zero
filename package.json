@@ -12,6 +12,7 @@
     "test:watch": "vitest",
     "test:gpu": "node scripts/run-gpu-tests.mjs",
     "bench:gpu-select": "node scripts/bench-gpu-select.mjs",
+    "bench:mcts": "node scripts/bench-mcts.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json --noEmit",
     "build": "tsc -p tsconfig.build.json",
     "check": "npm run typecheck && npm run build && npm test",
