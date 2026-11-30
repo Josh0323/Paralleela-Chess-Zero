@@ -15,7 +15,7 @@ Paralleela Chess Zero is a chess engine being built toward neural-network-guided
 
 Stage 0 provides the chess-state foundation for the CPU search:
 
-- An immutable `ChessState` over chess.js that keeps the move history needed for threefold repetition
+- An immutable `ChessState` that keeps the move history needed for threefold repetition, on our own mailbox move generator with chess.js's semantics
 - Deterministic UCI move identifiers that do not depend on any network architecture
 - Explicit terminal classification
 - Strict FEN validation
@@ -162,7 +162,7 @@ All versions are pinned exactly: `save-exact=true` in `.npmrc` and lockfile v3.
 
 | Package | Version | Role |
 |---|---|---|
-| chess.js | 1.4.0 | Runtime: legal moves and game-state predicates |
+| chess.js | 1.4.0 | Runtime: FEN validation and SAN. Tests: the reference rules |
 | @lichess-org/chessground | 10.5.0 | Runtime: the UI's board. GPL-3.0-or-later, so the built UI is GPL-3.0 |
 | onnxruntime-web | 1.31.1 | Runtime: runs the lc0 network in the UI on WebAssembly or WebGPU |
 | onnxruntime-node | 1.31.1 | Development: runs the lc0 network in the reference-output tests |
@@ -185,7 +185,6 @@ These are detailed in `docs/CHESS_ADAPTER.md`:
 - **Dead positions are partly detected.** Only chess.js's insufficient-material patterns are recognized, which is a subset of FIDE Article 5.2.2 dead positions.
 - **Rare repetition under-count.** chess.js can under-count repetitions after a double pawn push next to an enemy pawn that cannot legally capture en passant. We match chess.js, and a test pins the behavior.
 - **FEN loses earlier history.** A state built from a FEN knows nothing about positions before that FEN. Game history must be passed with `ChessState.fromSnapshot`.
-- **`legalMoves()` is slow.** It builds chess.js's SAN and two FENs for every legal move, about 0.6–0.9 ms per position on an M1.
 
 ## Integration direction
 
