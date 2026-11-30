@@ -1,10 +1,3 @@
-/**
- * Pure, read-only views over a search tree
- *
- * Every function returns new deep-frozen plain data, so no caller can reach or change an internal node
- * The only arithmetic here is integer comparison and N / Σ N for the visit distribution, which is AGZ's π at τ = 1
- */
-
 import { compareMoveIds, type MoveId } from '../chess/move.js';
 import type { Wdl } from '../engine/contract.js';
 import { meanActionValue } from '../search/edge.js';
@@ -12,24 +5,22 @@ import type { PerspectiveValue } from '../search/value.js';
 import { MctsError } from './errors.js';
 import type { ExpandedNode, SearchNode } from './node.js';
 
-/** Statistics of one root edge, as reported by SerialMcts.rootStatistics */
 export interface RootEdgeStatistics {
   readonly action: MoveId;
   readonly prior: number;
   readonly visits: number;
   readonly totalValue: number;
-  /** meanActionValue for visited edges, null for unvisited edges, never unvisitedValue */
+  /** W / N for visited edges, null for unvisited ones (never unvisitedValue) */
   readonly q: number | null;
 }
 
-/** Deep-frozen plain-data copy of a subtree, for tests and diagnostics */
 export interface TreeView {
   readonly history: readonly MoveId[];
   readonly fen: string;
   readonly kind: 'expanded' | 'terminal';
   /** Evaluator value (w − l) or terminal value, for the player to move */
   readonly value: PerspectiveValue;
-  /** The evaluator's WDL for an expanded node, null for a terminal node */
+  /** null for a terminal node, which is never evaluated */
   readonly wdl: Wdl | null;
   readonly edges: readonly TreeViewEdge[];
 }
@@ -57,11 +48,6 @@ export function rootStatistics(root: SearchNode): readonly RootEdgeStatistics[] 
   );
 }
 
-/**
- * Root visit counts divided by their sum, with every legal root move present as a key
- *
- * @throws MctsError with code 'terminal-root' or 'no-visits'
- */
 export function visitDistribution(root: SearchNode, simulations: number): ReadonlyMap<MoveId, number> {
   const expanded = requireVisitedRoot(root, simulations, 'A visit distribution');
   let total = 0;
@@ -69,13 +55,7 @@ export function visitDistribution(root: SearchNode, simulations: number): Readon
   return new Map(expanded.edges.map((edge) => [edge.action, edge.stats.visits / total]));
 }
 
-/**
- * argmax N(root, a), with ties to the larger prior and then the smaller MoveId
- *
- * Requiring at least one simulation means some edge has N ≥ 1, so an unvisited move is never returned
- *
- * @throws MctsError with code 'terminal-root' or 'no-visits'
- */
+// Requiring a simulation means some edge has N ≥ 1, so an unvisited move is never returned
 export function greedyAction(root: SearchNode, simulations: number): MoveId {
   const expanded = requireVisitedRoot(root, simulations, 'A move choice');
   let best = expanded.edges[0]!;

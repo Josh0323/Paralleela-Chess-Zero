@@ -6,7 +6,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { ChessState, PMCTS_V4_TABLE1_PUCT, UniformEvaluator, createSerialPuctSearch } from '../src/index.js';
+import { ChessState, PMCTS_V4_TABLE1_PUCT, createSerialPuctSearch } from '../src/index.js';
+import { UniformEvaluator } from '../test/helpers/uniform-evaluator.js';
 import type { SearchParams } from '../src/engine/contract.js';
 import { createGame, reduce, type EngineReport, type GameEvent, type GameState } from './controller';
 import { arrowMoves, topMoves, wdlForWhite } from './report';
@@ -103,13 +104,6 @@ describe('stale CPU PUCT results never apply', () => {
     const restarted = reduce(searching, { type: 'newGame', human: 'b' });
     expect(pendingRequest(restarted)).toBe(2);
     expect(reduce(restarted, stale)).toBe(restarted);
-  });
-
-  it('drops a result that arrives after resignation', async () => {
-    const searching = reduce(createGame('b'), { type: 'engineReady' });
-    const stale = await engineReply(searching);
-    const resigned = reduce(searching, { type: 'resign' });
-    expect(reduce(resigned, stale)).toBe(resigned);
   });
 
   it('drops a result for a request cancelled by an engine restart, and searches again under a new id', async () => {

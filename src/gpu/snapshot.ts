@@ -1,13 +1,8 @@
-/**
- * Serializes a search tree into the GPU-resident indexed layout (docs/MILESTONE2_GPU_SELECTION_SPEC.md §3)
- *
- * The input is any tree of the TreeInput shape; SerialMcts.describe() returns one, so the CPU search is read but never changed
- * Nodes are numbered breadth-first from the root, and each node's edges are contiguous in the input's edge order
- * For a SerialMcts tree that order is legalMoveIds(), so a local edge index means what Stage 1's PuctSelection.index means
- *
- * Every invariant is checked with the Stage 1 validators the CPU search uses, so a snapshot exists only for a tree the CPU could search
- * The f64 statistics are kept beside the f32 bytes, so the oracle always sees the CPU's own values
- */
+// Serializes a tree of the TreeInput shape (SerialMcts.describe() returns one) into the GPU-resident layout
+// Nodes are numbered breadth-first and each node's edges stay in input order, so a local edge index means what
+// PuctSelection.index means on the CPU
+// The CPU's validators check every node, so a snapshot exists only for a tree the CPU could search, and the f64
+// statistics are kept beside the f32 bytes so the CPU oracle sees its own values
 
 import { compareMoveIds, type MoveId } from '../chess/move.js';
 import { createEdgeStats, type EdgeStats } from '../search/edge.js';
@@ -79,11 +74,6 @@ interface Pending {
   readonly depth: number;
 }
 
-/**
- * Serializes a tree rooted at root
- *
- * @throws GpuSelectionError with code 'invalid-snapshot', 'move-order', or 'bound-exceeded' (§3.6); Stage 0 and Stage 1 errors are attached as the cause
- */
 export function serializeTree(root: TreeInput): IndexedTree {
   const seen = new Set<object>();
   const queue: Pending[] = [{ input: root, parentNode: NONE, parentEdgeLocal: NONE, depth: 0 }];
@@ -258,11 +248,7 @@ export function readNodeField(tree: IndexedTree, node: number, wordOffset: numbe
   return new DataView(tree.nodeBytes.buffer, tree.nodeBytes.byteOffset).getUint32(node * NODE_HEADER_BYTES + wordOffset * 4, true);
 }
 
-/**
- * The node's edges with their original f64 statistics, in local order: exactly what the CPU oracle passes to selectPuctAction
- *
- * A terminal node returns an empty array, for which selectPuctAction throws 'empty-action-set', as the CPU does
- */
+// Exactly what the CPU oracle passes to selectPuctAction; a terminal node gives an empty array, which selectPuctAction rejects
 export function nodeActionEdges(tree: IndexedTree, node: number): readonly ActionEdge[] {
   const start = readNodeField(tree, node, NODE.edgeStart);
   const count = readNodeField(tree, node, NODE.edgeCount);
@@ -286,7 +272,7 @@ function edgeStats(edge: EdgeInput, at: string): EdgeStats {
   }
 }
 
-/** Guard 3 of §3.4: sorting by compareMoveIds must give strictly increasing keys */
+// Sorting by compareMoveIds must give strictly increasing keys
 function checkMoveOrder(edges: readonly ActionEdge[], keys: readonly number[], where: string): void {
   const order = edges.map((_, i) => i).sort((a, b) => compareMoveIds(edges[a]!.action, edges[b]!.action));
   for (let i = 1; i < order.length; i++) {

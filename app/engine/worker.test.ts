@@ -13,7 +13,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ChessState, PMCTS_V4_TABLE1_PUCT, UniformEvaluator, createSerialPuctSearch, type ChessStateSnapshot } from '../../src/index.js';
+import { ChessState, PMCTS_V4_TABLE1_PUCT, createSerialPuctSearch, type ChessStateSnapshot } from '../../src/index.js';
+import { UniformEvaluator } from '../../test/helpers/uniform-evaluator.js';
 import type { SearchParams } from '../../src/engine/contract.js';
 import type { ModelEntry } from '../../src/engine/contract.js';
 import type { HostMessage, WorkerRequest } from './host';

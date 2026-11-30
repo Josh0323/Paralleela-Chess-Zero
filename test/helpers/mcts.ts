@@ -24,7 +24,7 @@ export function wdlFromValue(value: number): Wdl {
 }
 
 /** Uniform priors over the legal moves of a state */
-export function uniformPriors(state: ChessState): Map<MoveId, number> {
+function uniformPriors(state: ChessState): Map<MoveId, number> {
   const legal = state.legalMoveIds();
   return new Map(legal.map((move) => [move, 1 / legal.length]));
 }
@@ -46,7 +46,7 @@ export interface ScriptOptions {
 
 export const historyKey = (state: ChessState): string => state.history().join(' ');
 
-export function scriptedEvaluation(state: ChessState, table: Readonly<Record<string, ScriptEntry>>, options: ScriptOptions = {}): Evaluation {
+function scriptedEvaluation(state: ChessState, table: Readonly<Record<string, ScriptEntry>>, options: ScriptOptions = {}): Evaluation {
   const entry = table[(options.key ?? historyKey)(state)];
   const legal = state.legalMoveIds();
   if (entry === undefined) {
@@ -204,7 +204,7 @@ export async function expectCode(promise: Promise<unknown>, code: MctsErrorCode 
 }
 
 /** Every edge of a view, keyed by the space-joined path from the root to the edge's action */
-export function flattenEdges(view: TreeView, prefix: readonly string[] = [], into = new Map<string, TreeViewEdge>()): Map<string, TreeViewEdge> {
+function flattenEdges(view: TreeView, prefix: readonly string[] = [], into = new Map<string, TreeViewEdge>()): Map<string, TreeViewEdge> {
   for (const edge of view.edges) {
     const path = [...prefix, edge.action];
     into.set(path.join(' '), edge);

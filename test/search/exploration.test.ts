@@ -1,5 +1,5 @@
 /**
- * Exploration coefficients: AGZ constant c_puct and the PMCTS v4 Eq. (54) dynamic schedule
+ * Exploration coefficients: the constant c_puct and the AlphaZero/MuZero dynamic schedule
  *
  * Dynamic expectations are derived from series expansions written beside each test, not from the function under test
  * They were also cross-checked independently in Python with math.log and math.log1p

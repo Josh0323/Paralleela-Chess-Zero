@@ -1,5 +1,5 @@
 /**
- * SER-2, SER-3 and SER-4 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §3, §9.1): the serializer's layout, round trip and rejections
+ * SER-2, SER-3 and SER-4: the serializer's layout, round trip and rejections
  *
  * Real trees come from SerialMcts.describe(), so the CPU search is used exactly as it is
  * Every byte is checked with the independent decoder in test/helpers/gpu.ts rather than with the serializer's own readers
@@ -10,7 +10,6 @@ import { describe, expect, it } from 'vitest';
 import {
   ChessState,
   PMCTS_V4_TABLE1_PUCT,
-  UniformEvaluator,
   createEdgeStats,
   parentVisitCount,
   parseMoveId,
@@ -18,6 +17,7 @@ import {
   type ActionEdge,
   type MoveId,
 } from '../../src/index.js';
+import { UniformEvaluator } from '../helpers/uniform-evaluator.js';
 import type { MctsOptions, TreeView } from '../../src/mcts/index.js';
 import {
   FLAG_PRIOR_F32_COLLISION,

@@ -1,12 +1,5 @@
-/**
- * Independent checker for the documented tree invariants I1–I8 and I13
- *
- * This module is an oracle, not part of the search: production modules never import it
- * It recomputes visit totals, perspective signs, and value sums with its own arithmetic
- * It deliberately calls none of backupPath, applyEdgeBackup, valueForPlayer, selectPuctAction, or parentVisitCount,
- * so a defect in that Stage 1 arithmetic cannot vouch for itself
- * The only Stage 1 function it calls is the validator assertEdgeStats
- */
+// Test oracle for the tree invariants; production code never imports it
+// It recomputes visit totals, signs and value sums with its own arithmetic, so a bug in src/search cannot vouch for itself
 
 import type { MoveId } from '../chess/move.js';
 import { assertEdgeStats } from '../search/edge.js';
@@ -17,23 +10,11 @@ import { treeAccess, type SerialMcts } from './serial.js';
 /** Largest accepted relative difference in I6, scaled by max(1, N(e)) */
 const I6_TOLERANCE = 1e-12;
 
-/**
- * Checks every invariant of a search's tree and throws on the first violation
- *
- * @throws MctsError with code 'invariant-violation', naming the invariant and the path from the root
- */
 export function assertTreeInvariants(search: SerialMcts): void {
   const { root, simulations } = treeAccess(search);
   checkTree(root, simulations);
 }
 
-/**
- * Checks a node tree directly; assertTreeInvariants is a thin call to this function
- *
- * Not exported from the package, and also used by the checker's own tests on hand-built trees
- *
- * @throws MctsError with code 'invariant-violation'
- */
 export function checkTree(root: ReadonlySearchNode, simulations: number): void {
   if (root.kind === 'terminal') {
     checkTerminal(root.state.status().kind, [], 'root');
@@ -70,7 +51,7 @@ function checkEdges(node: ReadonlyExpandedNode, path: readonly MoveId[], startFe
 }
 
 function checkEdge(parent: ReadonlyExpandedNode, edge: ReadonlyTreeEdge, path: readonly MoveId[], startFen: string): void {
-  // I7: statistics are valid and frozen; prior stability over time is checked by the tests, since no original prior is stored here
+  // I7: statistics are valid and frozen
   try {
     assertEdgeStats(edge.stats);
   } catch (error) {

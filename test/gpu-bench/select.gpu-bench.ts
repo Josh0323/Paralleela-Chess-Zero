@@ -1,12 +1,12 @@
 /**
- * P5 selection-only microbenchmark (docs/MILESTONE2_GPU_SELECTION_SPEC.md §10, §15)
+ * Selection-only microbenchmark
  *
  * Run with `npm run bench:gpu-select`, which runs this file once per hardware adapter in its own process (PCZ_GPU_ADAPTER)
  * It is not part of `npm test` or `npm run test:gpu`: neither config matches *.gpu-bench.ts
  *
  * What is compared, for each workload and batch size, on identical inputs:
- * - CPU reference: a loop of Stage 1 selectPuctAction over the requested nodes' f64 edge lists (prebuilt from the same IndexedTree
- *   side tables), including Stage 1's per-call validation and its per-edge score objects
+ * - CPU reference: a loop of selectPuctAction over the requested nodes' f64 edge lists (prebuilt from the same IndexedTree
+ *   side tables), including its per-call validation and its per-edge score objects
  * - CPU lean: test/helpers/lean-select.ts, only the kernel's per-request work in f64 (no validation, no allocation); its pick must
  *   equal the reference's on every request
  * The four measurements (CPU reference, CPU lean, GPU end-to-end, GPU phases) run once per repetition in an order rotated by a
@@ -15,7 +15,7 @@
  * - GPU phases: a bench-only replica of GpuSelector's dispatch (same SELECT_WGSL, pipeline constants, bindings, encodeParams and
  *   decodeResults) that stops the clock between phases and adds compute-pass timestamp queries; its results must be bit-identical
  *   to the production path's
- * Every GPU result is classified against the CPU oracle with the unchanged P4 rule (test/helpers/equivalence.ts); any FAIL fails the run
+ * Every GPU result is classified against the CPU oracle with the equivalence rule (test/helpers/equivalence.ts); any FAIL fails the run
  *
  * Timing: performance.now() on the host; GPU execution only from timestamp-query (begin/end of the compute pass), with Dawn's
  * timestamp quantization disabled so the values have nanosecond resolution rather than 2^16 ns steps
@@ -44,7 +44,7 @@ const OUT_DIR = env['PCZ_BENCH_OUT'];
 /** PCZ_BENCH_SMOKE=1 exercises every code path with tiny repetition counts; its numbers are not benchmark results */
 const SMOKE = env['PCZ_BENCH_SMOKE'] === '1';
 
-/** §15.1: batch sizes, seeds, and repetition schedule, fixed before any measurement */
+/** Batch sizes, seeds, and repetition schedule, fixed before any measurement */
 const BATCH_SIZES: readonly number[] = SMOKE ? [1, 256] : [1, 16, 256, 4096, 65536];
 const REQUEST_SEED = 565;
 /** Seed of the measurement-order rotation; the seed of one (workload, batch size) is ORDER_SEED + 100003 · workload + size */
@@ -93,7 +93,7 @@ async function measure(plan: { warmup: number; reps: number }, once: () => Promi
   return out;
 }
 
-// ---- Device: the P3 hardware filter and limit check, plus the timestamp-query feature ----
+// ---- Device: the hardware filter and limit check, plus the timestamp-query feature ----
 
 interface BenchDevice {
   readonly gpu: GPU;
@@ -229,7 +229,7 @@ class InstrumentedDispatch {
   }
 }
 
-// ---- Workloads: §10's 800-simulation snapshots ----
+// ---- Workloads: 800-simulation snapshots ----
 
 interface Workload {
   readonly name: string;
@@ -254,7 +254,7 @@ async function buildWorkloads(): Promise<Workload[]> {
     const tree = serializeTree(view);
     const expanded: number[] = [];
     for (let i = 0; i < tree.nodeCount; i++) if (readNodeField(tree, i, NODE.kind) === NODE_KIND_EXPANDED) expanded.push(i);
-    // §10 calls for 800-node snapshots; a tree that collapsed onto terminal children would make every request hit a handful of nodes
+    // The benchmark uses 800-node snapshots; a tree that collapsed onto terminal children would make every request hit a handful of nodes
     if (expanded.length < 700) throw new Error(`${name}: only ${expanded.length} expanded nodes of ${tree.nodeCount}; the workload is degenerate`);
     out.push({ name, view, tree, expanded });
   }
@@ -442,7 +442,7 @@ describe(`P5 selection benchmark on ${ADAPTER ?? '(no adapter set)'}`, () => {
               const measured = i >= plan.warmup;
               for (const method of orders[i]!) {
                 if (method === 'cpuReference') {
-                  // Stage 1 selectPuctAction per request, validation included
+                  // selectPuctAction per request, validation included
                   const t0 = now();
                   for (let r = 0; r < size; r++) cpuPicks[r] = selectPuctAction(requestEdges[r]!, OPTIONS).index;
                   const t = now() - t0;
@@ -469,8 +469,8 @@ describe(`P5 selection benchmark on ${ADAPTER ?? '(no adapter set)'}`, () => {
               }
             }
 
-            // Correctness of what was timed: the lean pick equals Stage 1's on every request,
-            // both GPU paths agree bit for bit, and every GPU result is classified by the P4 rule
+            // Correctness of what was timed: the lean pick equals selectPuctAction's on every request,
+            // both GPU paths agree bit for bit, and every GPU result is classified by the equivalence rule
             let leanMismatch = -1;
             for (let r = 0; r < size && leanMismatch < 0; r++) if (leanPicks[r] !== cpuPicks[r]) leanMismatch = r;
             expect(leanMismatch, `${w.name}, batch ${size}: lean and Stage 1 picks differ at request ${leanMismatch}`).toBe(-1);

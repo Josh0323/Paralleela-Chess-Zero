@@ -1,17 +1,6 @@
-/**
- * Serial, chess-aware AlphaZero-style MCTS over the Stage 1 PUCT mathematics
- *
- * The tree follows AGZ Methods › Search Algorithm: select to a leaf, expand and evaluate it, back up the value
- * All scoring, tie-breaking, sign handling, and N + 1 arithmetic is delegated to selectPuctAction and backupPath
- * The root is evaluated when the search is created and is not counted as a simulation, so Σ N(root,·) = simulations
- *
- * Each simulation has four phases, and only the last one writes to the tree
- * 1. A synchronous descent that reads the tree
- * 2. At most one awaited evaluator call, which builds a detached leaf
- * 3. A synchronous preparation of every new value, including the frozen trace, which may throw
- * 4. A synchronous commit of plain assignments, which cannot throw
- * A simulation that fails in phases 1–3 therefore leaves the tree exactly as it was
- */
+// One simulation: a read-only descent, at most one evaluator call that builds a detached leaf, then every new value is
+// computed before a commit of plain assignments, so a simulation that fails at any point leaves the tree unchanged
+// The root is evaluated at creation and is not a simulation, so Σ N(root,·) = simulations
 
 import type { MoveId } from '../chess/move.js';
 import { ChessState, type GameStatus } from '../chess/state.js';
@@ -41,24 +30,17 @@ import {
 } from './report.js';
 
 export interface MctsOptions {
-  /** Passed unchanged to Stage 1 selectPuctAction; no default is provided */
   readonly puct: PuctOptions;
 }
 
 export interface SimulationTrace {
-  /** Actions from the root to the leaf */
   readonly path: readonly MoveId[];
-  /** 'expanded' for a newly evaluated node, 'terminal-new' or 'terminal-revisit' for a terminal leaf */
   readonly kind: 'expanded' | 'terminal-new' | 'terminal-revisit';
-  /** The backed-up leaf value, for the player to move at the leaf */
+  /** For the player to move at the leaf */
   readonly leafValue: PerspectiveValue;
 }
 
-/**
- * A frozen copy of a search's tree for the invariant checker; not exported from the package
- *
- * The copy shares no mutable object with the live tree, so a holder of it cannot change the search
- */
+// A frozen copy of the tree for the invariant checker, so the checker cannot change the search
 export interface TreeAccess {
   readonly root: ReadonlySearchNode;
   readonly simulations: number;
@@ -71,7 +53,6 @@ export class SerialMcts {
     readTree = (search) => Object.freeze({ root: frozenCopy(search.#root), simulations: search.#simulations });
   }
 
-  /** The state the search was created from, unchanged by the search */
   readonly rootState: ChessState;
   readonly #root: SearchNode;
   readonly #evaluator: Evaluator;
@@ -86,17 +67,7 @@ export class SerialMcts {
     this.#options = options;
   }
 
-  /**
-   * Creates a search and evaluates its root, calling the evaluator exactly once unless the root is terminal
-   *
-   * Callers who know the game history should pass ChessState.fromSnapshot(...) rather than fromFen
-   * A state built from a FEN has no earlier positions, so repetitions before the root cannot be counted
-   * A terminal root is allowed; it reports its exact value, and simulations and move choices reject with 'terminal-root'
-   *
-   * @throws MctsError with code 'invalid-options' for a root that is not a ChessState, an evaluator without evaluate, or malformed options
-   * @throws SearchError with code 'invalid-exploration', 'invalid-number', or 'invalid-value' for malformed PUCT options
-   * @throws any root evaluation error, in which case no search exists
-   */
+  // Pass ChessState.fromSnapshot(...) when the game history is known: a FEN start cannot count earlier repetitions
   static async create(root: ChessState, evaluator: Evaluator, options: MctsOptions): Promise<SerialMcts> {
     if (!(root instanceof ChessState)) {
       throw new MctsError('invalid-options', 'The search root must be a ChessState');
@@ -117,7 +88,6 @@ export class SerialMcts {
     return new SerialMcts(node, evaluator, frozen);
   }
 
-  /** Number of committed simulations, equal to Σ N(root,·) for a nonterminal root */
   get simulations(): number {
     return this.#simulations;
   }
@@ -131,21 +101,11 @@ export class SerialMcts {
     return this.#root.kind === 'expanded' ? this.#root.value : this.#root.terminal;
   }
 
-  /** The evaluator's WDL at the root, or null for a terminal root, which is never evaluated */
+  /** null for a terminal root, which is never evaluated */
   rootWdl(): Wdl | null {
     return this.#root.kind === 'expanded' ? this.#root.wdl : null;
   }
 
-  /**
-   * Runs one simulation: select to a leaf, expand and evaluate a new leaf or reuse a terminal value, then back up
-   *
-   * The returned trace is built and frozen before the tree is written
-   * Read-only members stay usable while a simulation is pending and see the tree as it was before it
-   *
-   * @throws MctsError with code 'reentrant-call' while another simulation is pending, including from inside evaluate
-   * @throws MctsError with code 'terminal-root' for a finished game
-   * @throws any selection, evaluation, or backup error, in which case the tree and the simulation count are unchanged
-   */
   async runSimulation(): Promise<SimulationTrace> {
     if (this.#pending) {
       throw new MctsError('reentrant-call', 'A simulation is already pending on this search');
@@ -156,7 +116,7 @@ export class SerialMcts {
     }
     this.#pending = true;
     try {
-      // Phase 1: descend, reading the tree and writing nothing
+      // Descend, reading the tree and writing nothing
       const nodes: ExpandedNode[] = [];
       const indices: number[] = [];
       let node: ExpandedNode = root;
@@ -185,7 +145,7 @@ export class SerialMcts {
         node = child;
       }
 
-      // Phase 2: build the new leaf without attaching it
+      // Build the new leaf without attaching it
       let newLeaf: SearchNode | null = null;
       let leafValue: PerspectiveValue;
       let kind: SimulationTrace['kind'];
@@ -198,9 +158,8 @@ export class SerialMcts {
         kind = 'terminal-revisit';
       }
 
-      // Phase 3: compute every new value, still writing nothing
+      // Compute every new value, still writing nothing
       const targets = nodes.map((parent, t) => parent.edges[indices[t]!]!);
-      // Stage 1 computes the new statistics, including signs and N + 1, and checks that players alternate
       const updated = backupPath(
         targets.map((edge, t) => ({ stats: edge.stats, player: nodes[t]!.state.sideToMove })),
         leafValue,
@@ -215,7 +174,6 @@ export class SerialMcts {
       });
       const leafEdge = newLeaf === null ? null : targets[targets.length - 1]!;
 
-      // Phase 4: commit
       this.#commit(targets, updated, leafEdge, newLeaf);
       return trace;
     } finally {
@@ -223,15 +181,7 @@ export class SerialMcts {
     }
   }
 
-  /**
-   * Runs count simulations in sequence
-   *
-   * Each simulation is atomic, but the batch is not: if simulation j fails, simulations 1..j−1 stay committed
-   *
-   * @throws MctsError with code 'reentrant-call' while a simulation is pending
-   * @throws MctsError with code 'invalid-budget' unless count is a nonnegative safe integer
-   * @throws any runSimulation error
-   */
+  // Each simulation is atomic, but the run is not: if simulation j fails, the ones before it stay committed
   async runSimulations(count: number): Promise<void> {
     if (this.#pending) {
       throw new MctsError('reentrant-call', 'A simulation is already pending on this search');
@@ -248,7 +198,7 @@ export class SerialMcts {
     return rootEdgeStatistics(this.#root);
   }
 
-  /** Root visit counts divided by their sum, over every legal root move; this is π at τ = 1 */
+  /** Root visit counts divided by their sum, over every legal root move (π at τ = 1) */
   visitDistribution(): ReadonlyMap<MoveId, number> {
     return rootVisitDistribution(this.#root, this.#simulations);
   }
@@ -258,7 +208,7 @@ export class SerialMcts {
     return greedyRootAction(this.#root, this.#simulations);
   }
 
-  /** Deep-frozen plain-data copy of the whole tree, for tests and diagnostics */
+  /** Plain-data copy of the whole tree */
   describe(): TreeView {
     return describeNode(this.#root);
   }
@@ -267,12 +217,10 @@ export class SerialMcts {
   #commit(targets: readonly TreeEdge[], updated: readonly EdgeStats[], leafEdge: TreeEdge | null, newLeaf: SearchNode | null): void {
     for (let t = 0; t < targets.length; t++) targets[t]!.stats = updated[t]!;
     if (leafEdge !== null) leafEdge.child = newLeaf;
-    // A simulation counter, not a visit count; it is bounded by Σ N(root,·)
     this.#simulations = this.#simulations + 1;
   }
 }
 
-/** A frozen copy of the tree behind a search, for assertTreeInvariants; not exported from the package */
 export function treeAccess(search: SerialMcts): TreeAccess {
   return readTree(search);
 }

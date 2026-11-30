@@ -1,7 +1,7 @@
 /**
  * PUCT scoring and selection
  *
- * score(s,a) = Q(s,a) + C · P(s,a) · √n / (1 + N(s,a)), with n = Σ_b N(s,b) (AGZ preprint p. 26)
+ * score(s,a) = Q(s,a) + C · P(s,a) · √n / (1 + N(s,a)), with n = Σ_b N(s,b)
  * Every expected number is derived in the comment above its test, using √2 = 1.4142135623730951, √3 = 1.7320508075688772, and √5 = 2.23606797749979
  * The derivations were cross-checked in Python, never by calling the function under test
  */

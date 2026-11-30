@@ -1,5 +1,5 @@
 /**
- * G8 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.3): status codes 1–5, with valid neighbours unaffected
+ * G8: status codes 1–5, with valid neighbours unaffected
  *
  * Codes 1 and 2 come from real requests (indices past the snapshot, terminal nodes of the F2 and F4 trees)
  * Codes 3–5 are unreachable through the serializer, so raw test snapshots patch serialized bytes:
@@ -10,7 +10,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { ChessState, UniformEvaluator, type PuctOptions } from '../../src/index.js';
+import { ChessState, type PuctOptions } from '../../src/index.js';
+import { UniformEvaluator } from '../helpers/uniform-evaluator.js';
 import { NODE, NODE_KIND_TERMINAL, NONE } from '../../src/gpu/layout.js';
 import { SELECT_STATUS } from '../../src/gpu/select.wgsl.js';
 import { readNodeField, serializeTree, type IndexedTree } from '../../src/gpu/snapshot.js';

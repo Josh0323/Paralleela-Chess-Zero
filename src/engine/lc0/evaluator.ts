@@ -1,10 +1,5 @@
-/**
- * Evaluator for lc0 networks: encodes positions, runs the network once per batch and turns logits into priors
- *
- * The network scores all 1858 policy entries; priors come from a softmax over the legal moves' logits only,
- * which is the mask-and-renormalize step of AZ17 Methods › Representation and of lc0's search
- * The softmax is exact float64 rather than lc0's FastExp approximation, so priors differ from lc0's printed P by up to ~0.07 points
- */
+// One network call per batch; priors are a softmax over the legal moves' logits only
+// The softmax is exact float64, not lc0's FastExp approximation, so priors differ from lc0's printed P by up to ~0.07 points
 
 import type { MoveId } from '../../chess/move.js';
 import type { ChessState } from '../../chess/state.js';
@@ -25,13 +20,7 @@ export class Lc0Evaluator implements Evaluator {
     this.#options = options;
   }
 
-  /**
-   * Evaluates all states with a single network call
-   *
-   * A state without legal moves still gets the network's WDL, with an empty prior map
-   *
-   * @throws Lc0Error with code 'invalid-history', 'unmapped-move' or 'invalid-network-output'
-   */
+  // A state without legal moves still gets the network's WDL, with an empty prior map
   async evaluate(states: readonly ChessState[]): Promise<readonly Evaluation[]> {
     if (states.length === 0) return [];
     const planes = new Float32Array(states.length * LC0_INPUT_SIZE);

@@ -1,9 +1,9 @@
 /**
- * G3 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.3): unvisitedValue ∈ {−1, −0.5, 0, 0.1, 0.5, 1}
+ * G3: unvisitedValue ∈ {−1, −0.5, 0, 0.1, 0.5, 1}
  *
  * The synthetic node is built so that the decision depends on unvisitedValue: with c_puct = 1 and n = 2,
  * the visited edge scores 0.1 + 0.5·√2/3 ≈ 0.336 and the unvisited ones v + 0.3·√2 ≈ v + 0.424 and v + 0.2·√2 ≈ v + 0.283
- * Real search trees are also queried with each value; as curated fixtures (§7.4) every selection must be EXACT. Negative control: M2 (unvisited q = 0) must produce at least one FAIL
+ * Real search trees are also queried with each value; as curated fixtures every selection must be EXACT. Negative control: M2 (unvisited q = 0) must produce at least one FAIL
  */
 
 import { afterAll, describe, expect, it } from 'vitest';

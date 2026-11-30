@@ -1,5 +1,5 @@
 /**
- * G5 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.3): every expanded node of real SerialMcts trees, under three option sets
+ * G5: every expanded node of real SerialMcts trees, under three option sets
  *
  * Trees: F1–F6 at budgets 1, 10, 100, 800, and 50 seeded random positions (test/gpu/trees.ts)
  * Rule: every unambiguous case EXACT, every near-tie inside A with its reason, zero FAIL; near-tie counts are reported, with no ceiling

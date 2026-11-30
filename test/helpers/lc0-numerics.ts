@@ -20,11 +20,11 @@ function fastExp2(a: number): number {
   return f32[0]!;
 }
 
-export function fastExp(a: number): number {
+function fastExp(a: number): number {
   return fastExp2(Math.fround(1.44269504 * a));
 }
 
-export function packP(p: number): number {
+function packP(p: number): number {
   f32[0] = p;
   const t = i32[0]! + ((1 << 11) - (3 << 28));
   const packed = t < 0 ? 0 : (t >>> 12) & 0xffff;

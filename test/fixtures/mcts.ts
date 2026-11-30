@@ -1,7 +1,7 @@
 /**
- * Positions and evaluator scripts for the Stage 2A fixtures F1–F8 (docs/STAGE2A_MCTS_SPEC.md §13)
+ * Positions and evaluator scripts for the MCTS fixtures F1–F8
  *
- * The chess facts were confirmed against the Stage 0 adapter, and every expected number was hand-derived in the specification
+ * The chess facts were confirmed against ChessState, and every expected number was derived by hand
  * Values are dyadic rationals, so expected W values are exact and are compared with toBe
  */
 

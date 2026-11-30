@@ -4,13 +4,13 @@
  * Invariant checked: status() reports a game end exactly when chess.js isGameOver() does, with explicit reasons
  * chess.js ends the game on threefold repetition and the fifty-move rule without any claim
  * Under FIDE (2023) Articles 9.2 and 9.3 those are draws only upon a correct claim
- * These tests pin the chess.js semantics so that the Stage 2 terminal policy can be chosen deliberately
+ * These tests pin the chess.js semantics so that the search's terminal policy can be chosen deliberately
  */
 
 import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
 
-import { ChessState, DRAW_REASON_FIDE } from '../../src/index.js';
+import { ChessState } from '../../src/index.js';
 import { playAll } from '../helpers/assertions.js';
 
 describe('checkmate', () => {
@@ -61,7 +61,6 @@ describe('fifty-move rule as modeled by chess.js', () => {
     const state = ChessState.fromFen('4k3/8/8/8/8/8/8/R3K3 w - - 99 80').play('a1a2');
     expect(state.fen()).toBe('4k3/8/8/8/8/8/R7/4K3 b - - 100 80');
     expect(state.status()).toEqual({ kind: 'draw', reasons: ['fifty-move-rule'] });
-    expect(DRAW_REASON_FIDE['fifty-move-rule']).toEqual({ article: '9.3', adjudication: 'claim' });
   });
 
   it('is reset by a pawn move on the hundredth half-move', () => {
@@ -99,7 +98,6 @@ describe('threefold repetition', () => {
     const third = playAll(second, knightShuffle);
     expect(third.fen()).toBe(ChessState.initial().fen().replace(' 0 1', ' 8 5'));
     expect(third.status()).toEqual({ kind: 'draw', reasons: ['threefold-repetition'] });
-    expect(DRAW_REASON_FIDE['threefold-repetition']).toEqual({ article: '9.2', adjudication: 'claim' });
   });
 
   it('counts a position reached by a different move order as the same position', () => {

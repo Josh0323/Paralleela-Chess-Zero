@@ -1,11 +1,6 @@
-/**
- * CPU-generated lookup tables for the exploration coefficient and the square root (docs/MILESTONE2_GPU_SELECTION_SPEC.md §3.5)
- *
- * C[n] = fround(explorationCoefficient(schedule, n)) reuses the Stage 1 function, so both schedules are exactly the CPU's,
- * including the log1p path and its overflow branch; the GPU never reimplements a schedule
- * S[n] = fround(Math.sqrt(n)) gives S[0] = 0 exactly, so a node with no visits gets an exploration bonus of exactly 0, as on the CPU
- * WGSL's own sqrt and log are not correctly rounded, which is why the GPU reads these values instead of computing them
- */
+// Lookup tables C[n] = fround(explorationCoefficient(schedule, n)) and S[n] = fround(√n), built on the CPU because WGSL's
+// sqrt and log are not correctly rounded; reusing explorationCoefficient means the GPU never reimplements a schedule
+// S[0] = 0 exactly, so a node with no visits gets an exploration bonus of exactly 0, as on the CPU
 
 import { assertUnitValue } from '../search/errors.js';
 import { assertExplorationSchedule, explorationCoefficient } from '../search/exploration.js';
@@ -24,14 +19,7 @@ export interface SelectionTables {
   readonly options: PuctOptions;
 }
 
-/**
- * Builds the tables for parent visit counts n = 0..length−1
- *
- * @param length - L, normally IndexedTree.maxVisitSum + 1
- * @throws GpuSelectionError with code 'invalid-options' for malformed options (the Stage 1 error is the cause) or a non-integer length
- * @throws GpuSelectionError with code 'bound-exceeded' for a length above 2^20
- * @throws GpuSelectionError with code 'table-underflow' when some C32[n] < 2^-100, or 'table-overflow' when some C32[n] · S32[n] ≥ 2^120
- */
+// Covers parent visit counts n = 0..length−1; length is normally IndexedTree.maxVisitSum + 1
 export function buildSelectionTables(options: PuctOptions, length: number): SelectionTables {
   let frozen: PuctOptions;
   try {
