@@ -4,6 +4,8 @@ Stage 0 of the CPU PUCT baseline. This document describes `src/chess/`, the rule
 
 Library: **chess.js 1.4.0** (BSD-2-Clause), pinned exactly in `package.json` and `package-lock.json`. Every chess.js behavior cited below was confirmed by reading the installed `node_modules/chess.js/dist/esm/chess.js`; line numbers refer to that file.
 
+Since milestone 3 the rules run on our own mailbox move generator (`src/chess/mailbox/`), which reproduces these chess.js semantics exactly. chess.js still validates and normalizes FENs and writes SAN, and the tests compare the generator against it. The chess.js line numbers below therefore still specify the behavior.
+
 ## 1. State representation
 
 A `ChessState` is the pair **(startFen, history)**:
@@ -13,9 +15,9 @@ A `ChessState` is the pair **(startFen, history)**:
 | `startFen` | Canonical six-field FEN that the history starts from |
 | `history()` | Frozen list of `MoveId`s played since `startFen` |
 
-Each state holds, in ECMAScript `#private` fields, a chess.js instance for its current position and an immutable record of that position (FEN, chess.js hash, halfmove clock) linked to its parent's record. History is read from that chain, so ancestors are shared rather than copied.
+Each state holds, in ECMAScript `#private` fields, an immutable record of its position (mailbox board, side to move, castling rights, en passant square, move counters and a 64-bit Zobrist hash) linked to its parent's record. History is read from that chain, so ancestors are shared rather than copied.
 
-**Why history and not just FEN.** FEN records placement, side to move, castling rights, the en passant target and the two move counters. It does not record which earlier positions occurred, and threefold repetition depends on exactly that. chess.js tracks repetitions in a per-instance map (`_positionCount`). `load()` clears that map through `clear()` (line 1827) and seeds it with only the loaded position (line 1885). Copying a state by FEN would therefore silently reset repetition counts. A search would then fail to see forced draws by repetition, or score them as wins. `play()` does load the parent's FEN into a fresh instance, so `status()` counts repetitions itself: it compares chess.js's `hash()` of the current position with the records back to the last capture or pawn move, since no earlier position can recur.
+**Why history and not just FEN.** FEN records placement, side to move, castling rights, the en passant target and the two move counters. It does not record which earlier positions occurred, and threefold repetition depends on exactly that. chess.js tracks repetitions in a per-instance map (`_positionCount`). `load()` clears that map through `clear()` (line 1827) and seeds it with only the loaded position (line 1885). Copying a state by FEN would therefore silently reset repetition counts. A search would then fail to see forced draws by repetition, or score them as wins. `status()` counts repetitions from the record chain: it compares the current position's hash with the records back to the last capture or pawn move, since no earlier position can recur. The hash includes the en passant square exactly when chess.js's does, so positions repeat exactly when they would in chess.js.
 
 ## 2. Public API
 
@@ -76,7 +78,7 @@ chess.js types are not re-exported.
 - `k` or `p` promotions;
 - a promotion suffix on a move whose destination is not rank 1 or 8.
 
-The last rule matters because chess.js's object matcher **ignores** a `promotion` field on a non-promotion move (lines 2516–2518). Left alone, it would accept `a7a8q` for a rook. `play()` therefore checks the exact identifier against the legal set before calling chess.js. During replay, each move chess.js actually played (`Move.lan`) is also compared with the requested identifier.
+The last rule matters because chess.js's object matcher **ignores** a `promotion` field on a non-promotion move (lines 2516–2518). Left alone, it would accept `a7a8q` for a rook. `play()` therefore accepts only an identifier that is exactly in the legal set.
 
 **Mapping to a policy index (future, Neural Network Inference).** `MoveSpec { from, to, promotion? }` carries everything that common policy encodings need:
 - An 8×8×73 plane layout (AlphaZero 2017, Table S2: 56 queen-move, 8 knight-move and 9 underpromotion planes) derives the from-square, direction, distance and underpromotion piece from these fields.
@@ -91,7 +93,7 @@ Some encodings flip the board for Black, and that flip depends on `sideToMove`. 
 - `Object.freeze` turns accidental writes into `TypeError`s (ES modules are strict mode).
 - `#private` fields are unaffected by freezing, which is what allows lazy caching of `legalMoves()` and `status()`.
 
-**Cost.** `play()` loads one FEN and makes one move, so its cost does not grow with the game. `fromSnapshot` still replays every move once. `legalMoves()` builds chess.js's verbose `Move` (SAN plus two FENs) for every legal move, which is now most of the CPU cost of a search leaf (`npm run bench:leaf`). `test/chess/incremental-history.test.ts` checks the incremental path against a full replay on random games full of repetitions.
+**Cost.** `play()` copies a 64-byte board and makes one move, and legal moves are generated without SAN; chess.js writes SAN only when a move's `san` is read. A search leaf costs a few µs of rules work (`npm run bench:leaf`). `test/chess/mailbox.test.ts` checks the generator against CPW perft counts and against chess.js on random games, and `test/chess/incremental-history.test.ts` checks `ChessState` against a full chess.js replay on games full of repetitions.
 
 ## 5. FEN handling and its limits
 
@@ -118,7 +120,7 @@ Some encodings flip the board for Black, and that flip depends on `sideToMove`. 
 Two invariants are asserted and raise `invariant-violation` if broken:
 
 - `status().kind !== 'ongoing'` exactly when chess.js `isGameOver()` is true.
-- An `ongoing` position has at least one legal move. This is checked with chess.js `perft(1)`, which does not alter repetition counts because only the public `undo()` decrements them (line 2680).
+- An `ongoing` position has at least one legal move, because checkmate and stalemate are read from the same legal-move list the search expands.
 
 **Checkmate takes precedence.** A mate delivered on the 100th half-move is reported as checkmate, although chess.js `isDraw()` is also true there (test included). This is consistent with FIDE Art. 5.1.1 (checkmate "immediately ends the game") and with the checkmate-precedence clause of Art. 9.6.2.
 
@@ -144,7 +146,7 @@ Notes:
 
 - The chess.js hash covers piece placement, side to move, castling rights and the en passant square.
 - Castling-rights sensitivity matches FIDE Art. 9.2.3.2, and a test shows identical placement with different rights does not count as a repetition.
-- **Known limitation (untested).** After a double pawn push, chess.js puts the en passant square into the hash whenever an enemy pawn stands adjacent (lines 2643–2650), even if that capture is illegal (for example, the pawn is pinned). FIDE Art. 9.2.3 compares the *possible moves*, so it would treat such positions as identical to the same placement without an en passant square. chess.js can therefore **under-count** repetitions in this rare case, which delays the draw and never invents one.
+- **Known limitation (pinned by a test).** After a double pawn push, chess.js puts the en passant square into the hash whenever an enemy pawn stands adjacent (lines 2643–2650), even if that capture is illegal (for example, the pawn is pinned). FIDE Art. 9.2.3 compares the *possible moves*, so it would treat such positions as identical to the same placement without an en passant square. chess.js can therefore **under-count** repetitions in this rare case, which delays the draw and never invents one.
 
 ## 7. Decisions affecting later search correctness
 
