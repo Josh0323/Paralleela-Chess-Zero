@@ -17,10 +17,22 @@ import { RULES_BINDINGS, RULES_WGSL, RULES_WORKGROUP_SIZE } from './rules.wgsl.j
 const MAX_WORKGROUPS = 65535;
 export const STORAGE_USAGE = BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_SRC | BUFFER_USAGE.COPY_DST;
 
-interface Pipelines {
-  readonly legal: GpuComputePipelineLike;
-  readonly expand: GpuComputePipelineLike;
-  readonly make: GpuComputePipelineLike;
+type Pipelines = Readonly<Record<'legal_moves' | 'expand_all' | 'make_moves' | 'game_status', GpuComputePipelineLike>>;
+
+// Compiles code once and creates one pipeline per entry point
+export async function compileKernels<E extends string>(device: GpuDeviceLike, code: string, label: string, entryPoints: readonly E[]): Promise<Record<E, GpuComputePipelineLike>> {
+  const module = await withErrorScopes(device, `${label} shader compilation`, () => device.createShaderModule({ code, label }));
+  const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
+  if (errors.length > 0) {
+    throw new GpuSelectionError('webgpu-error', `${label} failed to compile: ${errors.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; ')}`);
+  }
+  const pipelines = {} as Record<E, GpuComputePipelineLike>;
+  for (const entryPoint of entryPoints) {
+    pipelines[entryPoint] = await withErrorScopes(device, `pipeline ${entryPoint}`, () =>
+      device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint }, label: `${label}-${entryPoint}` }),
+    );
+  }
+  return pipelines;
 }
 
 export class GpuChessRules {
@@ -34,20 +46,7 @@ export class GpuChessRules {
 
   // The device stays owned by the caller
   static async create(device: GpuDeviceLike): Promise<GpuChessRules> {
-    const module = await withErrorScopes(device, 'chess shader compilation', () => device.createShaderModule({ code: RULES_WGSL, label: 'pcz-chess-rules' }));
-    const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
-    if (errors.length > 0) {
-      throw new GpuSelectionError('webgpu-error', `Chess kernels failed to compile: ${errors.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; ')}`);
-    }
-    const pipeline = (entryPoint: string): Promise<GpuComputePipelineLike> =>
-      withErrorScopes(device, `pipeline ${entryPoint}`, () =>
-        device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint }, label: `pcz-chess-${entryPoint}` }),
-      );
-    return new GpuChessRules(device, {
-      legal: await pipeline('legal_moves'),
-      expand: await pipeline('expand_all'),
-      make: await pipeline('make_moves'),
-    });
+    return new GpuChessRules(device, await compileKernels(device, RULES_WGSL, 'pcz-chess', ['legal_moves', 'expand_all', 'make_moves', 'game_status']));
   }
 
   createBuffer(bytes: number, label: string, usage = STORAGE_USAGE): GpuBufferLike {
@@ -84,7 +83,7 @@ export class GpuChessRules {
 
   /** Writes [count, flags, keys…] per position at stride words; keys are written only when stride is MOVE_LIST_WORDS */
   async legalMoves(positions: GpuBufferLike, count: number, moves: GpuBufferLike, stride: number = MOVE_LIST_WORDS): Promise<void> {
-    await this.#dispatch(this.#pipelines.legal, count, [count, stride === MOVE_LIST_WORDS ? 1 : 0, stride, 0], [
+    await this.dispatch(this.#pipelines.legal_moves, count, [count, stride === MOVE_LIST_WORDS ? 1 : 0, stride, 0], [
       [RULES_BINDINGS.positions, positions],
       [RULES_BINDINGS.moves, moves],
     ]);
@@ -92,7 +91,7 @@ export class GpuChessRules {
 
   /** Writes every legal child of position p at offsets[p] onward, from move lists written with keys */
   async expandAll(positions: GpuBufferLike, count: number, moves: GpuBufferLike, offsets: GpuBufferLike, children: GpuBufferLike): Promise<void> {
-    await this.#dispatch(this.#pipelines.expand, count, [count, 1, MOVE_LIST_WORDS, 0], [
+    await this.dispatch(this.#pipelines.expand_all, count, [count, 1, MOVE_LIST_WORDS, 0], [
       [RULES_BINDINGS.positions, positions],
       [RULES_BINDINGS.moves, moves],
       [RULES_BINDINGS.offsets, offsets],
@@ -102,10 +101,19 @@ export class GpuChessRules {
 
   /** requests holds (parent index, move key) pairs; child i is written at i · POSITION_WORDS with its parent recorded */
   async makeMoves(positions: GpuBufferLike, requests: GpuBufferLike, count: number, children: GpuBufferLike): Promise<void> {
-    await this.#dispatch(this.#pipelines.make, count, [count, 0, 0, 0], [
+    await this.dispatch(this.#pipelines.make_moves, count, [count, 0, 0, 0], [
       [RULES_BINDINGS.positions, positions],
       [RULES_BINDINGS.requests, requests],
       [RULES_BINDINGS.children, children],
+    ]);
+  }
+
+  /** One status word per position (see STATUS), from move lists of the same positions; parent links index positions */
+  async gameStatus(positions: GpuBufferLike, count: number, moves: GpuBufferLike, statuses: GpuBufferLike): Promise<void> {
+    await this.dispatch(this.#pipelines.game_status, count, [count, 1, MOVE_LIST_WORDS, 0], [
+      [RULES_BINDINGS.positions, positions],
+      [RULES_BINDINGS.moves, moves],
+      [RULES_BINDINGS.statuses, statuses],
     ]);
   }
 
@@ -139,11 +147,12 @@ export class GpuChessRules {
     }
   }
 
-  async #dispatch(pipeline: GpuComputePipelineLike, count: number, params: readonly number[], bindings: readonly [number, GpuBufferLike][]): Promise<void> {
-    if (count === 0) return;
-    const workgroups = Math.ceil(count / RULES_WORKGROUP_SIZE);
+  // params is the kernel's four-word uniform; invocations are rounded up to whole workgroups
+  async dispatch(pipeline: GpuComputePipelineLike, invocations: number, params: readonly number[], bindings: readonly [number, GpuBufferLike][]): Promise<void> {
+    if (invocations === 0) return;
+    const workgroups = Math.ceil(invocations / RULES_WORKGROUP_SIZE);
     if (workgroups > MAX_WORKGROUPS) {
-      throw new GpuSelectionError('device-limits', `${count} positions need ${workgroups} workgroups, above the ${MAX_WORKGROUPS} one dispatch allows`);
+      throw new GpuSelectionError('device-limits', `${invocations} invocations need ${workgroups} workgroups, above the ${MAX_WORKGROUPS} one dispatch allows`);
     }
     const paramBuffer = this.createBuffer(16, 'pcz-chess-params', BUFFER_USAGE.UNIFORM | BUFFER_USAGE.COPY_DST);
     this.device.queue.writeBuffer(paramBuffer, 0, new Uint8Array(Uint32Array.from(params).buffer));

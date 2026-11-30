@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { legalMoveKeys, makeMove } from '../../src/chess/mailbox/movegen.js';
 import { positionFromFen } from '../../src/chess/mailbox/position.js';
 import { POSITION_WORDS, packPosition, unpackPosition } from '../../src/gpu/chess/layout.js';
+import { LC0_WGSL } from '../../src/gpu/chess/lc0.wgsl.js';
 import { RULES_WGSL } from '../../src/gpu/chess/rules.wgsl.js';
 import { createRng } from '../../src/index.js';
 import { PERFT_POSITIONS } from '../fixtures/perft-positions.js';
@@ -27,7 +28,7 @@ describe('GPU position layout', () => {
 
 describe('rules kernel source', () => {
   // These constructs were miscompiled on Apple GPUs, see rules.wgsl.ts
-  it('has no break, continue or switch', () => {
-    expect(RULES_WGSL.replace(/\/\/.*$/gm, '')).not.toMatch(/\b(break|continue|switch)\b/);
+  it.each([['rules', RULES_WGSL], ['lc0', LC0_WGSL]])('%s kernels have no break, continue or switch', (_name, source) => {
+    expect(source.replace(/\/\/.*$/gm, '')).not.toMatch(/\b(break|continue|switch)\b/);
   });
 });

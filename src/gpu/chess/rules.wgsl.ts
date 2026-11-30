@@ -12,7 +12,10 @@ const KNIGHT_STEPS = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2,
 const KING_STEPS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
 
 const pack = (values: readonly number[], bits: number): number => values.reduce((packed, value, i) => packed + value * 2 ** (bits * i), 0);
-export const RULES_BINDINGS = Object.freeze({ positions: 0, moves: 1, params: 2, offsets: 3, children: 4, requests: 5 });
+export const RULES_BINDINGS = Object.freeze({ positions: 0, moves: 1, params: 2, offsets: 3, children: 4, requests: 5, statuses: 6 });
+
+// Status word: bits 0–1 kind; for a draw, the reasons in the bits above
+export const STATUS = Object.freeze({ ongoing: 0, checkmate: 1, draw: 2, stalemate: 4, insufficientMaterial: 8, threefold: 16, fiftyMove: 32 });
 
 export const RULES_WGSL = /* wgsl */ `
 const PAWN: u32 = 1u;
@@ -50,6 +53,7 @@ struct Params {
 @group(0) @binding(3) var<storage, read> offsets: array<u32>;
 @group(0) @binding(4) var<storage, read_write> children: array<u32>;
 @group(0) @binding(5) var<storage, read> requests: array<u32>;
+@group(0) @binding(6) var<storage, read_write> statuses: array<u32>;
 
 // The loaded position: its board stays in positions[], the rest is unpacked here
 var<private> pos_base: u32;
@@ -459,5 +463,59 @@ fn make_moves(@builtin(global_invocation_id) gid: vec3<u32>) {
   let parent = requests[2u * i];
   load_position(parent * RECORD);
   make_child(i * RECORD, parent, requests[2u * i + 1u]);
+}
+
+fn insufficient_material() -> bool {
+  var pieces = 0u;
+  var bishops = 0u;
+  var knights = 0u;
+  var light = 0u;
+  for (var sq = 0; sq < 64; sq++) {
+    let p = board_at(sq);
+    if (p != 0u) {
+      pieces++;
+      if ((p & 7u) == KNIGHT) { knights++; }
+      if ((p & 7u) == BISHOP) {
+        bishops++;
+        light += u32(((sq & 7) + (sq >> 3u)) & 1);
+      }
+    }
+  }
+  return pieces == 2u || (pieces == 3u && (bishops == 1u || knights == 1u)) || (pieces == bishops + 2u && (light == 0u || light == bishops));
+}
+
+// Compares hashes back to the last capture or pawn move through parent links, as isThreefold() does with records
+fn threefold(p: u32) -> bool {
+  let lo = positions[p * RECORD + 10u];
+  let hi = positions[p * RECORD + 11u];
+  var count = 1u;
+  var earlier = positions[p * RECORD + 12u];
+  for (var back = 1u; back <= halfmoves && earlier != NONE; back++) {
+    if (positions[earlier * RECORD + 10u] == lo && positions[earlier * RECORD + 11u] == hi) { count++; }
+    earlier = positions[earlier * RECORD + 12u];
+  }
+  return count >= 3u;
+}
+
+// Needs the move lists legal_moves wrote for the same positions; parent links must index this positions buffer
+@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+fn game_status(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let p = gid.x;
+  if (p >= params.count) { return; }
+  load_position(p * RECORD);
+  let legal = moves[p * params.stride];
+  let check = (moves[p * params.stride + 1u] & 1u) != 0u;
+  var word = 0u;
+  if (legal == 0u && check) {
+    word = ${STATUS.checkmate}u;
+  } else {
+    var reasons = 0u;
+    if (legal == 0u) { reasons |= ${STATUS.stalemate}u; }
+    if (insufficient_material()) { reasons |= ${STATUS.insufficientMaterial}u; }
+    if (threefold(p)) { reasons |= ${STATUS.threefold}u; }
+    if (halfmoves >= 100u) { reasons |= ${STATUS.fiftyMove}u; }
+    word = select(0u, ${STATUS.draw}u | reasons, reasons != 0u);
+  }
+  statuses[p] = word;
 }
 `;
