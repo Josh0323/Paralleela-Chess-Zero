@@ -21,7 +21,8 @@
     "typecheck:app": "tsc -p app/tsconfig.json",
     "fetch-models": "node scripts/fetch-models.mjs",
     "probe:inference": "npm run build && node scripts/probe-inference.mjs",
-    "bench:inference": "npm run build && node scripts/bench-inference.mjs"
+    "bench:inference": "npm run build && node scripts/bench-inference.mjs",
+    "bench:leaf": "npm run build && node scripts/bench-leaf.mjs"
   },
   "dependencies": {
     "@lichess-org/chessground": "10.5.0",

@@ -6,7 +6,7 @@ import type { ChessState } from '../../chess/state.js';
 import type { Evaluation, Evaluator, Wdl } from '../contract.js';
 import { LC0_INPUT_SIZE, encodeClassical112 } from './encoding.js';
 import { Lc0Error } from './errors.js';
-import { positionFens } from './history.js';
+import { lc0HistoryFens } from './history.js';
 import type { Lc0Network } from './network.js';
 import { DEFAULT_LC0_OPTIONS, type Lc0ModelOptions } from './options.js';
 import { LC0_POLICY_SIZE, lc0PolicyIndex } from './policy.js';
@@ -24,7 +24,7 @@ export class Lc0Evaluator implements Evaluator {
   async evaluate(states: readonly ChessState[]): Promise<readonly Evaluation[]> {
     if (states.length === 0) return [];
     const planes = new Float32Array(states.length * LC0_INPUT_SIZE);
-    states.forEach((state, i) => encodeClassical112(positionFens(state), planes, i * LC0_INPUT_SIZE));
+    states.forEach((state, i) => encodeClassical112(lc0HistoryFens(state), planes, i * LC0_INPUT_SIZE));
 
     const output = await this.#network.run(planes, states.length);
     return states.map((state, i) => ({

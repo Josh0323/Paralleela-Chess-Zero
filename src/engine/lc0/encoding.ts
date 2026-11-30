@@ -15,7 +15,7 @@ const LC0_PLANE_SIZE = 64;
 /** Floats per position in the input tensor */
 export const LC0_INPUT_SIZE = LC0_INPUT_PLANES * LC0_PLANE_SIZE;
 
-const HISTORY_STEPS = 8;
+export const HISTORY_STEPS = 8;
 const PLANES_PER_STEP = 13;
 const AUX_BASE = HISTORY_STEPS * PLANES_PER_STEP;
 const PIECE_ORDER = 'pnbrqk';

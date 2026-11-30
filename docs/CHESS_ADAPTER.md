@@ -10,12 +10,12 @@ A `ChessState` is the pair **(startFen, history)**:
 
 | Field | Meaning |
 |---|---|
-| `startFen` | Canonical six-field FEN that the history is replayed from |
+| `startFen` | Canonical six-field FEN that the history starts from |
 | `history()` | Frozen list of `MoveId`s played since `startFen` |
 
-The current position is derived by replaying the history on a private chess.js instance, held in an ECMAScript `#private` field.
+Each state holds, in ECMAScript `#private` fields, a chess.js instance for its current position and an immutable record of that position (FEN, chess.js hash, halfmove clock) linked to its parent's record. History is read from that chain, so ancestors are shared rather than copied.
 
-**Why history and not just FEN.** FEN records placement, side to move, castling rights, the en passant target and the two move counters. It does not record which earlier positions occurred, and threefold repetition depends on exactly that. chess.js tracks repetitions in a per-instance map (`_positionCount`). `load()` clears that map through `clear()` (line 1827) and seeds it with only the loaded position (line 1885). Copying a state by FEN would therefore silently reset repetition counts. A search would then fail to see forced draws by repetition, or score them as wins.
+**Why history and not just FEN.** FEN records placement, side to move, castling rights, the en passant target and the two move counters. It does not record which earlier positions occurred, and threefold repetition depends on exactly that. chess.js tracks repetitions in a per-instance map (`_positionCount`). `load()` clears that map through `clear()` (line 1827) and seeds it with only the loaded position (line 1885). Copying a state by FEN would therefore silently reset repetition counts. A search would then fail to see forced draws by repetition, or score them as wins. `play()` does load the parent's FEN into a fresh instance, so `status()` counts repetitions itself: it compares chess.js's `hash()` of the current position with the records back to the last capture or pawn move, since no earlier position can recur.
 
 ## 2. Public API
 
@@ -86,14 +86,12 @@ Some encodings flip the board for Black, and that flip depends on `sideToMove`. 
 
 ## 4. Branch isolation
 
-- Each `ChessState` owns its own chess.js instance, and `play()` builds a new instance for the child by replaying `startFen` plus the history.
+- Each `ChessState` owns its own chess.js instance. `play()` builds the child's instance from the parent's FEN plus one move.
 - Parent and children never share a mutable object. Tests check that siblings, parents and cached legal-move lists are unaffected by exploring other branches.
 - `Object.freeze` turns accidental writes into `TypeError`s (ES modules are strict mode).
 - `#private` fields are unaffected by freezing, which is what allows lazy caching of `legalMoves()` and `status()`.
 
-**Cost.** chess.js 1.4.0 has no public clone, so `play()` is O(history length), and each replayed move also builds chess.js's verbose `Move` (SAN plus after-FEN). That is fine for a correctness baseline; the full test suite runs in about 40 s, mostly perft.
-
-Possible later optimization, for Stage 2 or later and not implemented: replay from the most recent irreversible move instead of `startFen`. Pawn moves and captures reset the halfmove clock, and no position before such a move can recur. Any such change must keep the repetition tests passing.
+**Cost.** `play()` loads one FEN and makes one move, so its cost does not grow with the game. `fromSnapshot` still replays every move once. `legalMoves()` builds chess.js's verbose `Move` (SAN plus two FENs) for every legal move, which is now most of the CPU cost of a search leaf (`npm run bench:leaf`). `test/chess/incremental-history.test.ts` checks the incremental path against a full replay on random games full of repetitions.
 
 ## 5. FEN handling and its limits
 
