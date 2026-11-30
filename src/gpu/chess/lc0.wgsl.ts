@@ -28,7 +28,7 @@ const POLICY: u32 = ${LC0_POLICY_SIZE}u;
 @group(0) @binding(8) var<storage, read> logits: array<f32>;
 @group(0) @binding(9) var<storage, read> policy_table: array<i32>;
 @group(0) @binding(10) var<storage, read_write> priors: array<f32>;
-@group(0) @binding(11) var<storage, read> targets: array<u32>;
+@group(0) @binding(11) var<storage, read_write> targets: array<u32>;
 
 fn parent_of(p: u32) -> u32 {
   return positions[p * RECORD + 12u];

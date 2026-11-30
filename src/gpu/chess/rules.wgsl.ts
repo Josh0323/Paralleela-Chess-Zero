@@ -413,6 +413,24 @@ fn make_child(out: u32, parent: u32, key: u32) {
   children[out + 15u] = 0u;
 }
 
+// Insertion sort of a move list's keys, so they come out in MoveId order
+fn sort_move_keys(out_base: u32, count: u32) {
+  for (var i = 1u; i < count; i++) {
+    let key = moves[out_base + 2u + i];
+    var j = i;
+    var shifting = true;
+    for (var steps = 0u; steps < i; steps++) {
+      if (shifting && moves[out_base + 1u + j] > key) {
+        moves[out_base + 2u + j] = moves[out_base + 1u + j];
+        j--;
+      } else {
+        shifting = false;
+      }
+    }
+    moves[out_base + 2u + j] = key;
+  }
+}
+
 @compute @workgroup_size(${RULES_WORKGROUP_SIZE})
 fn legal_moves(@builtin(global_invocation_id) gid: vec3<u32>) {
   let p = gid.x;
@@ -420,23 +438,7 @@ fn legal_moves(@builtin(global_invocation_id) gid: vec3<u32>) {
   load_position(p * RECORD);
   let out_base = p * params.stride;
   let generated = generate(out_base);
-  let count = min(generated.count, MAX_MOVES);
-  if (params.write_keys != 0u) {
-    for (var i = 1u; i < count; i++) {
-      let key = moves[out_base + 2u + i];
-      var j = i;
-      var shifting = true;
-      for (var steps = 0u; steps < i; steps++) {
-        if (shifting && moves[out_base + 1u + j] > key) {
-          moves[out_base + 2u + j] = moves[out_base + 1u + j];
-          j--;
-        } else {
-          shifting = false;
-        }
-      }
-      moves[out_base + 2u + j] = key;
-    }
-  }
+  if (params.write_keys != 0u) { sort_move_keys(out_base, min(generated.count, MAX_MOVES)); }
   let check = is_attacked(find_king(turn), turn ^ BLACK, NO_TRIAL);
   moves[out_base] = generated.count;
   moves[out_base + 1u] = select(0u, 1u, check) | select(0u, 2u, generated.ep_legal);
