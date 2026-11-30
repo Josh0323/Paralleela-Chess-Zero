@@ -36,7 +36,7 @@ export function drawArrows(board: Api, arrows: readonly { from: string; to: stri
   board.setAutoShapes(arrows.map(({ from, to, best }) => ({ orig: from as Key, dest: to as Key, brush: best ? 'green' : 'blue' })));
 }
 
-export function drawBoard(board: Api, position: ChessState, human: Color, canMove: boolean, orientation: Color): void {
+export function drawBoard(board: Api, position: ChessState, human: Color | 'both', canMove: boolean, orientation: Color): void {
   const last = position.history().at(-1);
   board.set({
     fen: position.fen(),
@@ -44,6 +44,6 @@ export function drawBoard(board: Api, position: ChessState, human: Color, canMov
     turnColor: cgColor(position.sideToMove),
     check: position.inCheck(),
     lastMove: last ? [last.slice(0, 2) as Key, last.slice(2, 4) as Key] : [],
-    movable: { color: cgColor(human), dests: canMove ? legalDests(position) : new Map() },
+    movable: { color: human === 'both' ? 'both' : cgColor(human), dests: canMove ? legalDests(position) : new Map() },
   });
 }

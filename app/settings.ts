@@ -1,7 +1,7 @@
 import type { Device, SearchMode } from './models';
 
-// 'engine' makes the engine play both sides, one move per click
-export type SideChoice = 'w' | 'b' | 'random' | 'engine';
+// 'engine' makes the engine play both sides, one move per click; 'analysis' lets the human move both sides while the engine evaluates
+export type SideChoice = 'w' | 'b' | 'random' | 'engine' | 'analysis';
 
 export interface GameSettings {
   readonly engineId: string;
@@ -12,7 +12,7 @@ export interface GameSettings {
 }
 
 export const NODES_MIN = 1;
-export const NODES_MAX = 800;
+export const NODES_MAX = 10_000;
 // An empty engineId means the first model in models.json
 export const DEFAULT_SETTINGS: GameSettings = { engineId: '', side: 'w', nodes: 100, device: 'cpu', search: 'tree' };
 
@@ -22,13 +22,16 @@ export function sanitizeSettings(value: unknown): GameSettings {
   if (typeof value !== 'object' || value === null) return DEFAULT_SETTINGS;
   const raw = value as Record<string, unknown>;
   const engineId = typeof raw['engineId'] === 'string' ? raw['engineId'] : DEFAULT_SETTINGS.engineId;
-  const side = raw['side'] === 'w' || raw['side'] === 'b' || raw['side'] === 'random' || raw['side'] === 'engine' ? raw['side'] : DEFAULT_SETTINGS.side;
+  const side = raw['side'] === 'w' || raw['side'] === 'b' || raw['side'] === 'random' || raw['side'] === 'engine' || raw['side'] === 'analysis' ? raw['side'] : DEFAULT_SETTINGS.side;
   const nodes =
     typeof raw['nodes'] === 'number' && Number.isFinite(raw['nodes'])
       ? Math.min(NODES_MAX, Math.max(NODES_MIN, Math.round(raw['nodes'])))
       : DEFAULT_SETTINGS.nodes;
   const device = raw['device'] === 'cpu' || raw['device'] === 'gpu' ? raw['device'] : DEFAULT_SETTINGS.device;
-  const search = raw['search'] === 'tree' || raw['search'] === 'batched' || raw['search'] === 'policy' ? raw['search'] : DEFAULT_SETTINGS.search;
+  const search =
+    raw['search'] === 'tree' || raw['search'] === 'batched' || raw['search'] === 'gpu-batched' || raw['search'] === 'pmcts' || raw['search'] === 'policy'
+      ? raw['search']
+      : DEFAULT_SETTINGS.search;
   return { engineId, side, nodes, device, search };
 }
 

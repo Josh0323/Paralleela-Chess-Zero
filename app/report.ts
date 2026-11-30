@@ -1,6 +1,6 @@
 import type { ChessState, Color, MoveId } from '../src/index.js';
 import type { Wdl } from '../src/engine/contract.js';
-import type { EngineReport, GameState } from './controller';
+import { currentAnalysis, type EngineReport, type GameState } from './controller';
 
 export interface WhiteWdl {
   readonly white: number;
@@ -47,10 +47,11 @@ export function nodesPerSecond(report: EngineReport): number | null {
   return report.timeMs > 0 ? report.nodes / (report.timeMs / 1000) : null;
 }
 
-// Arrows describe the engine's last decision, so they show only until the human replies
+// In analysis, arrows show the engine's view of the current position
+// Otherwise they describe the engine's last decision, so they show only until the human replies
 export function arrowMoves(state: GameState): { from: string; to: string; best: boolean }[] {
-  const search = state.lastSearch;
-  if (!search || state.position.ply !== search.root.ply + 1) return [];
+  const search = state.human === 'both' ? currentAnalysis(state) : state.lastSearch;
+  if (!search || (state.human !== 'both' && state.position.ply !== search.root.ply + 1)) return [];
   return topMoves(search.root, search.report)
     .filter((move) => move.share !== null && move.share > 0)
     .map((move, i) => ({ from: move.move.slice(0, 2), to: move.move.slice(2, 4), best: i === 0 }));

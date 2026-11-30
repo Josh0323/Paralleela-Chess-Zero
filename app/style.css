@@ -98,6 +98,7 @@ button {
   max-height: 320px;
   overflow-y: auto;
   font-variant-numeric: tabular-nums;
+  position: relative;
 }
 
 .moves .num {
@@ -181,4 +182,35 @@ button {
 .top-moves th {
   font-weight: 500;
   opacity: 0.7;
+}
+
+.load textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 6px 0;
+  font: 12px ui-monospace, monospace;
+}
+
+.moves .move {
+  font: inherit;
+  text-align: left;
+  padding: 0 4px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.moves .move:hover {
+  background: #8883;
+}
+
+.moves .move.current {
+  background: #f2c14e66;
+  font-weight: 600;
+}
+
+.moves .move.future {
+  opacity: 0.5;
 }

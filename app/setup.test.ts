@@ -40,7 +40,7 @@ describe('sanitizeSettings', () => {
   });
 
   it('clamps and rounds nodes', () => {
-    expect(sanitizeSettings({ nodes: 10_000 }).nodes).toBe(NODES_MAX);
+    expect(sanitizeSettings({ nodes: NODES_MAX + 1 }).nodes).toBe(NODES_MAX);
     expect(sanitizeSettings({ nodes: -5 }).nodes).toBe(NODES_MIN);
     expect(sanitizeSettings({ nodes: 12.6 }).nodes).toBe(13);
     expect(sanitizeSettings({ side: 'engine' }).side).toBe('engine');

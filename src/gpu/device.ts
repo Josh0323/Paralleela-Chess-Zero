@@ -93,8 +93,15 @@ export interface GpuLimitsLike {
   readonly maxBufferSize: number;
 }
 
+/** GPUSupportedFeatures */
+export interface GpuFeaturesLike {
+  has(name: string): boolean;
+}
+
 export interface GpuDeviceLike {
   readonly limits: GpuLimitsLike;
+  /** Optional so that hand-written mocks need not provide it; real devices always have it */
+  readonly features?: GpuFeaturesLike;
   readonly queue: GpuQueueLike;
   readonly lost: Promise<GpuDeviceLostInfoLike>;
   createBuffer(descriptor: GpuBufferDescriptorLike): GpuBufferLike;
@@ -123,7 +130,8 @@ export interface GpuAdapterInfoLike {
 
 export interface GpuAdapterLike {
   readonly info: GpuAdapterInfoLike;
-  requestDevice(): Promise<GpuDeviceLike>;
+  readonly features?: GpuFeaturesLike;
+  requestDevice(descriptor?: { requiredFeatures?: Iterable<string> }): Promise<GpuDeviceLike>;
 }
 
 /** navigator.gpu in a browser, or the object returned by dawn.node's create() */
@@ -148,7 +156,11 @@ const OWNERS = new WeakMap<object, { readonly gpu: GpuLike; readonly adapter: Gp
 // The caller owns the device and must destroy it; a caller that injects its own device must keep its GPU object alive itself
 export async function acquireSelectionDevice(
   gpu: GpuLike,
-  options: { readonly powerPreference?: 'low-power' | 'high-performance' } = {},
+  options: {
+    readonly powerPreference?: 'low-power' | 'high-performance';
+    /** Features to enable, such as 'shader-f16'; features the adapter lacks are left out, so check device.features */
+    readonly optionalFeatures?: readonly string[];
+  } = {},
 ): Promise<AcquiredDevice> {
   if (typeof gpu !== 'object' || gpu === null || typeof gpu.requestAdapter !== 'function') {
     throw new GpuSelectionError('webgpu-unavailable', 'WebGPU is not available: no GPU object with requestAdapter was provided');
@@ -163,7 +175,8 @@ export async function acquireSelectionDevice(
     throw new GpuSelectionError('webgpu-unavailable', `Adapter "${name}" is a software adapter; hardware-backed WebGPU is required`);
   }
   // No requiredLimits: the kernel fits the default limits, and checkDeviceLimits confirms it
-  const device = await adapter.requestDevice();
+  const features = (options.optionalFeatures ?? []).filter((name) => adapter.features?.has(name) === true);
+  const device = await (features.length === 0 ? adapter.requestDevice() : adapter.requestDevice({ requiredFeatures: features }));
   OWNERS.set(device, { gpu, adapter });
   try {
     checkDeviceLimits(device.limits);

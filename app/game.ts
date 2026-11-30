@@ -1,13 +1,14 @@
 import { PMCTS_V4_TABLE1_PUCT, hash32, opponent, type ChessState, type Color } from '../src/index.js';
 import type { ModelEntry, SearchParams } from '../src/engine/contract.js';
 import { createBoard, drawArrows, drawBoard, type Key } from './board';
-import { createGame, reduce, resultScore, type GameEvent, type GameResult, type GameState } from './controller';
+import { createGame, currentAnalysis, pendingRequest, reduce, resultScore, type GameEvent, type GameResult, type GameState, type LastSearch, type Sides } from './controller';
 import { el } from './dom';
 import { errorMessage, type EngineHost, type HostMessage } from './engine/host';
 import { clearModelCache, isModelCached } from './engine/model-cache';
 import { createWorkerHost } from './engine/worker-host';
 import { log } from './log';
 import { BATCH_SIZE, absoluteModelUrl, engineName, loadManifest, resolveEngine, type Device, type EngineChoice, type SearchMode } from './models';
+import { parseGame } from './pgn';
 import { openPromotionPicker } from './promotion';
 import { arrowMoves, nodesPerSecond, sanOf, topMoves, wdlForWhite, type WhiteWdl } from './report';
 import { DEFAULT_SETTINGS, NODES_MAX, NODES_MIN, loadSettings, sanitizeSettings, saveSettings, type GameSettings, type SideChoice } from './settings';
@@ -21,6 +22,8 @@ const HAS_WEBGPU = 'gpu' in navigator;
 const SEARCH_MODES: readonly [SearchMode, string][] = [
   ['tree', 'Tree search (PUCT)'],
   ['batched', `Batched tree search (${BATCH_SIZE} per batch)`],
+  ['gpu-batched', 'Batched tree search, descent on the GPU (WebGPU)'],
+  ['pmcts', 'PMCTS (all on the GPU with the GPU network)'],
   ['policy', 'Policy only (top prior)'],
 ];
 
@@ -29,19 +32,20 @@ const SIDES: readonly [SideChoice, string][] = [
   ['b', 'Black'],
   ['random', 'Random'],
   ['engine', 'Engine vs engine'],
+  ['analysis', 'Analysis (move both sides)'],
 ];
 
 // One page: the board, the game controls and engine stats, and the settings, which apply without leaving the game
 // Nodes and the search mode apply from the engine's next move; engine and device reload the engine and keep the position
 export function renderGame(root: HTMLElement, start?: ChessState): void {
   let settings = loadSettings();
-  if (!HAS_WEBGPU) settings = { ...settings, device: 'cpu' };
+  if (!HAS_WEBGPU) settings = { ...settings, device: 'cpu', search: settings.search === 'gpu-batched' ? 'batched' : settings.search };
   let models: readonly ModelEntry[] = [];
   let manifestLoaded = false;
   let cachedIds = new Set<string>();
   let engine: EngineChoice | null = null;
   let state = createGame(pickSide(settings), start);
-  let orientation: Color = state.human ?? 'w';
+  let orientation: Color = orientationFor(state.human, 'w');
   let gameSeed = randomSeed();
   let cancelPromotion: (() => void) | null = null;
   let loadPercent: number | null = null;
@@ -67,6 +71,17 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
   );
   const info = el('section', { class: 'engine-info' });
 
+  const gameText = el('textarea', { name: 'game', rows: '6', spellcheck: 'false', placeholder: 'Paste a PGN or a FEN' });
+  const loadError = el('div', { class: 'error' });
+  const loadBox = el(
+    'details',
+    { class: 'load' },
+    el('summary', {}, 'Load PGN / FEN'),
+    gameText,
+    el('div', { class: 'row' }, button('Load', loadGame), loadError),
+    el('p', { class: 'muted' }, 'Opens in Analysis at the final position. Click a move or use ← and → to go to a position.'),
+  );
+
   const engineList = el('div', { class: 'choices' });
   const modelStatus = el('div', { class: 'muted' });
   const clearCacheButton = el('button', { type: 'button', hidden: true }, 'Clear cached models');
@@ -89,12 +104,14 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     options.map(([value, label]) => el('label', {}, el('input', { type: 'radio', name, value, checked: checked === value }), label));
   const deviceRadios = radios('device', DEVICES, settings.device);
   if (!HAS_WEBGPU) deviceRadios[1]!.querySelector('input')!.disabled = true;
+  const searchRadios = radios('search', SEARCH_MODES, settings.search);
+  if (!HAS_WEBGPU) searchRadios.find((label) => label.querySelector<HTMLInputElement>('input')!.value === 'gpu-batched')!.querySelector('input')!.disabled = true;
   const settingsForm = el(
     'form',
     { class: 'settings' },
     el('fieldset', {}, el('legend', {}, 'Engine'), engineList, modelStatus, clearCacheButton),
     el('fieldset', {}, el('legend', {}, 'Network runs on'), el('div', { class: 'choices' }, ...deviceRadios), HAS_WEBGPU ? '' : el('p', { class: 'muted' }, 'WebGPU is not available in this browser')),
-    el('fieldset', {}, el('legend', {}, 'Move choice'), el('div', { class: 'choices' }, ...radios('search', SEARCH_MODES, settings.search))),
+    el('fieldset', {}, el('legend', {}, 'Move choice'), el('div', { class: 'choices' }, ...searchRadios)),
     el('fieldset', {}, el('legend', {}, 'Nodes per move'), nodesInput, el('span', { class: 'muted' }, ` ${NODES_MIN}–${NODES_MAX}`)),
     el('fieldset', {}, el('legend', {}, 'Play as'), el('div', { class: 'choices' }, ...radios('side', SIDES, settings.side))),
   );
@@ -109,6 +126,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     if (settings.search !== prev.search) {
       log(`Move choice: ${SEARCH_MODES.find(([mode]) => mode === settings.search)?.[1]}, from the next engine move`);
     }
+    if (settings.nodes !== prev.nodes || settings.search !== prev.search) dispatch({ type: 'reanalyse' });
     render();
   });
 
@@ -117,14 +135,14 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
       'div',
       { class: 'game' },
       boardWrap,
-      el('aside', { class: 'panel' }, el('div', { class: 'row' }, status, retryButton), buttons, info, moves),
+      el('aside', { class: 'panel' }, el('div', { class: 'row' }, status, retryButton), buttons, loadBox, info, moves),
       settingsForm,
     ),
   );
 
   // Left takes back a move; right replays a take-back, or else plays the engine's next move; except while typing in a field
   document.addEventListener('keydown', (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLInputElement) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
     if (event.key === 'ArrowLeft') takeBack();
     else if (event.key === 'ArrowRight') dispatch({ type: state.redo.length > 0 ? 'redo' : 'step' });
     else return;
@@ -146,8 +164,8 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
   }
 
   function runEffects(prev: GameState, next: GameState): void {
-    const prevId = prev.turn.kind === 'engine' ? prev.turn.requestId : null;
-    const nextId = next.turn.kind === 'engine' ? next.turn.requestId : null;
+    const prevId = pendingRequest(prev.turn);
+    const nextId = pendingRequest(next.turn);
     if (prevId !== null && prevId !== nextId) host.stop(prevId);
     if (nextId !== null && nextId !== prevId) host.search(nextId, next.position.snapshot(), searchParams(next), settings.search);
     if (prev.engine.kind === 'error' && next.engine.kind === 'loading') {
@@ -192,7 +210,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
   function changeSide(): void {
     closePicker();
     const human = pickSide(settings);
-    orientation = human ?? 'w';
+    orientation = orientationFor(human, orientation);
     log(`Now ${sidesText(human)}`);
     dispatch({ type: 'setHuman', human });
   }
@@ -278,7 +296,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
         break;
       case 'result': {
         const { move, nodes, timeMs } = message.report;
-        log(`Engine plays ${move} (${nodes} nodes, ${timeMs.toFixed(0)} ms)`);
+        log(`${state.turn.kind === 'analysis' ? 'Engine prefers' : 'Engine plays'} ${move} (${nodes} nodes, ${timeMs.toFixed(0)} ms)`);
         dispatch({ type: 'engineMove', requestId: message.requestId, report: message.report });
         break;
       }
@@ -317,13 +335,34 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     closePicker();
     gameSeed = randomSeed();
     const human = pickSide(settings);
-    orientation = human ?? 'w';
+    orientation = orientationFor(human, 'w');
     log(`New game: ${sidesText(human)}, seed ${gameSeed}`);
     dispatch(start ? { type: 'newGame', human, start } : { type: 'newGame', human });
   }
 
+  function loadGame(): void {
+    let loaded;
+    try {
+      loaded = parseGame(gameText.value);
+    } catch (error) {
+      loadError.textContent = errorMessage(error);
+      return;
+    }
+    closePicker();
+    loadError.textContent = '';
+    gameSeed = randomSeed();
+    if (settings.side !== 'analysis') {
+      settings = { ...settings, side: 'analysis' };
+      saveSettings(settings);
+      settingsForm.querySelector<HTMLInputElement>('input[name="side"][value="analysis"]')!.checked = true;
+      changeSide();
+    }
+    log(`Loaded ${loaded.sans.length} plies from ${loaded.position.startFen}, now at ${loaded.position.fen()}`);
+    dispatch({ type: 'loadGame', position: loaded.position, sans: loaded.sans });
+  }
+
   function render(): void {
-    drawBoard(board, state.position, state.human ?? 'w', state.turn.kind === 'human', orientation);
+    drawBoard(board, state.position, state.human === 'both' ? 'both' : (state.human ?? 'w'), state.turn.kind === 'human' || state.turn.kind === 'analysis', orientation);
     drawArrows(board, arrowMoves(state));
     status.textContent = statusText(state, loadPercent);
     retryButton.hidden = state.engine.kind !== 'error';
@@ -339,15 +378,23 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     const [, side, , , , fullmove] = state.position.startFen.split(' ');
     const offset = side === 'b' ? 1 : 0;
     const firstNumber = Number(fullmove) || 1;
+    // Moves taken back but not replayed stay listed after the current one; clicking a move goes to the position after it
+    const all = [...state.sans, ...[...state.redo].reverse().flat().map((ply) => ply.san)];
     const cells: HTMLElement[] = [];
-    if (offset && state.sans.length > 0) cells.push(el('span', { class: 'num' }, `${firstNumber}.`), el('span', {}, '…'));
-    state.sans.forEach((san, ply) => {
+    if (offset && all.length > 0) cells.push(el('span', { class: 'num' }, `${firstNumber}.`), el('span', {}, '…'));
+    all.forEach((san, ply) => {
       const index = ply + offset;
       if (index % 2 === 0) cells.push(el('span', { class: 'num' }, `${firstNumber + index / 2}.`));
-      cells.push(el('span', {}, san));
+      const cell = el('button', { type: 'button', class: ply === state.sans.length - 1 ? 'move current' : ply >= state.sans.length ? 'move future' : 'move' }, san);
+      cell.addEventListener('click', () => {
+        closePicker();
+        dispatch({ type: 'goto', ply: ply + 1 });
+      });
+      cells.push(cell);
     });
     moves.replaceChildren(...cells);
-    moves.scrollTop = moves.scrollHeight;
+    const current = moves.querySelector<HTMLElement>('.current');
+    moves.scrollTop = current ? current.offsetTop - moves.clientHeight / 2 : 0;
   }
 }
 
@@ -360,9 +407,16 @@ function formatMegabytes(bytes: number): string {
 }
 
 function engineInfo(state: GameState): HTMLElement[] {
-  const search = state.lastSearch;
-  if (!search) return [el('p', { class: 'muted' }, 'No engine move yet.')];
-  const { root, report } = search;
+  if (state.human === 'both') {
+    const analysis = currentAnalysis(state);
+    if (!analysis) return [el('p', { class: 'muted' }, state.turn.kind === 'over' ? 'The game is over in this position.' : 'Analysing…')];
+    return searchInfo(analysis, 'Best');
+  }
+  if (!state.lastSearch) return [el('p', { class: 'muted' }, 'No engine move yet.')];
+  return searchInfo(state.lastSearch, 'Played');
+}
+
+function searchInfo({ root, report }: LastSearch, label: string): HTMLElement[] {
   const nps = nodesPerSecond(report);
   const rows = topMoves(root, report).map((move) =>
     el(
@@ -375,7 +429,7 @@ function engineInfo(state: GameState): HTMLElement[] {
     ),
   );
   return [
-    el('div', {}, 'Played ', el('strong', {}, sanOf(root, report.move))),
+    el('div', {}, `${label} `, el('strong', {}, sanOf(root, report.move))),
     report.rootWdl ? wdlBar(wdlForWhite(report.rootWdl, root.sideToMove)) : el('div', { class: 'muted' }, 'No W/D/L'),
     el(
       'div',
@@ -418,6 +472,11 @@ function statusText(state: GameState, loadPercent: number | null): string {
   if (state.engine.kind === 'error') return `Engine error: ${state.engine.message}`;
   const loading = loadPercent === null ? 'engine loading…' : `downloading model ${loadPercent}%`;
   if (state.turn.kind === 'human') return state.engine.kind === 'loading' ? `Your move (${loading})` : 'Your move';
+  if (state.turn.kind === 'analysis') {
+    const toMove = `Analysis, ${colorName(state.position.sideToMove)} to move`;
+    if (state.engine.kind === 'loading') return `${toMove} (${loading})`;
+    return currentAnalysis(state) ? toMove : `${toMove}, analysing…`;
+  }
   if (state.turn.kind === 'paused') {
     const toMove = `${colorName(state.position.sideToMove)} to move, press Next move`;
     return state.engine.kind === 'loading' ? `${toMove} (${loading})` : toMove;
@@ -425,25 +484,33 @@ function statusText(state: GameState, loadPercent: number | null): string {
   return state.engine.kind === 'loading' ? `${loading[0]!.toUpperCase()}${loading.slice(1)}` : 'Engine thinking…';
 }
 
-function describeResult(result: GameResult, human: Color | null): string {
+function describeResult(result: GameResult, human: Sides): string {
   const score = resultScore(result);
   switch (result.kind) {
     case 'checkmate':
-      if (human === null) return `Checkmate, ${colorName(result.winner)} wins (${score})`;
+      if (human === null || human === 'both') return `Checkmate, ${colorName(result.winner)} wins (${score})`;
       return `Checkmate, ${result.winner === human ? 'you win' : 'engine wins'} (${score})`;
     case 'draw':
       return `Draw: ${result.reasons.join(', ')} (${score})`;
   }
 }
 
-function pickSide(settings: GameSettings): Color | null {
+function pickSide(settings: GameSettings): Sides {
   if (settings.side === 'engine') return null;
+  if (settings.side === 'analysis') return 'both';
   if (settings.side !== 'random') return settings.side;
   return Math.random() < 0.5 ? 'w' : 'b';
 }
 
-function sidesText(human: Color | null): string {
+function sidesText(human: Sides): string {
+  if (human === 'both') return 'analysis, you move both sides';
   return human === null ? 'engine plays both sides' : `you play ${colorName(human)}`;
+}
+
+// Analysis keeps the board the way it was turned
+function orientationFor(human: Sides, current: Color): Color {
+  if (human === 'both') return current;
+  return human ?? 'w';
 }
 
 function randomSeed(): number {

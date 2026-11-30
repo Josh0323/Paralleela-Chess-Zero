@@ -12,7 +12,7 @@ function run(state: GameState, ...events: GameEvent[]): GameState {
 }
 
 function requestIdOf(state: GameState): number | null {
-  if (state.turn.kind !== 'engine') throw new Error(`expected engine turn, got ${state.turn.kind}`);
+  if (state.turn.kind !== 'engine' && state.turn.kind !== 'analysis') throw new Error(`expected engine turn, got ${state.turn.kind}`);
   return state.turn.requestId;
 }
 
@@ -123,6 +123,98 @@ describe('game over', () => {
     expect(fresh.lastSearch).toBeNull();
     expect(fresh.turn.kind).toBe('human');
     expect(fresh.engine.kind).toBe('ready');
+  });
+});
+
+describe('loading a game', () => {
+  const loaded = ChessState.initial().play('e2e4').play('e7e5').play('g1f3');
+  const sans = ['e4', 'e5', 'Nf3'];
+
+  it('opens at the final position, keeping the side setting, and steps back through the moves', () => {
+    const state = run(createGame(null), ready, { type: 'loadGame', position: loaded, sans });
+    expect(state.sans).toEqual(sans);
+    expect(state.searches).toEqual([null, null, null]);
+    expect(state.turn.kind).toBe('paused');
+    const back = run(state, { type: 'undo' }, { type: 'undo' });
+    expect(back.sans).toEqual(['e4']);
+    expect(back.position.history()).toEqual(['e2e4']);
+    expect(run(back, { type: 'redo' }, { type: 'redo' }).sans).toEqual(sans);
+  });
+
+  it('drops a running search when the human has the move, and starts one when the engine does', () => {
+    const searching = run(createGame('b'), ready);
+    expect(requestIdOf(searching)).toBe(1);
+    expect(reduce(searching, { type: 'loadGame', position: loaded, sans }).turn.kind).toBe('human');
+    const next = run(createGame('w'), ready, { type: 'loadGame', position: loaded, sans });
+    expect(requestIdOf(next)).toBe(1);
+    expect(next.lastSearch).toBeNull();
+  });
+
+  it('ignores sans that do not match the history', () => {
+    const state = createGame('w');
+    expect(reduce(state, { type: 'loadGame', position: loaded, sans: ['e4'] })).toBe(state);
+  });
+});
+
+describe('analysis', () => {
+  const loaded = ChessState.initial().play('e2e4').play('e7e5').play('g1f3');
+  const sans = ['e4', 'e5', 'Nf3'];
+
+  it('searches each position without playing, and lets the human move either side', () => {
+    let state = run(createGame('both'), ready);
+    expect(state.turn).toEqual({ kind: 'analysis', requestId: 1 });
+    state = reduce(state, { type: 'engineMove', requestId: 1, report: report('e2e4') });
+    expect(state.sans).toEqual([]);
+    expect(state.analysis?.root).toBe(state.position);
+    expect(state.turn).toEqual({ kind: 'analysis', requestId: null });
+    state = run(state, { type: 'humanMove', move: 'd2d4' }, { type: 'humanMove', move: 'd7d5' });
+    expect(state.sans).toEqual(['d4', 'd5']);
+    expect(requestIdOf(state)).toBe(3);
+  });
+
+  it('drops an analysis of an earlier position, and moves while the engine searches', () => {
+    let state = run(createGame('both'), ready, { type: 'humanMove', move: 'e2e4' });
+    expect(requestIdOf(state)).toBe(2);
+    state = reduce(state, { type: 'engineMove', requestId: 1, report: report('e2e4') });
+    expect(state.analysis).toBeNull();
+  });
+
+  it('goes to any ply of a loaded game, keeping the rest of it, and follows it when its next move is played', () => {
+    let state = run(createGame('both'), ready, { type: 'loadGame', position: loaded, sans }, { type: 'goto', ply: 1 });
+    expect(state.sans).toEqual(['e4']);
+    expect(state.position.sideToMove).toBe('b');
+    expect(run(state, { type: 'goto', ply: 3 }).position.history()).toEqual(loaded.history());
+    state = reduce(state, { type: 'humanMove', move: 'e7e5' });
+    expect(state.sans).toEqual(['e4', 'e5']);
+    expect(run(state, { type: 'redo' }).sans).toEqual(sans);
+    state = reduce(state, { type: 'humanMove', move: 'b1c3' });
+    expect(state.sans).toEqual(['e4', 'e5', 'Nc3']);
+    expect(state.redo).toEqual([]);
+  });
+
+  it('ignores out-of-range plies', () => {
+    const state = run(createGame('both'), { type: 'loadGame', position: loaded, sans });
+    for (const ply of [-1, 3, 4, 1.5]) expect(reduce(state, { type: 'goto', ply })).toBe(state);
+  });
+
+  it('takes back one ply at a time', () => {
+    const state = run(createGame('both'), { type: 'loadGame', position: loaded, sans }, { type: 'undo' });
+    expect(state.sans).toEqual(['e4', 'e5']);
+  });
+
+  it('searches again after reanalyse or an engine reload, but not on a repeated ready', () => {
+    let state = run(createGame('both'), ready, { type: 'engineMove', requestId: 1, report: report('e2e4') });
+    expect(reduce(state, ready).turn).toEqual({ kind: 'analysis', requestId: null });
+    state = reduce(state, { type: 'reanalyse' });
+    expect(requestIdOf(state)).toBe(2);
+    state = run(state, { type: 'engineMove', requestId: 2, report: report('e2e4') }, { type: 'engineLoading' }, ready);
+    expect(requestIdOf(state)).toBe(3);
+  });
+
+  it('hands the position to the engine when switching to play', () => {
+    const state = run(createGame('both'), ready, { type: 'loadGame', position: loaded, sans }, { type: 'setHuman', human: 'w' });
+    expect(state.turn.kind).toBe('engine');
+    expect(reduce(state, { type: 'setHuman', human: 'both' }).turn.kind).toBe('analysis');
   });
 });
 

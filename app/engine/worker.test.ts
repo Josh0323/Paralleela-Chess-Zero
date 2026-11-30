@@ -25,7 +25,23 @@ function params(nodes: number, seed = 1): SearchParams {
 }
 
 vi.mock('./model-cache', () => ({ loadModelBytes: async () => ({ bytes: new Uint8Array(1), fromCache: true }) }));
-vi.mock('./registry', () => ({ createEvaluator: async () => new UniformEvaluator() }));
+const evaluators = vi.hoisted(() => ({ make: null as null | (() => unknown) }));
+vi.mock('./registry', () => ({ createEvaluator: async () => evaluators.make?.() ?? new UniformEvaluator() }));
+
+// Like ORT's WebGPU session: each evaluation takes real time, and an overlapping one fails
+class ExclusiveEvaluator extends UniformEvaluator {
+  #busy = false;
+  override async evaluate(states: Parameters<UniformEvaluator['evaluate']>[0]) {
+    if (this.#busy) throw new Error('Session already started');
+    this.#busy = true;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      return await super.evaluate(states);
+    } finally {
+      this.#busy = false;
+    }
+  }
+}
 
 const MODEL: ModelEntry = { id: 'test', name: 'Test', url: 'http://localhost/test.onnx', bytes: 1, sha256: '0'.repeat(64) };
 const ENGINE = { model: MODEL, device: 'cpu' } as const;
@@ -87,6 +103,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  evaluators.make = null;
   vi.unstubAllGlobals();
   for (const channel of channels) channel.port1.close();
   channels = [];
@@ -196,6 +213,23 @@ describe('worker: CPU PUCT engine', () => {
     expect(next.report.stopReason).toBe('budget');
     expect(next.report.nodes).toBe(20);
     expect(ChessState.initial().legalMoveIds()).toContain(next.report.move);
+  });
+
+  it('starts a replacing search only after the aborted one finishes its evaluation, so evaluations never overlap', async () => {
+    evaluators.make = () => new ExclusiveEvaluator();
+    await initEngine();
+    send({ type: 'search', requestId: 1, start: snapshot(MIDDLEGAME), params: params(800) });
+    // Arrives while search 1 awaits an evaluation, as a page message does during a GPU inference
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    send({ type: 'stop', requestId: 1 });
+    send({ type: 'search', requestId: 2, start: snapshot(), params: params(10) });
+    send({ type: 'stop', requestId: 2 });
+    send({ type: 'search', requestId: 3, start: snapshot(), params: params(10) });
+
+    expect((await resultFor(1)).report.stopReason).toBe('aborted');
+    const skipped = await replyFor(2);
+    expect(skipped.type === 'error' && skipped.message).toMatch(/stopped before it started/);
+    expect((await resultFor(3)).report.stopReason).toBe('budget');
   });
 
   it('aborts an in-flight search when the engine is re-initialized', async () => {
