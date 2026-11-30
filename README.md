@@ -183,9 +183,9 @@ These are detailed in `docs/CHESS_ADAPTER.md`:
 
 - **Draws are not claimed.** chess.js ends the game on threefold repetition and the fifty-move rule without a claim, but FIDE (2023) Articles 9.2 and 9.3 require one. The Stage 2 search treats them as terminal, following AlphaZero (decision D3 in `docs/STAGE2A_MCTS_SPEC.md`).
 - **Dead positions are partly detected.** Only chess.js's insufficient-material patterns are recognized, which is a subset of FIDE Article 5.2.2 dead positions.
-- **Rare repetition under-count.** chess.js can under-count repetitions after a double pawn push next to an enemy pawn that cannot legally capture en passant. This is untested.
+- **Rare repetition under-count.** chess.js can under-count repetitions after a double pawn push next to an enemy pawn that cannot legally capture en passant. We match chess.js, and a test pins the behavior.
 - **FEN loses earlier history.** A state built from a FEN knows nothing about positions before that FEN. Game history must be passed with `ChessState.fromSnapshot`.
-- **`play()` replays the whole history.** chess.js has no clone, so each `play()` costs O(game length). This is acceptable for the reference implementation; a faster path would need to be validated against it.
+- **`legalMoves()` is slow.** It builds chess.js's SAN and two FENs for every legal move, about 0.6–0.9 ms per position on an M1.
 
 ## Integration direction
 

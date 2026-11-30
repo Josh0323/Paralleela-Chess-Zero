@@ -1,4 +1,4 @@
-// A ChessState is (startFen, history); the current position is replayed on a private chess.js instance
+// A ChessState is (startFen, history), stored as a chain of position records shared with its ancestors
 // History is kept, not just the FEN, because a FEN cannot recover earlier positions, so threefold repetition would be lost
 
 import { Chess, validateFen, type Move as ChessJsMove } from 'chess.js';
@@ -32,22 +32,33 @@ export interface ChessStateSnapshot {
   readonly moves: readonly string[];
 }
 
-// play() replays the whole history because chess.js 1.4.0 has no clone
+interface PositionRecord {
+  readonly parent: PositionRecord | null;
+  /** The move that led here, null at startFen */
+  readonly move: MoveId | null;
+  readonly fen: string;
+  // chess.js's own Zobrist hash, so repetitions are counted exactly as chess.js counts them
+  readonly hash: string;
+  readonly halfmoves: number;
+  readonly ply: number;
+}
+
 // Each instance owns its chess.js object, so sibling branches cannot observe each other's moves
 export class ChessState {
   /** Normalized by fromFen */
   readonly startFen: string;
 
   // Private fields are unaffected by Object.freeze, which allows lazy caches on a frozen instance
-  readonly #history: readonly MoveId[];
+  readonly #record: PositionRecord;
   readonly #game: Chess;
+  #history: readonly MoveId[] | undefined;
   #legalMoves: readonly LegalMove[] | undefined;
   #legalById: ReadonlyMap<MoveId, LegalMove> | undefined;
   #status: GameStatus | undefined;
 
-  private constructor(startFen: string, history: readonly MoveId[], game: Chess) {
+  private constructor(startFen: string, record: PositionRecord, game: Chess) {
     this.startFen = startFen;
-    this.#history = history;
+    this.#record = record;
     this.#game = game;
     Object.freeze(this);
   }
@@ -61,7 +72,8 @@ export class ChessState {
   // so keeping it would make the start position look different from later identical positions
   static fromFen(fen: string): ChessState {
     const canonical = validateAndNormalizeFen(fen);
-    return new ChessState(canonical, Object.freeze([]), new Chess(canonical));
+    const game = new Chess(canonical);
+    return new ChessState(canonical, positionRecord(null, null, game), game);
   }
 
   static fromSnapshot(snapshot: ChessStateSnapshot): ChessState {
@@ -76,8 +88,14 @@ export class ChessState {
     }
     try {
       const startFen = validateAndNormalizeFen(snapshot.startFen);
-      const history = Object.freeze(snapshot.moves.map((move) => toMoveId(move)));
-      return new ChessState(startFen, history, replay(startFen, history));
+      const history = snapshot.moves.map((move) => toMoveId(move));
+      const game = new Chess(startFen);
+      let record = positionRecord(null, null, game);
+      for (const id of history) {
+        playOn(game, id);
+        record = positionRecord(record, id, game);
+      }
+      return new ChessState(startFen, record, game);
     } catch (error) {
       if (error instanceof ChessAdapterError && error.code !== 'invariant-violation') {
         throw new ChessAdapterError('invalid-snapshot', `Snapshot could not be replayed: ${error.message}`, { cause: error });
@@ -91,16 +109,30 @@ export class ChessState {
   }
 
   get ply(): number {
-    return this.#history.length;
+    return this.#record.ply;
   }
 
   // Lossy: it has no repetition history, so never copy a state through it
   fen(): string {
-    return this.#game.fen();
+    return this.#record.fen;
   }
 
   history(): readonly MoveId[] {
+    if (this.#history === undefined) {
+      const moves: MoveId[] = new Array<MoveId>(this.#record.ply);
+      for (let record = this.#record; record.move !== null; record = record.parent!) moves[record.ply - 1] = record.move;
+      this.#history = Object.freeze(moves);
+    }
     return this.#history;
+  }
+
+  /** FENs of the last count positions, oldest first; fewer when the game since startFen is shorter */
+  recentFens(count: number): readonly string[] {
+    const fens: string[] = [];
+    for (let record: PositionRecord | null = this.#record; record !== null && fens.length < count; record = record.parent) {
+      fens.push(record.fen);
+    }
+    return Object.freeze(fens.reverse());
   }
 
   inCheck(): boolean {
@@ -144,14 +176,17 @@ export class ChessState {
     if (!this.#legalMap().has(id)) {
       throw new ChessAdapterError('illegal-move', `Illegal move ${id} in position ${this.fen()}`);
     }
-    const history = Object.freeze([...this.#history, id]);
-    return new ChessState(this.startFen, history, replay(this.startFen, history));
+    // A fresh chess.js loaded from a FEN has no repetition counts, so status() counts repetitions from the records
+    const game = new Chess(this.#record.fen, { skipValidation: true });
+    playOn(game, id);
+    return new ChessState(this.startFen, positionRecord(this.#record, id, game), game);
   }
 
   // Checkmate is tested first, so a mating move that also reaches 100 half-moves is a checkmate, as in FIDE, not a draw
   status(): GameStatus {
     if (this.#status === undefined) {
       const game = this.#game;
+      const repeated = isThreefold(this.#record);
       let status: GameStatus;
       if (game.isCheckmate()) {
         status = Object.freeze({ kind: 'checkmate', winner: opponent(game.turn()) });
@@ -159,7 +194,7 @@ export class ChessState {
         const reasons: DrawReason[] = [];
         if (game.isStalemate()) reasons.push('stalemate');
         if (game.isInsufficientMaterial()) reasons.push('insufficient-material');
-        if (game.isThreefoldRepetition()) reasons.push('threefold-repetition');
+        if (repeated) reasons.push('threefold-repetition');
         if (game.isDrawByFiftyMoves()) reasons.push('fifty-move-rule');
         status =
           reasons.length > 0
@@ -167,8 +202,12 @@ export class ChessState {
             : Object.freeze({ kind: 'ongoing' });
       }
       // The search relies on exactly one terminal predicate, so disagreement with chess.js must fail loudly
-      if ((status.kind !== 'ongoing') !== game.isGameOver()) {
+      // chess.js only sees repetitions when it replayed the game itself (fromSnapshot), so ours are added to its verdict
+      if ((status.kind !== 'ongoing') !== (game.isGameOver() || repeated)) {
         throw invariant(`Status ${status.kind} disagrees with chess.js isGameOver() in ${this.fen()}`);
+      }
+      if (game.isThreefoldRepetition() && !repeated) {
+        throw invariant(`chess.js sees a threefold repetition that the position records miss in ${this.fen()}`);
       }
       // perft(1) counts legal moves cheaply, and in chess.js 1.4.0 it never touches the repetition counts
       if (status.kind === 'ongoing' && game.perft(1) === 0) {
@@ -184,7 +223,7 @@ export class ChessState {
   }
 
   snapshot(): ChessStateSnapshot {
-    return Object.freeze({ startFen: this.startFen, moves: Object.freeze([...this.#history]) });
+    return Object.freeze({ startFen: this.startFen, moves: Object.freeze([...this.history()]) });
   }
 
   // JSON.stringify uses the history-preserving snapshot rather than the lossy FEN
@@ -251,25 +290,43 @@ function validateAndNormalizeFen(fen: string): string {
 }
 
 // Compares the move chess.js actually played with the requested one, to catch it matching a different move
-function replay(startFen: string, history: readonly MoveId[]): Chess {
-  const game = new Chess(startFen);
-  for (const id of history) {
-    const spec = parseMoveId(id);
-    let played: ChessJsMove;
-    try {
-      played = game.move(
-        spec.promotion === undefined
-          ? { from: spec.from, to: spec.to }
-          : { from: spec.from, to: spec.to, promotion: spec.promotion },
-      );
-    } catch (error) {
-      throw new ChessAdapterError('illegal-move', `Illegal move ${id} during replay at ${game.fen()}`, { cause: error });
-    }
-    if (played.lan !== id) {
-      throw new ChessAdapterError('illegal-move', `chess.js played ${played.lan} when ${id} was requested at ${played.before}`);
-    }
+function playOn(game: Chess, id: MoveId): void {
+  const spec = parseMoveId(id);
+  let played: ChessJsMove;
+  try {
+    played = game.move(
+      spec.promotion === undefined
+        ? { from: spec.from, to: spec.to }
+        : { from: spec.from, to: spec.to, promotion: spec.promotion },
+    );
+  } catch (error) {
+    throw new ChessAdapterError('illegal-move', `Illegal move ${id} during replay at ${game.fen()}`, { cause: error });
   }
-  return game;
+  if (played.lan !== id) {
+    throw new ChessAdapterError('illegal-move', `chess.js played ${played.lan} when ${id} was requested at ${played.before}`);
+  }
+}
+
+function positionRecord(parent: PositionRecord | null, move: MoveId | null, game: Chess): PositionRecord {
+  const fen = game.fen();
+  return {
+    parent,
+    move,
+    fen,
+    hash: game.hash(),
+    halfmoves: Number(fen.split(' ')[4]),
+    ply: parent === null ? 0 : parent.ply + 1,
+  };
+}
+
+// Only positions since the last capture or pawn move are compared, since no earlier position can recur
+function isThreefold(record: PositionRecord): boolean {
+  let count = 1;
+  let earlier = record.parent;
+  for (let back = 1; earlier !== null && back <= record.halfmoves; back++, earlier = earlier.parent) {
+    if (earlier.hash === record.hash && ++count === 3) return true;
+  }
+  return false;
 }
 
 function toLegalMove(move: ChessJsMove): LegalMove {

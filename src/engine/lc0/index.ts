@@ -1,7 +1,7 @@
 export { LC0_INPUT_PLANES, LC0_INPUT_SIZE, encodeClassical112, lc0RepetitionCounts } from './encoding.js';
 export { Lc0Error, type Lc0ErrorCode } from './errors.js';
 export { Lc0Evaluator } from './evaluator.js';
-export { positionFens } from './history.js';
+export { lc0HistoryFens, positionFens } from './history.js';
 export {
   createOrtNetwork,
   type Lc0Network,
