@@ -1,5 +1,5 @@
 /**
- * G10 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.3): determinism
+ * G10: determinism
  *
  * Every shared workload runs three times with diagnostics: results and diagnostic bits must be identical each time
  * A digest of each workload (its results and an FNV-1a hash of the diagnostic bytes) is written for the runner, which compares

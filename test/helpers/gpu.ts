@@ -7,7 +7,7 @@
 
 import { expect } from 'vitest';
 
-import { ChessState, createRng, hash32, normalizePriors, type Evaluator, type MoveId } from '../../src/index.js';
+import { ChessState, createRng, hash32, type Evaluator, type MoveId } from '../../src/index.js';
 import { SerialMcts, type MctsOptions, type TreeView } from '../../src/mcts/index.js';
 import { GpuSelectionError, type GpuSelectionErrorCode } from '../../src/gpu/errors.js';
 import type { EdgeInput, TreeInput } from '../../src/gpu/snapshot.js';
@@ -28,7 +28,7 @@ function hashString(text: string, seed: number): number {
 /**
  * A deterministic, non-uniform evaluator that satisfies the engine contract
  *
- * Priors are normalizePriors of hashed weights in [1, 1000]; w and l are multiples of 1/256, so w − l is exact in f64 and f32
+ * Priors are hashed weights in [1, 1000] divided by their sum; w and l are multiples of 1/256, so w − l is exact in f64 and f32
  */
 export function hashEvaluator(seed: number): Evaluator {
   return {
@@ -37,7 +37,8 @@ export function hashEvaluator(seed: number): Evaluator {
         const path = state.history().join(' ');
         const legal = state.legalMoveIds();
         const weights = legal.map((move) => 1 + (hashString(`${path}|${move}`, seed) % 1000));
-        const priors = normalizePriors(weights);
+        const sum = weights.reduce((total, x) => total + x, 0);
+        const priors = weights.map((x) => x / sum);
         const h = hashString(path, seed ^ 0x5bd1e995);
         const w = (h & 0xff) / 256;
         const l = Math.min(((h >>> 8) & 0xff) / 256, 1 - w);
@@ -136,7 +137,7 @@ export function decodeSnapshot(nodeBytes: Uint8Array, edgeBytes: Uint8Array): De
   return nodes;
 }
 
-// Independent inverse of the §3.4 encoding
+// Independent inverse of the move-key encoding
 function keyToString(key: number): string {
   const p = key % 5;
   const sq = Math.floor(key / 5);

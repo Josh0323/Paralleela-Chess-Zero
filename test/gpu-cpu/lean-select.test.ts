@@ -1,6 +1,6 @@
 /**
- * The P5 lean CPU baseline (test/helpers/lean-select.ts) selects exactly what Stage 1 selectPuctAction selects,
- * and the benchmark's measurement-order rotation is reproducible (docs/MILESTONE2_GPU_SELECTION_SPEC.md §15.1)
+ * The lean CPU baseline (test/helpers/lean-select.ts) selects exactly what selectPuctAction selects,
+ * and the benchmark's measurement-order rotation is reproducible
  */
 
 import { describe, expect, it } from 'vitest';
@@ -14,7 +14,7 @@ import { buildLeanTree, leanSelect } from '../helpers/lean-select.js';
 import { expandedNodes } from '../gpu/harness.js';
 import { QUERY_OPTIONS, SCHEDULES, VISIT_TOTALS, fixtureTrees, largeTree, nodeWithVisits, randomTrees, wideNode } from '../gpu/trees.js';
 
-/** Number of expanded nodes whose lean pick equals Stage 1's index, and the first mismatch if any */
+/** Number of expanded nodes whose lean pick equals selectPuctAction's index, and the first mismatch if any */
 function compare(tree: IndexedTree, options: PuctOptions): { nodes: number; mismatch: string | null } {
   const lean = buildLeanTree(tree, options);
   let nodes = 0;

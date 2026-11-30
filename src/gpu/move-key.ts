@@ -1,15 +1,7 @@
-/**
- * Order-preserving u32 keys for canonical MoveIds (docs/MILESTONE2_GPU_SELECTION_SPEC.md §3.4)
- *
- * key = (((ff·8 + fr)·8 + tf)·8 + tr)·5 + p, where files a..h and ranks 1..8 map to 0..7
- * and p is 0 for no promotion, then b = 1, n = 2, q = 3, r = 4
- *
- * compareMoveIds is JavaScript < on UTF-16 code units, and every character of a MoveId is ASCII
- * Each of the first four positions maps its alphabet to digits in increasing order, and the promotion letters b < n < q < r map to 1 < 2 < 3 < 4
- * Strings that differ within the first four characters are ordered by the first differing one, which is the most significant differing digit
- * Otherwise the four-character string is a prefix of the five-character one and sorts first, matching digit 0 below 1..4
- * So the encoding is an order isomorphism from the structural strings onto [0, MOVE_KEY_COUNT)
- */
+// Order-preserving u32 keys for MoveIds, so the kernel breaks ties exactly like compareMoveIds
+// key = (((ff·8 + fr)·8 + tf)·8 + tr)·5 + p, with files a..h and ranks 1..8 as 0..7, and p = 0 (none), b 1, n 2, q 3, r 4
+// Each character maps to digits in the same order as its ASCII code, and a 4-character id sorts before its promotions
+// (p = 0 below 1..4), so key order is exactly MoveId order
 
 import { toMoveId, type MoveId } from '../chess/move.js';
 import { GpuSelectionError } from './errors.js';
@@ -22,13 +14,7 @@ const PROMOTIONS = ['', 'b', 'n', 'q', 'r'] as const;
 const CODE_A = 'a'.charCodeAt(0);
 const CODE_1 = '1'.charCodeAt(0);
 
-/**
- * The key of a canonical MoveId
- *
- * The identifier must be canonical: toMoveId must return it unchanged, which excludes same-square moves and promotions off the last rank
- *
- * @throws GpuSelectionError with code 'move-order' for anything that is not a canonical MoveId
- */
+// Only canonical ids (toMoveId returns them unchanged), which excludes same-square moves and promotions off the last rank
 export function encodeMoveKey(id: MoveId | string): number {
   const key = structuralKey(id);
   let canonical: string;
@@ -43,22 +29,13 @@ export function encodeMoveKey(id: MoveId | string): number {
   return key;
 }
 
-/**
- * The MoveId of a key produced by encodeMoveKey
- *
- * @throws GpuSelectionError with code 'move-order' for a key outside [0, MOVE_KEY_COUNT) or one whose string is not canonical
- */
 export function decodeMoveKey(key: number): MoveId {
   const text = structuralString(key);
   encodeMoveKey(text);
   return text as MoveId;
 }
 
-/**
- * The key of any string matching the structural pattern, canonical or not; exported for the exhaustive order test
- *
- * @throws GpuSelectionError with code 'move-order' when the string does not match [a-h][1-8][a-h][1-8][bnqr]?
- */
+// The key of any string matching the structural pattern, canonical or not; exported for the exhaustive order test
 export function structuralKey(text: unknown): number {
   const match = typeof text === 'string' ? STRUCTURAL.exec(text) : null;
   if (match === null) {
@@ -72,11 +49,7 @@ export function structuralKey(text: unknown): number {
   return (((ff * 8 + fr) * 8 + tf) * 8 + tr) * 5 + p;
 }
 
-/**
- * The structural string of a key; the inverse of structuralKey
- *
- * @throws GpuSelectionError with code 'move-order' for a key outside [0, MOVE_KEY_COUNT)
- */
+// The inverse of structuralKey
 export function structuralString(key: number): string {
   if (!Number.isInteger(key) || key < 0 || key >= MOVE_KEY_COUNT) {
     throw new GpuSelectionError('move-order', `Move key ${String(key)} is outside [0, ${MOVE_KEY_COUNT})`);

@@ -1,5 +1,5 @@
 /**
- * dawn.node object lifetime (P4 requirement 7; docs/MILESTONE2_GPU_SELECTION_SPEC.md §2)
+ * dawn.node object lifetime
  *
  * dawn.node 0.6.2 segfaults when the GPU object from create() is collected while its device is in use. acquireSelectionDevice
  * keeps the GPU and adapter objects reachable through a WeakMap keyed by the device. These tests force garbage collection

@@ -1,11 +1,5 @@
-/**
- * Structural WebGPU types, device acquisition, limit checks, and error-scope handling for the selection host
- * (docs/MILESTONE2_GPU_SELECTION_SPEC.md §2, §3.2, §5)
- *
- * The library is compiled without DOM or WebGPU typings, so it depends only on these structural subsets
- * A browser GPUDevice and a dawn.node GPUDevice are both assignable to GpuDeviceLike; a type-level test checks this against the DOM lib
- * Handles the host never inspects (bind group layouts, command buffers) are typed as unknown
- */
+// Structural subsets of the WebGPU types, because the library compiles without DOM or WebGPU typings
+// A browser GPUDevice and a dawn.node GPUDevice both satisfy GpuDeviceLike (a type-level test checks this)
 
 import { GpuSelectionError } from './errors.js';
 import { SELECT_WORKGROUP_MEMORY_BYTES, SELECT_WORKGROUP_SIZE } from './select.wgsl.js';
@@ -137,7 +131,7 @@ export interface GpuLike {
   requestAdapter(options?: { powerPreference?: 'low-power' | 'high-performance' }): Promise<GpuAdapterLike | null>;
 }
 
-/** Adapter names of known software renderers; requesting WARP crashes dawn.node 0.6.2 (spec §2) */
+/** Adapter names of known software renderers; requesting WARP crashes dawn.node 0.6.2 */
 export const SOFTWARE_ADAPTER_PATTERN = /microsoft basic render|swiftshader|llvmpipe/i;
 
 export interface AcquiredDevice {
@@ -147,24 +141,11 @@ export interface AcquiredDevice {
   readonly gpu: GpuLike;
 }
 
-/**
- * Keeps each acquired device's GPU and adapter objects reachable while the device is
- *
- * dawn.node 0.6.2 segfaults when the GPU object returned by create() is garbage-collected while one of its devices is still used
- * (reproduced on both adapters with --expose-gc; spec §2). A WeakMap entry lives exactly as long as its key, so holding the device,
- * as a GpuSelector does, also holds what it depends on
- */
+// dawn.node 0.6.2 segfaults when the GPU object is garbage-collected while one of its devices is still in use
+// A WeakMap entry lives exactly as long as its key, so holding the device also holds its GPU and adapter
 const OWNERS = new WeakMap<object, { readonly gpu: GpuLike; readonly adapter: GpuAdapterLike }>();
 
-/**
- * Requests an adapter and a device with default limits, rejecting software adapters
- *
- * The caller owns the returned device and must destroy it; a GpuSelector never destroys a device it was given
- * The GPU and adapter objects stay reachable as long as the device is (OWNERS); a caller that injects its own device must keep them alive itself
- *
- * @throws GpuSelectionError with code 'webgpu-unavailable' when there is no adapter, or only a fallback or software one
- * @throws GpuSelectionError with code 'device-limits' when the device cannot run the kernel
- */
+// The caller owns the device and must destroy it; a caller that injects its own device must keep its GPU object alive itself
 export async function acquireSelectionDevice(
   gpu: GpuLike,
   options: { readonly powerPreference?: 'low-power' | 'high-performance' } = {},
@@ -181,7 +162,7 @@ export async function acquireSelectionDevice(
   if (info.isFallbackAdapter === true || SOFTWARE_ADAPTER_PATTERN.test(name)) {
     throw new GpuSelectionError('webgpu-unavailable', `Adapter "${name}" is a software adapter; hardware-backed WebGPU is required`);
   }
-  // No requiredLimits: the kernel fits the default limits (§3.2), and checkDeviceLimits confirms it
+  // No requiredLimits: the kernel fits the default limits, and checkDeviceLimits confirms it
   const device = await adapter.requestDevice();
   OWNERS.set(device, { gpu, adapter });
   try {
@@ -193,7 +174,7 @@ export async function acquireSelectionDevice(
   return Object.freeze({ device, adapter: info, gpu });
 }
 
-/** The fixed requirements of the kernel itself (§3.2); per-buffer sizes are checked where the buffers are made */
+/** The kernel's own requirements; per-buffer sizes are checked where the buffers are made */
 const REQUIRED: readonly [keyof GpuLimitsLike, number][] = [
   ['maxStorageBuffersPerShaderStage', 6],
   ['maxUniformBuffersPerShaderStage', 1],
@@ -205,7 +186,6 @@ const REQUIRED: readonly [keyof GpuLimitsLike, number][] = [
   ['maxUniformBufferBindingSize', 32],
 ];
 
-/** @throws GpuSelectionError with code 'device-limits' naming the first limit that is too small */
 export function checkDeviceLimits(limits: GpuLimitsLike): void {
   for (const [name, needed] of REQUIRED) {
     const value = limits[name];
@@ -220,13 +200,7 @@ export function maxStorageBytes(limits: GpuLimitsLike): number {
   return Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
 }
 
-/**
- * Runs work inside validation, out-of-memory, and internal error scopes and throws if any of them caught an error
- *
- * The scopes are popped in reverse order even when work throws, so the device's scope stack is always left balanced
- *
- * @throws GpuSelectionError with code 'webgpu-error' carrying every captured message
- */
+// The scopes are popped in reverse order even when work throws, so the device's scope stack is always left balanced
 export async function withErrorScopes<T>(device: GpuDeviceLike, what: string, work: () => T): Promise<T> {
   device.pushErrorScope('internal');
   device.pushErrorScope('out-of-memory');

@@ -7,13 +7,13 @@ import '@lichess-org/chessground/assets/chessground.cburnett.css';
 
 import type { ChessState, Color } from '../src/index.js';
 
-export type { Api as Board, Key };
+export type { Key };
 
-export function cgColor(color: Color): CgColor {
+function cgColor(color: Color): CgColor {
   return color === 'w' ? 'white' : 'black';
 }
 
-export function legalDests(position: ChessState): Map<Key, Key[]> {
+function legalDests(position: ChessState): Map<Key, Key[]> {
   const dests = new Map<Key, Key[]>();
   for (const move of position.legalMoves()) {
     const list = dests.get(move.from) ?? [];

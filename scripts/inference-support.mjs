@@ -14,7 +14,7 @@ export const MODEL_PATH = join(ROOT, 'app', 'public', 'models', 't1-256x10.onnx'
 // The validated local candidate (test/engine/lc0/reference.test.ts passes on it); it is NOT the models.json entry (ccb65b20…)
 export const PINNED_SHA256 = '6b01974db0bf4f7c77ef8e00cdbe211333cf02d59c2b0f33348519254f5c4aea';
 export const MANIFEST_SHA256 = 'ccb65b20eb1419e35b5dac2b83c411bd01fd1ac1a05a6c5e4ec7a44ac4c98752';
-export const RESULT_MARKER = 'INFERENCE_RESULT ';
+const RESULT_MARKER = 'INFERENCE_RESULT ';
 
 // lc0's cross-backend check (network_check.cc, as cited in the lc0 validation suite): |a − b| ≤ max(rel · max(|a|, |b|), abs)
 // Two official lc0 CPU backends (BLAS, Eigen) differ by at most 8.8e-6 on logits, so float32 reorderings stay well inside it

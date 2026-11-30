@@ -1,5 +1,5 @@
 /**
- * G2 and G2b (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.3): tie-breaking and canonical move order on real hardware
+ * G2 and G2b: tie-breaking and canonical move order on real hardware
  *
  * Each case lists its predicted class, and its near-tie reason where the case is built to be one; for near-ties whose f32 outcome is
  * certain, the GPU's pick is also asserted. G2b: when every score and prior ties, the GPU picks the compareMoveIds minimum

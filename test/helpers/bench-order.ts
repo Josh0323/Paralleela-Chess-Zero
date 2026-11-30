@@ -1,5 +1,5 @@
 /**
- * Reproducible rotation of the benchmark's measurement order (docs/MILESTONE2_GPU_SELECTION_SPEC.md §15.1)
+ * Reproducible rotation of the benchmark's measurement order
  *
  * Each repetition runs every method once, in an order drawn by a seeded Fisher–Yates shuffle,
  * so slow drift (clocks, temperature, power) is spread over all methods instead of always penalising the one measured last

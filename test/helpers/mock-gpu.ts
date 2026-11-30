@@ -246,7 +246,7 @@ export class MockDevice {
  * Writes result r = { status 0, localIndex r, edgeSlot requests[r], child 7, parentVisits 1000 + r, moveKey 42 } for each request,
  * so tests can check that results come back in request order across chunks; with DIAG it writes q = r, u = i, score = r + i
  */
-export function defaultDispatch(context: DispatchContext): void {
+function defaultDispatch(context: DispatchContext): void {
   const requests = new DataView(context.bindings.get(3)!.data.buffer);
   const params = new DataView(context.bindings.get(4)!.data.buffer);
   const count = params.getUint32(8, true);

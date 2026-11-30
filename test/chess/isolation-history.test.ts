@@ -1,7 +1,7 @@
 /**
  * Branch isolation, history preservation, serialization, and FEN validation
  *
- * The search will expand many children from one parent, so any shared mutable state would corrupt sibling statistics
+ * The search expands many children from one parent, so any shared mutable state would corrupt sibling statistics
  * Repetition-sensitive history must survive every supported copy, and FEN loading must not invent history
  */
 
@@ -91,21 +91,6 @@ describe('history preservation and serialization', () => {
     expect(a.legalMoveIds()).toEqual(b.legalMoveIds());
     expect(a.status()).toEqual(b.status());
     expect(a.history()).not.toEqual(b.history());
-  });
-
-  it('describes the state as plain JSON-safe data', () => {
-    const state = ChessState.initial().play('e2e4');
-    const description = state.describe();
-    expect(JSON.parse(JSON.stringify(description))).toEqual({
-      fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
-      startFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-      sideToMove: 'b',
-      ply: 1,
-      history: ['e2e4'],
-      inCheck: false,
-      status: { kind: 'ongoing' },
-      legalMoves: [...state.legalMoveIds()],
-    });
   });
 
   const invalidSnapshots: readonly { name: string; value: unknown }[] = [

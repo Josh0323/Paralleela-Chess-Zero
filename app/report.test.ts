@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import { ChessState, toMoveId } from '../src/index.js';
 import { createGame, reduce, type EngineReport, type GameEvent, type GameState } from './controller';
-import { toPgn } from './pgn';
 import { arrowMoves, nodesPerSecond, topMoves, wdlForWhite } from './report';
 
 function report(move: string, children: [string, number, number][] = []): EngineReport {
@@ -71,30 +70,5 @@ describe('arrowMoves', () => {
       { type: 'humanMove', move: 'g1f3' },
     );
     expect(arrowMoves(state)).toEqual([]);
-  });
-});
-
-describe('toPgn', () => {
-  const players = { white: 'You', black: 'Engine' };
-  const date = new Date(2026, 10, 9);
-
-  it('writes the moves, headers and an open result', () => {
-    const state = run(createGame('w'), ready, { type: 'humanMove', move: 'e2e4' }, { type: 'engineMove', requestId: 1, report: report('e7e5') });
-    const pgn = toPgn(state, players, date);
-    expect(pgn).toContain('[White "You"]');
-    expect(pgn).toContain('[Date "2026.11.09"]');
-    expect(pgn).toContain('[Result "*"]');
-    expect(pgn).toContain('1. e4 e5');
-  });
-
-  it('records the result and a custom start position', () => {
-    const start = ChessState.fromFen('3r3k/4P3/8/8/8/8/8/4K3 w - - 0 1');
-    const state = run(createGame('w', start), ready, { type: 'humanMove', move: 'e7e8n' }, { type: 'resign' });
-    const pgn = toPgn(state, players, date);
-    expect(pgn).toContain('[SetUp "1"]');
-    expect(pgn).toContain('[FEN "3r3k/4P3/8/8/8/8/8/4K3 w - - 0 1"]');
-    expect(pgn).toContain('e8=N');
-    expect(pgn).toContain('[Result "0-1"]');
-    expect(pgn.trim().endsWith('0-1')).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 /**
- * F7: atomic failure, the evaluator contract, reentrancy, and simulation budgets (D9, D10, I10)
+ * F7: atomic failure, the evaluator contract, reentrancy, and simulation budgets
  *
  * A failing simulation must leave describe() and the simulation count exactly as they were,
  * and the next simulation must then behave as if the failure never happened
@@ -8,7 +8,8 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { ChessState, UniformEvaluator, type Evaluator } from '../../src/index.js';
+import { ChessState, type Evaluator } from '../../src/index.js';
+import { UniformEvaluator } from '../helpers/uniform-evaluator.js';
 import { MctsError, SerialMcts, assertTreeInvariants } from '../../src/mcts/index.js';
 import { C1, F5_TABLE } from '../fixtures/mcts.js';
 import {

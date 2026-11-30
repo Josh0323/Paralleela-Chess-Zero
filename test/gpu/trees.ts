@@ -1,13 +1,14 @@
 /**
- * Real SerialMcts trees for the GPU suite (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.3 G5), built once per test process
+ * Real SerialMcts trees for the GPU suite, built once per test process
  *
- * Fixture roots F1–F6 are grown with c_puct = 1 (as in Stage 2), budgets 1, 10, 100 and 800
+ * Fixture roots F1–F6 are grown with c_puct = 1, budgets 1, 10, 100 and 800
  * Fifty seeded random positions are grown with the UI default (Table 1) or c_puct = 1 alternately, with the uniform or the hash
  * evaluator alternately, at budgets cycling 1, 2, 10, 100; every tenth position instead gets 800 simulations
  * Selections are then queried under three option sets that need not match the growth options, since any snapshot can be queried
  */
 
-import { ChessState, PMCTS_V4_TABLE1_PUCT, UniformEvaluator, parseMoveId, type MoveId, type PuctOptions } from '../../src/index.js';
+import { ChessState, PMCTS_V4_TABLE1_PUCT, parseMoveId, type MoveId, type PuctOptions } from '../../src/index.js';
+import { UniformEvaluator } from '../helpers/uniform-evaluator.js';
 import { MAX_TABLE_LENGTH } from '../../src/gpu/layout.js';
 import type { MctsOptions } from '../../src/mcts/index.js';
 import { serializeTree, type IndexedTree } from '../../src/gpu/snapshot.js';
@@ -20,7 +21,7 @@ export interface NamedTree {
   readonly tree: IndexedTree;
 }
 
-/** The three §9.3 G5 query option sets */
+/** The three G5 query option sets */
 export const QUERY_OPTIONS: readonly (readonly [string, PuctOptions])[] = [
   ['UI default: Table 1, unvisited 0', { exploration: PMCTS_V4_TABLE1_PUCT, unvisitedValue: 0 }],
   ['c_puct 1, unvisited 0', { exploration: { kind: 'constant', cPuct: 1 }, unvisitedValue: 0 }],

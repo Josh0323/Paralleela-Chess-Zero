@@ -1,15 +1,6 @@
-/**
- * Host dispatch of the batched selection kernel (docs/MILESTONE2_GPU_SELECTION_SPEC.md §4–§5)
- *
- * A GpuSelector owns two compute pipelines for one device: one with DIAG = false and one with DIAG = true
- * They are created synchronously inside error scopes, because createComputePipelineAsync crashes dawn.node 0.6.2 (spec §2)
- *
- * select() checks every precondition before it touches the GPU, then for each chunk of at most 2^22 requests:
- * writes the requests and Params, binds the seven buffers of §3.2, dispatches a gridWidth × gridHeight grid of 256-thread workgroups,
- * copies the results (and diagnostics) to staging buffers, maps them, and decodes them
- * Every per-call buffer is destroyed before select() returns or throws; the snapshot and tables are only read
- * Nothing here falls back to the CPU: every failure is a GpuSelectionError
- */
+// A GpuSelector owns two pipelines for one device, with diagnostics off and on; they are created synchronously
+// because createComputePipelineAsync crashes dawn.node 0.6.2
+// select() checks every precondition before touching the GPU and destroys every per-call buffer before it returns or throws
 
 import {
   BUFFER_USAGE,
@@ -33,10 +24,10 @@ import {
 } from './select.wgsl.js';
 import type { GpuSelectionTables, GpuTreeSnapshot } from './upload.js';
 
-/** Most requests in one dispatch (§5) */
+/** Most requests in one dispatch */
 export const MAX_REQUESTS_PER_DISPATCH = 2 ** 22;
 
-/** One decoded SelectResult (§4) */
+/** One decoded SelectResult */
 export interface GpuSelectionResult {
   readonly status: number;
   readonly localIndex: number;
@@ -84,16 +75,10 @@ export class GpuSelector {
     });
   }
 
-  /**
-   * Compiles the kernel and creates both pipelines on device; the device stays owned by the caller
-   *
-   * @throws GpuSelectionError with code 'device-limits' when the device cannot run the kernel,
-   *         or 'webgpu-error' for compilation errors or a pipeline that fails validation
-   */
+  // The device stays owned by the caller
   static async create(device: GpuDeviceLike, options: { readonly kernelSource?: string } = {}): Promise<GpuSelector> {
     checkDeviceLimits(device.limits);
-    // kernelSource exists only for the P4 negative controls (spec §9.3), which run mutated kernels through this same host path;
-    // every production caller uses the default, the normative kernel
+    // kernelSource exists only for the tests' negative controls, which run mutated kernels through this same host path
     const code = options.kernelSource ?? SELECT_WGSL;
     const module = await withErrorScopes(device, 'shader compilation', () => device.createShaderModule({ code, label: 'pcz-select' }));
     const info = await module.getCompilationInfo();
@@ -123,13 +108,7 @@ export class GpuSelector {
     this.#disposed = true;
   }
 
-  /**
-   * Selects the best outgoing edge of each requested node
-   *
-   * A node index that is a valid u32 but not a node of the snapshot is a well-formed request and yields status INVALID_NODE (§4)
-   *
-   * @throws GpuSelectionError with code 'invalid-request', 'resource-destroyed', 'device-lost', 'device-limits', 'webgpu-error', or 'readback-failed'
-   */
+  // A u32 that is not a node of the snapshot is a valid request and yields status INVALID_NODE
   async select(
     snapshot: GpuTreeSnapshot,
     tables: GpuSelectionTables,
@@ -172,7 +151,7 @@ export class GpuSelector {
       const grid = dispatchGrid(chunk.length, limits.maxComputeWorkgroupsPerDimension);
       dispatches.push({ requests: chunk.length, ...grid });
       const { decoded, diag } = await this.#dispatch(snapshot, tables, chunk, grid, diagStride, diagnostics);
-      // A loop rather than push(...decoded): spreading hundreds of thousands of results overflows the call stack (found by G6)
+      // A loop rather than push(...decoded): spreading hundreds of thousands of results overflows the call stack
       for (const result of decoded) results.push(result);
       if (diagValues !== null && diag !== null) diagValues.set(diag, start * diagStride * DIAG_VALUES_PER_EDGE);
     }
@@ -280,7 +259,7 @@ function toRequestIndices(nodes: Uint32Array | readonly number[]): Uint32Array {
   return out;
 }
 
-/** Params (§3.1), little-endian */
+/** Params, little-endian */
 export function encodeParams(nodeCount: number, tables: Pick<GpuSelectionTables, 'length' | 'unvisitedValue32'>, requestCount: number, gridWidth: number, diagStride: number): Uint8Array {
   const bytes = new Uint8Array(PARAMS_BYTES);
   const view = new DataView(bytes.buffer);
@@ -293,7 +272,7 @@ export function encodeParams(nodeCount: number, tables: Pick<GpuSelectionTables,
   return bytes;
 }
 
-/** SelectResult records (§3.1), little-endian */
+/** SelectResult records, little-endian */
 export function decodeResults(bytes: ArrayBuffer, count: number): GpuSelectionResult[] {
   if (bytes.byteLength < count * SELECT_RESULT_BYTES) {
     throw new GpuSelectionError('readback-failed', `Expected ${count * SELECT_RESULT_BYTES} result bytes, read ${bytes.byteLength}`);

@@ -5,8 +5,7 @@ export type EngineReport = SearchResult & { readonly timeMs: number };
 
 export type GameResult =
   | { readonly kind: 'checkmate'; readonly winner: Color }
-  | { readonly kind: 'draw'; readonly reasons: readonly DrawReason[] }
-  | { readonly kind: 'resign'; readonly winner: Color };
+  | { readonly kind: 'draw'; readonly reasons: readonly DrawReason[] };
 
 export type EngineStatus =
   | { readonly kind: 'loading' }
@@ -57,7 +56,6 @@ export type GameEvent =
   | { readonly type: 'humanMove'; readonly move: string }
   | { readonly type: 'step' }
   | { readonly type: 'engineMove'; readonly requestId: number; readonly report: EngineReport }
-  | { readonly type: 'resign' }
   /** Takes back the last move; against the engine, back to the human's previous move so the engine does not replay at once */
   | { readonly type: 'undo' }
   /** Replays the most recent take-back */
@@ -128,10 +126,6 @@ export function reduce(state: GameState, event: GameEvent): GameState {
         redo: [],
       });
     }
-
-    case 'resign':
-      if (state.turn.kind === 'over' || state.human === null) return state;
-      return { ...state, turn: { kind: 'over', result: { kind: 'resign', winner: opponent(state.human) } } };
 
     case 'undo': {
       const { startFen, moves } = state.position.snapshot();

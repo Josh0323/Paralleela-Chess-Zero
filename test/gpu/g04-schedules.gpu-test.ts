@@ -1,5 +1,5 @@
 /**
- * G4 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.3): constant and dynamic exploration schedules across parent visit totals
+ * G4: constant and dynamic exploration schedules across parent visit totals
  *
  * One synthetic node per n ∈ {0, 1, 2, 3, 15, 16, 799, 2^20 − 1}: edge A takes ⌈n/2⌉ visits with Q = 0.3, edge B ⌊n/2⌋ visits
  * with Q = −0.1, edge C is unvisited; priors are 0.5, 0.3, 0.2. Tables are longer than any n (1024, or 2^20 for the largest n),

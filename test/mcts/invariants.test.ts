@@ -1,7 +1,7 @@
 /**
  * The independent tree checker rejects one deliberate corruption per invariant and accepts the uncorrupted trees
  *
- * Trees are built by hand from real ChessStates and Stage 1 statistics, without running a search,
+ * Trees are built by hand from real ChessStates and src/search statistics, without running a search,
  * so the checker is tested on its own and no production code exists only for these tests
  * checkTree and the node types are internal, so they are imported by module path rather than from the package
  */

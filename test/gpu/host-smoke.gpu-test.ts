@@ -1,8 +1,8 @@
 /**
- * P3 hardware smoke test: the host path dispatches the real kernel and reads results back on a real adapter
+ * Hardware smoke test: the host path dispatches the real kernel and reads results back on a real adapter
  *
  * This checks one hand-worked node, status codes, diagnostics readback, a 2D grid, real usage constants, and cleanup
- * It is NOT the P4 parity suite and makes no claim of CPU/GPU equivalence beyond these hand-checked values
+ * It is not the parity suite and makes no claim of CPU/GPU equivalence beyond these hand-checked values
  *
  * Run: PCZ_GPU_ADAPTER="<dawn adapter name>" PCZ_GPU_BACKEND=<d3d12|vulkan|metal> npx vitest run --config vitest.gpu.config.ts
  * Without PCZ_GPU_ADAPTER and an allowlisted PCZ_GPU_BACKEND, or without that hardware adapter, every test fails; nothing is skipped

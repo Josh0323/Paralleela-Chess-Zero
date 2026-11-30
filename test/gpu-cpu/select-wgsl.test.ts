@@ -1,9 +1,9 @@
 /**
- * Static validation of the WGSL selection kernel (docs/MILESTONE2_GPU_SELECTION_SPEC.md §3–§5)
+ * Static validation of the WGSL selection kernel
  *
  * These tests read the shader source only. They check layouts, bindings, access modes, the absence of mutation and atomics,
  * the CPU-semantics expressions, and agreement with the specification text
- * They do not compile or execute the shader, so they make no claim of CPU/GPU parity; that is P4
+ * They do not compile or execute the shader, so they make no claim of CPU/GPU parity; that is the GPU suite
  */
 
 import { describe, expect, it } from 'vitest';

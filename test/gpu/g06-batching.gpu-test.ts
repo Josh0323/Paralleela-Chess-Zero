@@ -1,5 +1,5 @@
 /**
- * G6 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.3): results do not depend on batch size, order, duplication, or invalid neighbours
+ * G6: results do not depend on batch size, order, duplication, or invalid neighbours
  *
  * Baseline: every node of an 800-simulation tree selected in its own single-request dispatch
  * Then batches of 1, 255, 256, 257, 65535, 65536 and 200000 seeded requests (shuffled, with duplicates, and with invalid indices

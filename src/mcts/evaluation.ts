@@ -1,10 +1,5 @@
-/**
- * Reading and validating one leaf evaluation from the engine contract's Evaluator
- *
- * The contract's Evaluation carries priors over the legal moves and a win/draw/loss triple for the side to move
- * The search needs a scalar value, so it uses v = w − l, the expectation of AZ17's outcome z ∈ {+1, 0, −1}
- * Nothing is rescaled: priors and WDL that fail validation are rejected rather than repaired
- */
+// The search's scalar value is v = w − l, the expected game outcome for the side to move
+// Evaluator output that fails validation is rejected, never repaired
 
 import type { ChessState } from '../chess/state.js';
 import type { Evaluator, Wdl } from '../engine/contract.js';
@@ -12,43 +7,25 @@ import { assertUnitValue } from '../search/errors.js';
 import { PRIOR_SUM_TOLERANCE, validatePriorDistribution } from '../search/priors.js';
 import { MctsError } from './errors.js';
 
-/** A validated evaluation aligned with the state's legalMoveIds() order */
 export interface LeafEvaluation {
+  /** In the state's legalMoveIds() order */
   readonly priors: readonly number[];
-  /** w − l, from the perspective of the side to move at the evaluated state */
+  /** w − l, for the side to move */
   readonly value: number;
   readonly wdl: Wdl;
 }
 
-/**
- * The scalar value of a WDL triple, w − l
- *
- * With z = +1, 0, −1 for a win, draw, and loss, E[z] = w·1 + d·0 + l·(−1) = w − l
- * For validated w, l in [0, 1] the result stays in [−1, 1] in float64, because w ≤ 1 and l ≥ 0
- * This is the only subtraction of value-like quantities in the production search modules
- */
-export function wdlValue(wdl: Wdl): number {
+function wdlValue(wdl: Wdl): number {
   return wdl.w - wdl.l;
 }
 
-/**
- * Calls evaluator.evaluate([state]) once and validates the single result
- *
- * The state must be ongoing; callers classify terminal states first and never evaluate them
- *
- * @throws MctsError with code 'evaluator-failed' when evaluate throws or rejects
- * @throws MctsError with code 'invalid-evaluation' for a malformed result, a move set other than the legal moves, or a malformed WDL
- * @throws SearchError with code 'invalid-number', 'invalid-prior', or 'invalid-distribution' for priors that fail Stage 1 validation
- */
 export async function readEvaluation(state: ChessState, evaluator: Evaluator): Promise<LeafEvaluation> {
   return (await readEvaluations([state], evaluator))[0]!;
 }
 
-/** readEvaluation for several states in one evaluator call; results are in the order of states */
 export async function readEvaluations(states: readonly ChessState[], evaluator: Evaluator): Promise<readonly LeafEvaluation[]> {
   let result: unknown;
   try {
-    // A synchronous throw and a rejected promise both land in the catch block
     result = await evaluator.evaluate(states);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -89,7 +66,6 @@ function checkEvaluation(state: ChessState, evaluation: unknown): LeafEvaluation
 
   const checked = readWdl(wdl);
   const value = wdlValue(checked);
-  // Unreachable after readWdl, and kept as a defense against a future change to the WDL checks
   assertUnitValue(value, 'Evaluator value w − l');
   return Object.freeze({ priors: Object.freeze(aligned), value, wdl: checked });
 }

@@ -116,13 +116,6 @@ describe('game over', () => {
     expect(state.turn).toEqual({ kind: 'over', result: { kind: 'draw', reasons: ['stalemate'] } });
   });
 
-  it('ends on resign and then ignores moves and further resigns', () => {
-    const over = run(createGame('w'), ready, { type: 'resign' });
-    expect(over.turn).toEqual({ kind: 'over', result: { kind: 'resign', winner: 'b' } });
-    expect(reduce(over, { type: 'humanMove', move: 'e2e4' })).toBe(over);
-    expect(reduce(over, { type: 'resign' })).toBe(over);
-  });
-
   it('starts fresh on New Game, keeping the engine status', () => {
     const played = run(createGame('w'), ready, { type: 'humanMove', move: 'e2e4' }, { type: 'engineMove', requestId: 1, report: report('c7c5') });
     const fresh = reduce(played, { type: 'newGame', human: 'w' });
@@ -152,12 +145,11 @@ describe('engine vs engine', () => {
     expect(requestIdOf(run(state, ready))).toBe(1);
   });
 
-  it('ignores steps during a search, human moves and resigns', () => {
+  it('ignores steps during a search and human moves', () => {
     const searching = run(createGame(null), ready, step);
     expect(reduce(searching, step)).toBe(searching);
     const paused = run(createGame(null), ready);
     expect(reduce(paused, { type: 'humanMove', move: 'e2e4' })).toBe(paused);
-    expect(reduce(paused, { type: 'resign' })).toBe(paused);
   });
 
   it('ignores steps outside engine vs engine', () => {
@@ -195,7 +187,7 @@ describe('changing sides mid-game', () => {
   });
 
   it('only records the change once the game is over', () => {
-    const over = run(createGame('w'), ready, { type: 'resign' });
+    const over = run(createGame('w', ChessState.fromFen('k7/8/8/1Q6/8/8/8/7K w - - 0 1')), ready, { type: 'humanMove', move: 'b5b6' });
     const state = reduce(over, { type: 'setHuman', human: 'b' });
     expect(state.turn).toEqual(over.turn);
     expect(state.human).toBe('b');

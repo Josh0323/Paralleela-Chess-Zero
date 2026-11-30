@@ -3,7 +3,7 @@
  *
  * No public input can make backupPath fail once the leaf has been evaluated: players always alternate,
  * the leaf value is already validated, and N cannot approach 2^53 in a feasible test
- * The failure is therefore injected by partially mocking Stage 1's value module, so no production test seam exists
+ * The failure is therefore injected by partially mocking src/search's value module, so no production test seam exists
  * vi.mock applies to this whole file, which is why this case lives on its own
  */
 
@@ -44,7 +44,7 @@ describe('F7 failure after the evaluation', () => {
       () => undefined,
       (error: unknown) => error,
     );
-    // Stage 1 errors propagate unchanged, so the injected object itself arrives
+    // src/search errors propagate unchanged, so the injected object itself arrives
     expect(rejection).toBe(injection.error);
     expect(injection.calls).toBe(callsBefore + 1);
     // Simulation 4's leaf was evaluated before the backup failed: root plus four leaves

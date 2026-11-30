@@ -1,9 +1,5 @@
-/**
- * Byte layout and bounds of the GPU-resident tree snapshot (docs/MILESTONE2_GPU_SELECTION_SPEC.md §3)
- *
- * These constants must agree with the WGSL structs NodeHeader (32 bytes) and EdgeRecord (20 bytes)
- * Every member is a 4-byte scalar, so WGSL alignment is 4 and the structs contain no implicit padding
- */
+// Must agree with the WGSL structs NodeHeader (32 bytes) and EdgeRecord (20 bytes)
+// Every member is a 4-byte scalar, so WGSL alignment is 4 and the structs contain no implicit padding
 
 /** Sentinel for "no node" or "no edge" in u32 fields */
 export const NONE = 0xffffffff;
@@ -49,7 +45,7 @@ export const MAX_NODES = 2 ** 24;
 export const MAX_TABLE_LENGTH = 2 ** 20;
 /** C32[n] · S32[n] must stay below this, so u ≤ C·S cannot overflow float32 */
 export const TABLE_PRODUCT_LIMIT = 2 ** 120;
-/** C32[n] must be at least this, so C stays normal and the §6 error model applies */
+/** C32[n] must be at least this, so C stays normal and the kernel's error bound applies */
 export const TABLE_COEFFICIENT_MIN = 2 ** -100;
 /** The smallest normal float32 */
 export const F32_MIN_NORMAL = 2 ** -126;

@@ -146,7 +146,7 @@ describe('terminal values', () => {
     expectSearchError(() => terminalValue({ kind: 'draw', reasons: ['stalemate'] }, 'x' as 'w'), 'ambiguous-perspective');
   });
 
-  // Fool's mate through the Stage 0 adapter: f2f3 (w), e7e5 (b), g2g4 (w), d8h4 (b) mates, and white is to move at the leaf
+  // Fool's mate through ChessState: f2f3 (w), e7e5 (b), g2g4 (w), d8h4 (b) mates, and white is to move at the leaf
   // The leaf value is −1 for white, so the white edges receive −1 and the black edges receive +1
   // Black's mating move d8h4 therefore has Q = +1 from black's perspective, as it should
   it('backs up a real checkmate found by the chess adapter without any evaluator call', () => {

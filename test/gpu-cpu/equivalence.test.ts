@@ -1,5 +1,5 @@
 /**
- * EQ-1, FIX-1 and NOSKIP-1 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.1): the equivalence rule and the GPU test sources, checked on the CPU only
+ * EQ-1, FIX-1 and NOSKIP-1: the equivalence rule and the GPU test sources, checked on the CPU only
  */
 
 import { describe, expect, it } from 'vitest';

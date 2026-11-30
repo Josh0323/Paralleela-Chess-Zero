@@ -28,11 +28,9 @@ export interface ModelEntry {
   readonly url: string;
   readonly bytes: number;
   readonly sha256: string;
-  /** Evaluator-specific settings; the lc0 evaluator's keys are documented on Lc0ModelOptions in src/engine/lc0/options.ts */
+  /** Evaluator-specific settings; see Lc0ModelOptions */
   readonly options?: Readonly<Record<string, unknown>>;
 }
-
-export type EvaluatorFactory = (model: ModelEntry, bytes: Uint8Array) => Promise<Evaluator>;
 
 export interface PuctParams {
   readonly algorithm: 'puct';

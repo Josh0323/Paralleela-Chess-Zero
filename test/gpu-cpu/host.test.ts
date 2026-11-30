@@ -1,8 +1,8 @@
 /**
- * Host-side unit tests for P3 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §3.2, §5) against the recording mock in test/helpers/mock-gpu.ts
+ * Host-side unit tests against the recording mock in test/helpers/mock-gpu.ts
  *
  * These test buffer lifecycles, usages, bindings, dispatch shape, preconditions, error scopes, device loss and readback failures
- * The mock does not run the kernel, so nothing here is evidence of CPU/GPU selection parity (that is P4)
+ * The mock does not run the kernel, so nothing here is evidence of CPU/GPU selection parity (that is the GPU suite)
  */
 
 import { describe, expect, it } from 'vitest';

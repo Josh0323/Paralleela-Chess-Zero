@@ -1,22 +1,12 @@
-/**
- * The WGSL batched PUCT selection kernel (docs/MILESTONE2_GPU_SELECTION_SPEC.md §4–§5)
- *
- * One workgroup serves one request: it selects the best outgoing edge of one node of an immutable snapshot
- * Requests share nothing, so a dispatch of many workgroups processes a batch in parallel without synchronization between requests
- *
- * The CPU semantics of src/search/select.ts are kept exactly:
- * - n = Σ_b N(s,b) is an exact u32 sum of completed visits, never 1 + Σ N
- * - q = unvisitedValue when N = 0, else W / N
- * - u = C[n] · ((P · S[n]) / (1 + N)), with C and S read from CPU-generated tables, so both exploration schedules are the CPU's
- * - the argmax is a strict total order: larger score, then larger prior, then smaller move key (= smaller MoveId, §3.4)
- *
- * The snapshot bindings (nodes, edges, tables) are read-only and the kernel uses no atomics
- * Request r writes only results[r] and, with DIAG, its own range of diag
- *
- * The text from `const WG` to the end is the normative kernel in §5 of the specification, and a test checks that they agree
- */
+// One workgroup selects the best outgoing edge of one requested node; requests share nothing, so they need no synchronization
+// The kernel keeps the CPU semantics of src/search/select.ts exactly:
+// - n = Σ_b N(s,b) is an exact u32 sum of completed visits, never 1 + Σ N
+// - q = unvisitedValue when N = 0, else W / N
+// - u = C[n] · ((P · S[n]) / (1 + N)), with C and S read from CPU-generated tables
+// - ties go to the larger prior, then the smaller move key (= smaller MoveId)
+// The text from `const WG` to the end must match the kernel in docs/MILESTONE2_GPU_SELECTION_SPEC.md, and a test checks it
 
-/** Binding numbers within group 0, as in §3.2 */
+/** Binding numbers within group 0 */
 export const SELECT_BINDINGS = Object.freeze({
   nodes: 0,
   edges: 1,
@@ -27,7 +17,7 @@ export const SELECT_BINDINGS = Object.freeze({
   results: 6,
 });
 
-/** SelectResult.status codes, as in §4 */
+/** SelectResult.status codes */
 export const SELECT_STATUS = Object.freeze({
   OK: 0,
   INVALID_NODE: 1,

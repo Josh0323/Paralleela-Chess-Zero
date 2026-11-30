@@ -1,12 +1,6 @@
-/**
- * lc0's 1858-entry policy output layout: entry i names the move whose logit is policy output i
- *
- * Copied verbatim from kMoveStrs in lc0 v0.32.1 src/neural/encoder.cc lines 339–572
- * https://github.com/LeelaChessZero/lc0/blob/v0.32.1/src/neural/encoder.cc#L339-L572
- * Moves are written from the side to move's point of view, so a black move is looked up with its ranks mirrored
- * Castling appears as the king capturing its own rook (e1h1, e1a1), as in lc0's internal move representation
- * Knight promotions have no suffix and share the entry of the plain pawn move; q, r and b promotions carry a suffix
- */
+// lc0's policy output layout: entry i names the move whose logit is policy output i
+// Copied verbatim from kMoveStrs in lc0 v0.32.1 (GPL-3.0), src/neural/encoder.cc lines 339–572
+// https://github.com/LeelaChessZero/lc0/blob/v0.32.1/src/neural/encoder.cc#L339-L572
 export const LC0_POLICY_MOVES: readonly string[] = Object.freeze([
   'a1b1', 'a1c1', 'a1d1', 'a1e1', 'a1f1', 'a1g1', 'a1h1', 'a1a2',
   'a1b2', 'a1c2', 'a1a3', 'a1b3', 'a1c3', 'a1a4', 'a1d4', 'a1a5',

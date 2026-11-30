@@ -1,5 +1,5 @@
 /**
- * PF-1 to PF-6 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.2): the device assumptions A1–A4 and the §3 layout, on real hardware
+ * PF-1 to PF-6: the device assumptions and the buffer layout, on real hardware
  *
  * PF-1, PF-2, PF-3 and PF-6 are assertions; PF-4 (subnormals) and PF-5 (FMA) are recorded for the report and never fail
  */
@@ -62,7 +62,7 @@ describe(`GPU preflight on ${ADAPTER ?? '(no adapter set)'}`, () => {
   it('PF-1: the adapter is hardware-backed, on an allowlisted backend, and matches the requested name', () => {
     const { acquired } = gpu.ctx();
     const info = acquired.adapter;
-    // GPUAdapterInfo has no backend field in dawn.node 0.6.2; the device was requested with Dawn's backend= restricted to BACKEND (§8)
+    // GPUAdapterInfo has no backend field in dawn.node 0.6.2; the device was requested with Dawn's backend= restricted to BACKEND
     expect(HARDWARE_BACKENDS).toContain(BACKEND);
     expect(info.isFallbackAdapter).toBe(false);
     expect(SOFTWARE_ADAPTER_PATTERN.test(`${info.vendor} ${info.device} ${info.description} ${ADAPTER}`)).toBe(false);

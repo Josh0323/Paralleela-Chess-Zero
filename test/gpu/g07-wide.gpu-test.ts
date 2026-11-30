@@ -1,5 +1,5 @@
 /**
- * G7 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.3): wide nodes and the strided edge loop
+ * G7: wide nodes and the strided edge loop
  *
  * The real 218-move position grown by SerialMcts, and synthetic nodes of 257, 600 and 4096 edges whose winner sits at local index
  * 0, 255, 256 or the last index, decided either by prior at n = 0 or by Q after one visit. Every case must be EXACT

@@ -1,7 +1,7 @@
 /**
- * Shared harness for the real-WebGPU suite (docs/MILESTONE2_GPU_SELECTION_SPEC.md §8–§9)
+ * Shared harness for the real-WebGPU suite
  *
- * Every *.gpu-test.ts file calls useGpu() once: it acquires one device on the adapter named by PCZ_GPU_ADAPTER through the P3 host path
+ * Every *.gpu-test.ts file calls useGpu() once: it acquires one device on the adapter named by PCZ_GPU_ADAPTER through the host path
  * Setup errors are recorded and rethrown by every test, because Vitest reports tests as skipped when beforeAll throws
  * Selections always go through the real kernel (or a named mutant of it) and GpuSelector; comparisons use test/helpers/equivalence.ts
  */
@@ -23,7 +23,7 @@ export const ADAPTER = env['PCZ_GPU_ADAPTER'];
 /** Dawn backend of the adapter, from the runner's listing; the request is restricted to it */
 export const BACKEND = env['PCZ_GPU_BACKEND'];
 /**
- * The §8 hardware backend allowlist. scripts/run-gpu-tests.mjs keeps an identical copy
+ * The hardware backend allowlist. scripts/run-gpu-tests.mjs keeps an identical copy
  *
  * dawn.node 0.6.2's GPUAdapterInfo has no backend field, so the backend cannot be read back after a request. It is enforced instead by
  * passing Dawn's own `backend=` option: Dawn then enumerates only that backend, so any adapter it returns is on an allowlisted backend
@@ -91,8 +91,8 @@ export function useGpu(): { readonly ctx: () => GpuContext } {
   };
 }
 
-/** The negative controls of §9.3, as exact text substitutions in the normative kernel */
-export const MUTANTS = Object.freeze({
+/** The negative controls, as exact text substitutions in the normative kernel */
+const MUTANTS = Object.freeze({
   M1: ['let ti = min(n, params.tableLength - 1u);', 'let ti = min(n + 1u, params.tableLength - 1u);'],
   M2: ['q = params.unvisitedValue;', 'q = 0.0;'],
   M3: ['if (pa != pb) { return pa > pb; }', 'if (pa != pb) { return pa < pb; }'],
@@ -192,7 +192,7 @@ export function expectNoFailures(stats: EquivalenceStats, label: string): void {
 /**
  * Asserts that every classified selection is EXACT: zero FAIL and zero NEAR_TIE
  *
- * For curated fixtures, where §7.4 makes any NEAR_TIE a failure. Tests with predicted near-ties (G1, G2) assert their predicted class instead
+ * For curated fixtures, where any NEAR_TIE is a failure. Tests with predicted near-ties (G1, G2) assert their predicted class instead
  */
 export function expectAllExact(stats: EquivalenceStats, label: string): void {
   expectNoFailures(stats, label);
