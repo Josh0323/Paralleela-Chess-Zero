@@ -19,7 +19,7 @@ import {
 import { deepFreeze, expectSearchError } from '../helpers/search.js';
 
 describe('initialEdgeStats', () => {
-  // AGZ preprint p. 26 initializes a new edge to N = 0, W = 0, P = p_a
+  // AlphaGo Zero initializes a new edge to N = 0, W = 0, P = p_a
   it('starts at N = 0 and W = 0 with the given prior, and is frozen', () => {
     const stats = initialEdgeStats(0.4);
     expect(stats).toEqual({ prior: 0.4, visits: 0, totalValue: 0 });

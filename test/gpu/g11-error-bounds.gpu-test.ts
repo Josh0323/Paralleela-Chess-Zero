@@ -1,8 +1,8 @@
 /**
- * G11 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §6.3, §9.3): measured float32 error against the frozen bound, and self-consistency
+ * G11: measured float32 error against the frozen bound, and self-consistency
  *
  * For every edge of every shared workload, ρ = |x32 − x64| / bound for q, u and score must be at most 1; the bound constants are
- * the §6.3 values fixed before any G-test ran and are never adjusted here
+ * the values fixed before any GPU test ran and are never adjusted here
  * Self-consistency: the GPU's pick equals the strict-order argmax of its own f32 scores, priors and keys
  * The table check confirms on hardware that the kernel read C[n] and S[n] exactly as built (TBL-1 checks them on the CPU)
  */

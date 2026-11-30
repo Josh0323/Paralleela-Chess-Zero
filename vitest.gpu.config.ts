@@ -1,4 +1,4 @@
-// Real-hardware WebGPU tests (docs/MILESTONE2_GPU_SELECTION_SPEC.md §8)
+// Real-hardware WebGPU tests
 // Use `npm run test:gpu`, which runs this config once per hardware adapter with PCZ_GPU_ADAPTER=<dawn adapter name>
 // The default `npm test` run never matches *.gpu-test.ts, so it stays GPU-free
 import { defineConfig } from 'vitest/config';

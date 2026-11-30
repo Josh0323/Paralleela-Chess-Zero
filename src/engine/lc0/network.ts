@@ -1,9 +1,4 @@
-/**
- * The raw network behind the lc0 evaluator, independent of the inference runtime
- *
- * ONNX Runtime Web, ONNX Runtime Node and a future hand-written WebGPU network all implement Lc0Network
- * The ONNX Runtime adapter is typed structurally so this library never imports onnxruntime itself
- */
+// Typed structurally so the library never imports onnxruntime: the app and the Node tests each pass their own runtime
 
 import { LC0_INPUT_PLANES } from './encoding.js';
 import { Lc0Error } from './errors.js';
@@ -19,10 +14,7 @@ export interface Lc0NetworkOutput {
 }
 
 export interface Lc0Network {
-  /**
-   * @param planes - batch × 112 × 8 × 8 input planes from encodeClassical112
-   * @param batch - Number of positions in planes
-   */
+  /** planes holds batch × 112 × 8 × 8 floats from encodeClassical112 */
   run(planes: Float32Array, batch: number): Promise<Lc0NetworkOutput>;
   dispose?(): Promise<void>;
 }
@@ -35,17 +27,10 @@ export interface OrtSessionLike {
   release?(): Promise<void>;
 }
 
-/** onnxruntime's Tensor constructor, from whichever runtime created the session */
 export type OrtTensorConstructor = new (type: 'float32', data: Float32Array, dims: readonly number[]) => unknown;
 
-/**
- * Wraps an ONNX Runtime session of a model converted with `lc0 leela2onnx`
- *
- * leela2onnx names the input /input/planes and the outputs /output/policy, /output/wdl and /output/mlh
- * Outputs are found by substring so renamed exports still work, and missing policy or WDL outputs fail at creation
- *
- * @throws Lc0Error with code 'invalid-network-output' when the session lacks a policy or WDL output
- */
+// For models converted with `lc0 leela2onnx`, whose outputs are /output/policy, /output/wdl and /output/mlh
+// Outputs are found by substring so renamed exports still work; a missing policy or WDL output fails at creation
 export function createOrtNetwork(session: OrtSessionLike, Tensor: OrtTensorConstructor): Lc0Network {
   const input = session.inputNames[0];
   const find = (part: string): string | undefined => session.outputNames.find((name) => name.includes(part));

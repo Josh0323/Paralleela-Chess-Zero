@@ -1,6 +1,6 @@
 /**
- * Runner hygiene (docs/MILESTONE2_GPU_SELECTION_SPEC.md §8, §15.7): the benchmark's --out handling and Git provenance
- * (scripts/bench-support.mjs), and the §8 backend allowlist shared by scripts/run-gpu-tests.mjs and test/gpu/harness.ts
+ * Runner hygiene: the benchmark's --out handling and Git provenance
+ * (scripts/bench-support.mjs), and the backend allowlist shared by scripts/run-gpu-tests.mjs and test/gpu/harness.ts
  *
  * Nothing here touches a GPU. The CLI cases exit before adapters are listed or the report cache is created
  */
@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import { HARDWARE_BACKENDS } from '../gpu/harness.js';
 
-// Node modules loaded the way test/mcts/encapsulation.test.ts does, since the test config has no Node typings
+// Node modules are loaded dynamically and typed by hand, since the test config has no Node typings
 interface FileSystem {
   readFileSync(path: string | URL, encoding: 'utf8'): string;
   writeFileSync(path: string, data: string): void;

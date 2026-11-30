@@ -1,5 +1,5 @@
 /**
- * TBL-1 to TBL-5 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §3.5, §9.1): the CPU-generated C[n] and S[n] tables
+ * TBL-1 to TBL-5: the CPU-generated C[n] and S[n] tables
  */
 
 import { describe, expect, it } from 'vitest';

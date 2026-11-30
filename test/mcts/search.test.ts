@@ -1,5 +1,5 @@
 /**
- * The engine-contract adapter createSerialPuctSearch(): fixtures F9–F13 of docs/STAGE2A_MCTS_SPEC.md §13
+ * The engine-contract adapter createSerialPuctSearch(): fixtures F9–F13
  *
  * F9 round trip and SearchResult mapping, F10 cancellation, F11 a single legal move, F12 rejected inputs, F13 throwing callbacks
  * Every successful result also passes expectContractResult, which checks the contract guarantees the UI relies on
@@ -12,7 +12,6 @@ import {
   ChessAdapterError,
   ChessState,
   PMCTS_V4_TABLE1_PUCT,
-  UniformEvaluator,
   compareMoveIds,
   type ChessStateSnapshot,
   type Evaluator,
@@ -21,6 +20,7 @@ import {
   type SearchProgress,
   type SearchResult,
 } from '../../src/index.js';
+import { UniformEvaluator } from '../helpers/uniform-evaluator.js';
 import { MctsError, createSerialPuctSearch } from '../../src/mcts/index.js';
 import { F2_FEN, F3_MOVES, F5_TABLE, FOOLS_MATE } from '../fixtures/mcts.js';
 import { playAll } from '../helpers/assertions.js';
@@ -375,7 +375,7 @@ describe('F13 callbacks that throw', () => {
 });
 
 describe('audit boundaries: error precedence (§9.2 order)', () => {
-  // Each case combines two faults; the one checked first by §9.2 must win, and no evaluator call may happen
+  // Each case combines two faults; the one the adapter checks first must win, and no evaluator call may happen
   const illegalSnapshot = { startFen: initial.fen(), moves: ['e2e4', 'e2e4'] };
   const foolsMate = () => playAll(initial, FOOLS_MATE).snapshot();
   const cases: [string, () => ChessStateSnapshot, SearchParams, (error: unknown) => void][] = [

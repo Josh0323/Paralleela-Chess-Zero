@@ -1,155 +1,85 @@
-/**
- * Immutable chess state built on chess.js 1.4.0
- *
- * A ChessState is the pair (startFen, history), where history is the list of moves played from startFen
- * The current position is derived by replaying history on a private chess.js instance
- * Every operation is non-mutating and play() returns a new ChessState
- *
- * The state stores history rather than only the current FEN for a correctness reason
- * FEN encodes placement, side to move, castling rights, en passant target, and move counters
- * FEN does not encode which earlier positions occurred, so threefold repetition cannot be recovered from FEN alone
- * Copying a state by FEN would silently reset repetition counts and could make the search miss forced draws
- */
+// A ChessState is (startFen, history), stored as a chain of position records shared with its ancestors
+// History is kept, not just the FEN, because a FEN cannot recover earlier positions, so threefold repetition would be lost
+// The rules run on our mailbox generator (src/chess/mailbox); chess.js validates FENs and writes SAN, and is the tests' oracle
 
-import { Chess, validateFen, type Move as ChessJsMove } from 'chess.js';
+import { Chess, validateFen } from 'chess.js';
 
 import { ChessAdapterError } from './errors.js';
 import {
-  compareMoveIds,
-  formatMoveId,
-  parseMoveId,
-  toMoveId,
-  type LegalMove,
-  type MoveId,
-  type MoveSpec,
-} from './move.js';
-import { isPromotionPiece, isSquare, opponent, type Color, type PieceType, type Square } from './types.js';
+  epCaptureLegal,
+  inCheck,
+  insufficientMaterial,
+  keyFrom,
+  keyPromotion,
+  keyTo,
+  legalMoveKeys,
+  makeMove,
+} from './mailbox/movegen.js';
+import { BLACK, KING, PAWN, positionFromFen, positionToFen, squareName, type Position } from './mailbox/position.js';
+import { formatMoveId, toMoveId, type LegalMove, type MoveId, type MoveSpec } from './move.js';
+import { opponent, type Color, type PieceType, type PromotionPiece, type Square } from './types.js';
 
-/** FEN of the standard initial position */
 export const STANDARD_START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
-/**
- * Reasons chess.js 1.4.0 reports a position as drawn
- *
- * Several reasons can hold at once, for example stalemate on a repeated position
- * Dead positions beyond chess.js's insufficient-material patterns are not detected
- */
+// Several reasons can hold at once; dead positions beyond chess.js's insufficient-material patterns are not detected
 export type DrawReason = 'stalemate' | 'insufficient-material' | 'threefold-repetition' | 'fifty-move-rule';
 
-/**
- * Terminal classification of a position
- *
- * kind is 'ongoing' exactly when chess.js isGameOver() is false, which the adapter asserts
- * A checkmate is reported as checkmate even if a draw-by-rule condition also holds
- */
+// Checkmate wins over a draw-by-rule condition that also holds
 export type GameStatus =
   | { readonly kind: 'ongoing' }
   | { readonly kind: 'checkmate'; readonly winner: Color }
   | { readonly kind: 'draw'; readonly reasons: readonly DrawReason[] };
 
-/**
- * How each chess.js draw reason relates to the FIDE Laws of Chess (effective 1 January 2023)
- *
- * chess.js treats every listed reason as an immediate game end
- * Under FIDE, threefold repetition (Article 9.2) and the fifty-move rule (Article 9.3) require a claim by the player to move
- * FIDE's automatic counterparts are fivefold repetition (Article 9.6.1) and the 75-move rule (Article 9.6.2), which chess.js does not model separately
- * Whether the search should treat claimable draws as terminal is a Stage 2 decision documented in docs/CHESS_ADAPTER.md
- */
-export const DRAW_REASON_FIDE: Readonly<
-  Record<DrawReason, { readonly article: string; readonly adjudication: 'automatic' | 'claim' }>
-> = Object.freeze({
-  stalemate: Object.freeze({ article: '5.2.1', adjudication: 'automatic' }),
-  // chess.js detects only a subset of FIDE dead positions: K v K, K v K plus one minor piece, and kings with only bishops all on one square color
-  'insufficient-material': Object.freeze({ article: '5.2.2', adjudication: 'automatic' }),
-  'threefold-repetition': Object.freeze({ article: '9.2', adjudication: 'claim' }),
-  'fifty-move-rule': Object.freeze({ article: '9.3', adjudication: 'claim' }),
-});
-
-/**
- * JSON-safe serialization that preserves repetition-relevant history
- *
- * Replaying moves from startFen reproduces the exact state, including repetition counts accumulated since startFen
- * Positions that occurred before startFen are unknown, and no serialization can recover them
- */
+// Replaying moves from startFen reproduces repetition counts since startFen; positions before it are unknown
 export interface ChessStateSnapshot {
   readonly startFen: string;
   readonly moves: readonly string[];
 }
 
-/** Plain-data inspection view for debugging, logging, and future UI diagnostics */
-export interface ChessStateDescription {
-  readonly fen: string;
-  readonly startFen: string;
-  readonly sideToMove: Color;
+interface PositionRecord {
+  readonly parent: PositionRecord | null;
+  /** The move that led here, null at startFen */
+  readonly move: MoveId | null;
+  readonly position: Position;
   readonly ply: number;
-  readonly history: readonly MoveId[];
-  readonly inCheck: boolean;
-  readonly status: GameStatus;
-  readonly legalMoves: readonly MoveId[];
+  /** Filled on first use */
+  fen: string | undefined;
 }
 
-/**
- * Immutable chess position with the move history needed for repetition-sensitive rules
- *
- * Mutation: no public method mutates a ChessState, and every instance is frozen
- * Isolation: each instance owns a private chess.js object that is never exposed or shared
- * Sibling branches created by play() therefore cannot observe each other's moves
- * Cost: play() replays the full history from startFen because chess.js 1.4.0 has no public clone operation
- * The replay cost is linear in game length, which is acceptable for a correctness baseline
- */
+// Positions are never written after creation, so sibling branches cannot observe each other's moves
 export class ChessState {
-  /** Canonical FEN the history is replayed from, as normalized by fromFen */
+  /** Normalized by fromFen */
   readonly startFen: string;
 
-  // ECMAScript private fields are unaffected by Object.freeze, which allows lazy caches on a frozen instance
-  // They are also invisible to callers at runtime, unlike TypeScript private members
-  readonly #history: readonly MoveId[];
-  readonly #game: Chess;
+  // Private fields are unaffected by Object.freeze, which allows lazy caches on a frozen instance
+  readonly #record: PositionRecord;
+  #history: readonly MoveId[] | undefined;
+  #keys: readonly number[] | undefined;
+  #keyById: ReadonlyMap<MoveId, number> | undefined;
+  #legalIds: readonly MoveId[] | undefined;
   #legalMoves: readonly LegalMove[] | undefined;
   #legalById: ReadonlyMap<MoveId, LegalMove> | undefined;
+  #sans: ReadonlyMap<string, string> | undefined;
   #status: GameStatus | undefined;
 
-  private constructor(startFen: string, history: readonly MoveId[], game: Chess) {
+  private constructor(startFen: string, record: PositionRecord) {
     this.startFen = startFen;
-    this.#history = history;
-    this.#game = game;
+    this.#record = record;
     Object.freeze(this);
   }
 
-  /** Creates the standard initial position with empty history */
   static initial(): ChessState {
     return ChessState.fromFen(STANDARD_START_FEN);
   }
 
-  /**
-   * Creates a state from a FEN with empty history
-   *
-   * The FEN must have all six fields because chess.js would otherwise silently default missing castling, en passant, and counter fields
-   * Beyond chess.js validateFen, this also rejects castling rights without the king and rook on their home squares
-   * chess.js 1.4.0 accepts such FENs and then generates castling moves without a rook
-   * It also rejects positions where the side not to move is in check, since such positions cannot arise legally
-   * The FEN is normalized through chess.js so an en passant target with no legal capture is dropped
-   * Normalizing matters because chess.js includes the en passant square in its repetition hash
-   * An unusable target in the start FEN would otherwise make the start position look different from later identical positions
-   *
-   * @param fen - Six-field FEN string
-   * @returns A state whose history starts at this position
-   * @throws ChessAdapterError with code 'invalid-fen' when validation fails
-   */
+  // Stricter than chess.js validateFen: six fields, castling rights only with king and rook at home, side not to move not in check
+  // Normalizing through chess.js drops an en passant square no pawn can capture; chess.js hashes that square for repetition,
+  // so keeping it would make the start position look different from later identical positions
   static fromFen(fen: string): ChessState {
     const canonical = validateAndNormalizeFen(fen);
-    return new ChessState(canonical, Object.freeze([]), new Chess(canonical));
+    return new ChessState(canonical, rootRecord(canonical));
   }
 
-  /**
-   * Reconstructs a state by replaying a snapshot's moves from its start FEN
-   *
-   * Every move is checked for legality during replay, so a corrupted snapshot cannot produce an inconsistent state
-   *
-   * @param snapshot - Value produced by snapshot() or JSON.parse of it
-   * @returns The reconstructed state
-   * @throws ChessAdapterError with code 'invalid-snapshot' when the shape, start FEN, or any move is invalid
-   */
   static fromSnapshot(snapshot: ChessStateSnapshot): ChessState {
     const raw: unknown = snapshot;
     if (
@@ -162,8 +92,9 @@ export class ChessState {
     }
     try {
       const startFen = validateAndNormalizeFen(snapshot.startFen);
-      const history = Object.freeze(snapshot.moves.map((move) => toMoveId(move)));
-      return new ChessState(startFen, history, replay(startFen, history));
+      let state = new ChessState(startFen, rootRecord(startFen));
+      for (const move of snapshot.moves) state = state.play(toMoveId(move));
+      return state;
     } catch (error) {
       if (error instanceof ChessAdapterError && error.code !== 'invariant-violation') {
         throw new ChessAdapterError('invalid-snapshot', `Snapshot could not be replayed: ${error.message}`, { cause: error });
@@ -172,192 +103,126 @@ export class ChessState {
     }
   }
 
-  /** Color of the side to move */
   get sideToMove(): Color {
-    return this.#game.turn();
+    return this.#record.position.turn === BLACK ? 'b' : 'w';
   }
 
-  /** Number of half-moves played since startFen */
   get ply(): number {
-    return this.#history.length;
+    return this.#record.ply;
   }
 
-  /**
-   * Current position as FEN
-   *
-   * This is lossy with respect to repetition history and must not be used to copy a state
-   * chess.js emits the en passant square only when an en passant capture is legal, so the output can differ from the input FEN
-   */
+  // Lossy: it has no repetition history, so never copy a state through it
   fen(): string {
-    return this.#game.fen();
+    return fenOf(this.#record);
   }
 
-  /** Moves played since startFen, as a frozen array */
   history(): readonly MoveId[] {
+    if (this.#history === undefined) {
+      const moves: MoveId[] = new Array<MoveId>(this.#record.ply);
+      for (let record = this.#record; record.move !== null; record = record.parent!) moves[record.ply - 1] = record.move;
+      this.#history = Object.freeze(moves);
+    }
     return this.#history;
   }
 
-  /** True when the side to move is in check */
-  inCheck(): boolean {
-    return this.#game.inCheck();
+  /** FENs of the last count positions, oldest first; fewer when the game since startFen is shorter */
+  recentFens(count: number): readonly string[] {
+    const fens: string[] = [];
+    for (let record: PositionRecord | null = this.#record; record !== null && fens.length < count; record = record.parent) {
+      fens.push(fenOf(record));
+    }
+    return Object.freeze(fens.reverse());
   }
 
-  /**
-   * Legal moves for the side to move, sorted by compareMoveIds
-   *
-   * chess.js generates strictly legal moves, so moves leaving the mover's king in check are excluded
-   * The order is deterministic and independent of chess.js's undocumented generation order
-   * The result is cached because the state is immutable
-   *
-   * @returns Frozen array of frozen LegalMove objects
-   * @throws ChessAdapterError with code 'invariant-violation' if chess.js output breaks an adapter assumption
-   */
+  inCheck(): boolean {
+    return inCheck(this.#record.position);
+  }
+
+  // Sorted by compareMoveIds, because move keys ascend in MoveId order
   legalMoves(): readonly LegalMove[] {
     if (this.#legalMoves === undefined) {
-      const turn = this.#game.turn();
-      const moves = this.#game.moves({ verbose: true }).map(toLegalMove);
-      moves.sort((a, b) => compareMoveIds(a.id, b.id));
-      for (let i = 0; i < moves.length; i++) {
-        const move = moves[i]!;
-        // A move attributed to the wrong color would mean the position or turn was corrupted
-        if (move.color !== turn) {
-          throw invariant(`Generated move ${move.id} for ${move.color} while ${turn} is to move`);
-        }
-        // Duplicate identifiers would merge two distinct moves into one search edge
-        if (i > 0 && moves[i - 1]!.id === move.id) {
-          throw invariant(`Duplicate move identifier ${move.id} in position ${this.fen()}`);
-        }
-      }
-      this.#legalMoves = Object.freeze(moves);
+      const position = this.#record.position;
+      const color = this.sideToMove;
+      const san = (id: MoveId): string => this.#san(id);
+      this.#legalMoves = Object.freeze(this.#legalKeys().map((key) => legalMove(position, key, color, san)));
     }
     return this.#legalMoves;
   }
 
-  /** Identifiers of legalMoves() in the same deterministic order */
   legalMoveIds(): readonly MoveId[] {
-    return Object.freeze(this.legalMoves().map((move) => move.id));
+    if (this.#legalIds === undefined) this.#legalIds = Object.freeze(this.#legalKeys().map(moveIdOf));
+    return this.#legalIds;
   }
 
-  /**
-   * Looks up a legal move by identifier or description
-   *
-   * @param move - UCI string, MoveSpec, or LegalMove
-   * @returns The matching LegalMove, or undefined when the move is well-formed but illegal here
-   * @throws ChessAdapterError with code 'malformed-move' when the input is structurally invalid
-   */
+  // undefined when the move is well-formed but illegal here
   findLegalMove(move: string | MoveSpec): LegalMove | undefined {
-    return this.#legalMap().get(toMoveId(move));
+    if (this.#legalById === undefined) this.#legalById = new Map(this.legalMoves().map((legal) => [legal.id, legal]));
+    return this.#legalById.get(toMoveId(move));
   }
 
-  /**
-   * Returns the successor state after a legal move, leaving this state unchanged
-   *
-   * Legality is checked against this state's exact identifier set before chess.js is involved
-   * This guards against chess.js object-move matching, which ignores a promotion field on non-promotion moves
-   * Moves are still accepted after a draw by rule because legal moves exist, so callers must check status() themselves
-   *
-   * @param move - UCI string, MoveSpec, or LegalMove
-   * @returns A new ChessState with the move appended to history
-   * @throws ChessAdapterError with code 'malformed-move' for structurally invalid input
-   * @throws ChessAdapterError with code 'illegal-move' when the move is not legal in this position
-   */
+  // The exact identifier must be legal, so a promotion suffix on a non-promotion move is rejected
+  // Moves are still accepted after a draw by rule, so callers must check status() themselves
   play(move: string | MoveSpec): ChessState {
     const id = toMoveId(move);
-    if (!this.#legalMap().has(id)) {
+    if (this.#keyById === undefined) {
+      const keys = this.#legalKeys();
+      this.#keyById = new Map(this.legalMoveIds().map((legal, i) => [legal, keys[i]!]));
+    }
+    const key = this.#keyById.get(id);
+    if (key === undefined) {
       throw new ChessAdapterError('illegal-move', `Illegal move ${id} in position ${this.fen()}`);
     }
-    const history = Object.freeze([...this.#history, id]);
-    return new ChessState(this.startFen, history, replay(this.startFen, history));
+    const parent = this.#record;
+    return new ChessState(this.startFen, { parent, move: id, position: makeMove(parent.position, key), ply: parent.ply + 1, fen: undefined });
   }
 
-  /**
-   * Terminal classification of the current position
-   *
-   * Checkmate is tested first so a mating move that also completes 100 half-moves is classified as checkmate
-   * This matches FIDE Article 5.1.1, where checkmate immediately ends the game
-   * It is also consistent with the checkmate-precedence clause FIDE attaches to the 75-move rule in Article 9.6.2
-   * chess.js isDraw() alone would report that position as drawn
-   * Draw reasons are listed in the fixed order of DrawReason so the result is deterministic
-   *
-   * @throws ChessAdapterError with code 'invariant-violation' if the classification disagrees with chess.js isGameOver()
-   */
+  // Checkmate is tested first, so a mating move that also reaches 100 half-moves is a checkmate, as in FIDE, not a draw
   status(): GameStatus {
     if (this.#status === undefined) {
-      const game = this.#game;
-      let status: GameStatus;
-      if (game.isCheckmate()) {
-        status = Object.freeze({ kind: 'checkmate', winner: opponent(game.turn()) });
+      const position = this.#record.position;
+      const stuck = this.#legalKeys().length === 0;
+      const check = inCheck(position);
+      if (stuck && check) {
+        this.#status = Object.freeze({ kind: 'checkmate', winner: opponent(this.sideToMove) });
       } else {
         const reasons: DrawReason[] = [];
-        if (game.isStalemate()) reasons.push('stalemate');
-        if (game.isInsufficientMaterial()) reasons.push('insufficient-material');
-        if (game.isThreefoldRepetition()) reasons.push('threefold-repetition');
-        if (game.isDrawByFiftyMoves()) reasons.push('fifty-move-rule');
-        status =
-          reasons.length > 0
-            ? Object.freeze({ kind: 'draw', reasons: Object.freeze(reasons) })
-            : Object.freeze({ kind: 'ongoing' });
+        if (stuck) reasons.push('stalemate');
+        if (insufficientMaterial(position)) reasons.push('insufficient-material');
+        if (isThreefold(this.#record)) reasons.push('threefold-repetition');
+        if (position.halfmoves >= 100) reasons.push('fifty-move-rule');
+        this.#status =
+          reasons.length > 0 ? Object.freeze({ kind: 'draw', reasons: Object.freeze(reasons) }) : Object.freeze({ kind: 'ongoing' });
       }
-      // The search will rely on exactly one terminal predicate, so disagreement with chess.js must fail loudly
-      if ((status.kind !== 'ongoing') !== game.isGameOver()) {
-        throw invariant(`Status ${status.kind} disagrees with chess.js isGameOver() in ${this.fen()}`);
-      }
-      // A nonterminal position without legal moves would leave the search with no edge to expand
-      // perft(1) counts strictly legal moves without building verbose Move objects, which keeps this check cheap
-      // Verbose generation computes SAN and an after-FEN per move and costs several times more
-      // In chess.js 1.4.0 perft uses _makeMove and _undoMove, which never touch the repetition counts
-      // Only the public undo() decrements those counts, so this check cannot corrupt threefold detection
-      if (status.kind === 'ongoing' && game.perft(1) === 0) {
-        throw invariant(`Ongoing position has no legal moves: ${this.fen()}`);
-      }
-      this.#status = status;
     }
     return this.#status;
   }
 
-  /** True when status() is not 'ongoing' */
   isTerminal(): boolean {
     return this.status().kind !== 'ongoing';
   }
 
-  /**
-   * History-preserving serialization
-   *
-   * ChessState.fromSnapshot(state.snapshot()) reproduces the same position, history, and repetition behavior
-   */
   snapshot(): ChessStateSnapshot {
-    return Object.freeze({ startFen: this.startFen, moves: Object.freeze([...this.#history]) });
+    return Object.freeze({ startFen: this.startFen, moves: Object.freeze([...this.history()]) });
   }
 
-  /** JSON.stringify uses the history-preserving snapshot rather than the lossy FEN */
+  // JSON.stringify uses the history-preserving snapshot rather than the lossy FEN
   toJSON(): ChessStateSnapshot {
     return this.snapshot();
   }
 
-  /** Plain-data view of the state for debugging and diagnostics */
-  describe(): ChessStateDescription {
-    return Object.freeze({
-      fen: this.fen(),
-      startFen: this.startFen,
-      sideToMove: this.sideToMove,
-      ply: this.ply,
-      history: this.#history,
-      inCheck: this.inCheck(),
-      status: this.status(),
-      legalMoves: this.legalMoveIds(),
-    });
+  #legalKeys(): readonly number[] {
+    if (this.#keys === undefined) this.#keys = legalMoveKeys(this.#record.position);
+    return this.#keys;
   }
 
-  /** Text diagram of the board from chess.js, intended only for debugging */
-  ascii(): string {
-    return this.#game.ascii();
-  }
-
-  #legalMap(): ReadonlyMap<MoveId, LegalMove> {
-    if (this.#legalById === undefined) {
-      this.#legalById = new Map(this.legalMoves().map((move) => [move.id, move]));
+  // SAN is only for display, so chess.js writes it, once per position and only when asked
+  #san(id: MoveId): string {
+    if (this.#sans === undefined) {
+      this.#sans = new Map(new Chess(this.fen()).moves({ verbose: true }).map((move) => [move.lan, move.san]));
     }
-    return this.#legalById;
+    const san = this.#sans.get(id);
+    if (san === undefined) throw invariant(`chess.js has no SAN for ${id} in ${this.fen()}`);
+    return san;
   }
 }
 
@@ -383,6 +248,7 @@ function validateAndNormalizeFen(fen: string): string {
   }
   const game = new Chess(fen);
 
+  // chess.js accepts castling rights without the rook and then generates castling moves without one
   const castling = fields[2]!;
   if (castling !== '-') {
     for (const right of castling) {
@@ -410,63 +276,63 @@ function validateAndNormalizeFen(fen: string): string {
   return game.fen();
 }
 
-/**
- * Rebuilds a chess.js instance from startFen and a move list
- *
- * Each move is applied through chess.js and the move it actually played is compared with the requested identifier
- * The comparison detects any case where chess.js matched a different move than requested
- */
-function replay(startFen: string, history: readonly MoveId[]): Chess {
-  const game = new Chess(startFen);
-  for (const id of history) {
-    const spec = parseMoveId(id);
-    let played: ChessJsMove;
-    try {
-      played = game.move(
-        spec.promotion === undefined
-          ? { from: spec.from, to: spec.to }
-          : { from: spec.from, to: spec.to, promotion: spec.promotion },
-      );
-    } catch (error) {
-      throw new ChessAdapterError('illegal-move', `Illegal move ${id} during replay at ${game.fen()}`, { cause: error });
-    }
-    if (played.lan !== id) {
-      throw new ChessAdapterError('illegal-move', `chess.js played ${played.lan} when ${id} was requested at ${played.before}`);
-    }
-  }
-  return game;
+function rootRecord(fen: string): PositionRecord {
+  return { parent: null, move: null, position: positionFromFen(fen), ply: 0, fen };
 }
 
-function toLegalMove(move: ChessJsMove): LegalMove {
-  if (!isSquare(move.from) || !isSquare(move.to)) {
-    throw invariant(`chess.js produced a move with invalid squares: ${move.lan}`);
+function fenOf(record: PositionRecord): string {
+  record.fen ??= positionToFen(record.position, epCaptureLegal(record.position));
+  return record.fen;
+}
+
+// Only positions since the last capture or pawn move are compared, since no earlier position can recur
+function isThreefold(record: PositionRecord): boolean {
+  const { hashLo, hashHi, halfmoves } = record.position;
+  let count = 1;
+  let earlier = record.parent;
+  for (let back = 1; earlier !== null && back <= halfmoves; back++, earlier = earlier.parent) {
+    if (earlier.position.hashLo === hashLo && earlier.position.hashHi === hashHi && ++count === 3) return true;
   }
-  if (move.promotion !== undefined && !isPromotionPiece(move.promotion)) {
-    throw invariant(`chess.js produced an invalid promotion piece: ${move.lan}`);
-  }
-  const spec: MoveSpec =
-    move.promotion === undefined
-      ? { from: move.from, to: move.to }
-      : { from: move.from, to: move.to, promotion: move.promotion };
-  const id = formatMoveId(spec);
-  // Our identifier must equal chess.js's own long-algebraic field, otherwise replay could not round-trip
-  if (id !== move.lan) {
-    throw invariant(`Identifier ${id} differs from chess.js lan ${move.lan}`);
-  }
-  const castling = move.isKingsideCastle() ? 'kingside' : move.isQueensideCastle() ? 'queenside' : null;
-  const base = {
-    ...spec,
+  return false;
+}
+
+const PIECE_TYPES: readonly PieceType[] = ['p', 'n', 'b', 'r', 'q', 'k'];
+const moveIds: MoveId[] = [];
+
+function moveIdOf(key: number): MoveId {
+  const promotion = keyPromotion(key);
+  const spec = { from: squareName(keyFrom(key)) as Square, to: squareName(keyTo(key)) as Square };
+  moveIds[key] ??= formatMoveId(promotion === 0 ? spec : { ...spec, promotion: PIECE_TYPES[promotion - 1] as PromotionPiece });
+  return moveIds[key];
+}
+
+function legalMove(position: Position, key: number, color: Color, san: (id: MoveId) => string): LegalMove {
+  const id = moveIdOf(key);
+  const from = keyFrom(key);
+  const to = keyTo(key);
+  const promotion = keyPromotion(key);
+  const piece = position.board[from]! & 7;
+  const target = position.board[to]!;
+  const isEnPassant = piece === PAWN && to === position.ep && target === 0 && (from & 7) !== (to & 7);
+  const captured = isEnPassant ? 'p' : target === 0 ? undefined : PIECE_TYPES[(target & 7) - 1]!;
+  const castling = piece === KING && to - from === 2 ? 'kingside' : piece === KING && from - to === 2 ? 'queenside' : null;
+  const move = {
+    from: squareName(from) as Square,
+    to: squareName(to) as Square,
+    ...(promotion === 0 ? {} : { promotion: PIECE_TYPES[promotion - 1] as PromotionPiece }),
     id,
-    color: move.color,
-    piece: move.piece as PieceType,
-    san: move.san,
-    // chess.js isCapture() is false for en passant, so capture status is derived from the captured piece instead
-    isCapture: move.captured !== undefined,
-    isEnPassant: move.isEnPassant(),
+    color,
+    piece: PIECE_TYPES[piece - 1]!,
+    get san(): string {
+      return san(id);
+    },
+    isCapture: captured !== undefined,
+    isEnPassant,
     castling,
-    isDoublePawnPush: move.isBigPawn(),
+    isDoublePawnPush: piece === PAWN && Math.abs(to - from) === 16,
+    ...(captured === undefined ? {} : { captured }),
   } as const;
-  return Object.freeze(move.captured === undefined ? base : { ...base, captured: move.captured as PieceType });
+  return Object.freeze(move);
 }
 
 function invariant(message: string): ChessAdapterError {

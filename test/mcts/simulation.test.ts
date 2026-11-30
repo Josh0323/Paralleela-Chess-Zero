@@ -3,17 +3,18 @@
  *
  * Every simulation goes through simulateChecked, which runs assertTreeInvariants (I1–I8, I13),
  * checks that priors never change (I7) and that exactly the traced edges gained a visit (I10)
- * Root scores from the specification's tables are cross-checked with Stage 1 scorePuctEdges before each simulation
+ * Hand-derived root scores are cross-checked with scorePuctEdges before each simulation
  */
 
 import { describe, expect, it } from 'vitest';
 
-import { ChessState, UniformEvaluator, scorePuctEdges } from '../../src/index.js';
+import { ChessState, scorePuctEdges } from '../../src/index.js';
+import { UniformEvaluator } from '../helpers/uniform-evaluator.js';
 import { SerialMcts, type TreeView } from '../../src/mcts/index.js';
 import { C1, F5_TABLE, F5_WDL_TABLE } from '../fixtures/mcts.js';
 import { countExpanded, countingEvaluator, edgeAt, pathOf, runChecked, scriptedEvaluator, simulateChecked } from '../helpers/mcts.js';
 
-/** PUCT scores of the named root moves, from Stage 1, for comparison with the specification's hand-derived tables */
+/** PUCT scores of the named root moves, from scorePuctEdges, for comparison with hand-derived tables */
 function rootScores(search: SerialMcts, ...moves: string[]): number[] {
   const edges = search.rootStatistics().map(({ action, prior, visits, totalValue }) => ({ action, stats: { prior, visits, totalValue } }));
   const scores = scorePuctEdges(edges, C1.puct);

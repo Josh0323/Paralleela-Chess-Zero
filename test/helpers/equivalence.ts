@@ -1,9 +1,9 @@
 /**
- * The CPU/GPU equivalence rule of docs/MILESTONE2_GPU_SELECTION_SPEC.md §6–§7, as test code
+ * The CPU/GPU equivalence rule
  *
- * The oracle is Stage 1 selectPuctAction on the node's original f64 statistics, called unchanged
+ * The oracle is selectPuctAction on the node's original f64 statistics, called unchanged
  * The admissible set A depends only on the oracle and the f32 inputs, so a node's predicted class is known before the GPU runs
- * Every constant below is the frozen value of §6.3; none is tuned to observations
+ * Every constant below was fixed before any GPU test ran; none is tuned to observations
  */
 
 import { selectPuctAction, type PuctOptions, type PuctSelection } from '../../src/index.js';
@@ -17,7 +17,7 @@ import { SELECT_STATUS } from '../../src/gpu/select.wgsl.js';
 export const U = 2 ** -24;
 /** Smallest normal f32 */
 export const ETA = 2 ** -126;
-/** §6.3, frozen before any G-test ran */
+/** Frozen before any GPU test ran */
 export const BOUND = Object.freeze({ qVisited: 7.06, qUnvisited: 2.01, u: 11.1, componentQVisited: 6.05, componentU: 10.08 });
 
 export type Reason = 'SCORE_WITHIN_TAU' | 'PRIOR_F32_COLLISION' | 'SUBNORMAL_PRIOR';
@@ -35,9 +35,9 @@ export interface EdgeAnalysis {
   readonly q64: number;
   readonly u64: number;
   readonly s64: number;
-  /** §6.3 score bound */
+  /** Score bound */
   readonly tau: number;
-  /** §6.3 component bounds used by G11 */
+  /** Component bounds used by G11 */
   readonly boundQ: number;
   readonly boundU: number;
 }
@@ -138,7 +138,7 @@ export function analyzeNode(tree: IndexedTree, tables: SelectionTables, node: nu
   return { node, edgeStart, oracle, n, c32, s32, edges, admissible, predicted: admissible.size === 1 ? 'EXACT' : 'NEAR_TIE' };
 }
 
-/** Compares one GPU result for an expanded node with its analysis (§7.1–§7.3) */
+/** Compares one GPU result for an expanded node with its analysis */
 export function compareResult(analysis: NodeAnalysis, gpu: GpuSelectionResult): Comparison {
   const base = { node: analysis.node, predicted: analysis.predicted, oracleIndex: analysis.oracle.index, gpuIndex: gpu.localIndex };
   const fail = (detail: string): Comparison => ({ ...base, classification: 'FAIL', reasons: [], detail });
@@ -164,7 +164,7 @@ export function compareResult(analysis: NodeAnalysis, gpu: GpuSelectionResult): 
   };
 }
 
-/** Self-consistency (§7.4): the GPU's pick is the strict-order argmax of its own f32 score, prior and key, for some flush model */
+/** Self-consistency: the GPU's pick is the strict-order argmax of its own f32 score, prior and key, for some flush model */
 export function selfConsistent(analysis: NodeAnalysis, diag: Float32Array, offset: number, gpuIndex: number): boolean {
   return [false, true].some((flush) => {
     let best = -1;

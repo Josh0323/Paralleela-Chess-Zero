@@ -1,10 +1,11 @@
 /**
- * Root reports: statistics with q = null for unvisited edges (D11), π at τ = 1, the greedy tie-break (D12), and describe()
+ * Root reports: statistics with q = null for unvisited edges, π at τ = 1, the greedy tie-break, and describe()
  */
 
 import { describe, expect, it } from 'vitest';
 
-import { ChessState, UniformEvaluator } from '../../src/index.js';
+import { ChessState } from '../../src/index.js';
+import { UniformEvaluator } from '../helpers/uniform-evaluator.js';
 import { SerialMcts, type TreeView } from '../../src/mcts/index.js';
 import { C1, F4_FEN, F5_TABLE, F6_TABLE } from '../fixtures/mcts.js';
 import { edgeAt, runChecked, scriptedEvaluator } from '../helpers/mcts.js';

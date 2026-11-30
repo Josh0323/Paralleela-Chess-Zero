@@ -1,7 +1,7 @@
 /**
  * Move identifiers, parsing, ordering, and conversion to and from chess.js
  *
- * Search edges will be keyed by MoveId, and the future policy-index mapping will consume MoveSpec
+ * Search edges are keyed by MoveId
  * An identifier that changed between runs or collided between moves would silently corrupt N(s,a) and P(s,a)
  */
 

@@ -1,5 +1,5 @@
 /**
- * SER-1 and SER-1b (docs/MILESTONE2_GPU_SELECTION_SPEC.md §3.4, §9.1): the move key preserves canonical MoveId order exactly
+ * SER-1 and SER-1b: the move key preserves canonical MoveId order exactly
  *
  * Sorting all 20480 structural strings with compareMoveIds and finding strictly increasing keys proves the order isomorphism,
  * because both are strict total orders on the same finite set

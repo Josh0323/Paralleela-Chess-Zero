@@ -1,5 +1,5 @@
 /**
- * Terminal leaves are scored by the rules and never evaluated (D3, D4, T6–T9)
+ * Terminal leaves are scored by the rules and never evaluated
  *
  * F2: fifty-move draws, checkmate precedence on the 100th half-move, and reuse of cached terminal values
  * F3: threefold repetition depends on the history, including the history before the root, not on the FEN
@@ -8,7 +8,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { ChessState, UniformEvaluator, scorePuctEdges } from '../../src/index.js';
+import { ChessState, scorePuctEdges } from '../../src/index.js';
+import { UniformEvaluator } from '../helpers/uniform-evaluator.js';
 import { SerialMcts } from '../../src/mcts/index.js';
 import { C1, F2_FEN, F3_MOVES, F4_FEN } from '../fixtures/mcts.js';
 import { playAll } from '../helpers/assertions.js';

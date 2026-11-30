@@ -1,5 +1,5 @@
 /**
- * F6: two move orders reach the same position, and the tree keeps them as separate nodes (D1, D2)
+ * F6: two move orders reach the same position, and the tree keeps them as separate nodes
  *
  * A transposition table keyed by position would merge the depth-3 nodes, give 6 evaluator calls instead of 7, and mix their statistics
  * The depth-3 script entries give only a value, so they get uniform priors, which pass validation and are never read within 6 simulations

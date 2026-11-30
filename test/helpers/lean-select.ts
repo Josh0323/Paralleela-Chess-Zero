@@ -1,18 +1,18 @@
 /**
- * Lean CPU selection baseline for the P5 benchmark (docs/MILESTONE2_GPU_SELECTION_SPEC.md §10, §15)
+ * Lean CPU selection baseline for the benchmark
  *
  * It does, in f64 on the CPU, the per-request work the GPU kernel does, and nothing else:
  * - the exact integer visit sum n;
- * - for each edge, q = (N == 0 ? unvisitedValue : W / N) and u = C[n] · ((P · S[n]) / (1 + N)), grouped exactly as Stage 1;
- * - the argmax under Stage 1's strict order: larger score, then larger prior, then smaller move key
+ * - for each edge, q = (N == 0 ? unvisitedValue : W / N) and u = C[n] · ((P · S[n]) / (1 + N)), grouped exactly as in selectPuctAction;
+ * - the argmax under selectPuctAction's strict order: larger score, then larger prior, then smaller move key
  *
  * Everything the kernel does not do per request is hoisted into buildLeanTree, outside any timing:
- * - option and edge validation: the snapshot already passed Stage 1's validators when it was serialized (§3.6);
- * - C[n] = explorationCoefficient(schedule, n) and S[n] = Math.sqrt(n), computed with the Stage 1 functions, as the GPU's tables are;
+ * - option and edge validation: the snapshot already passed the CPU validators when it was serialized;
+ * - C[n] = explorationCoefficient(schedule, n) and S[n] = Math.sqrt(n), computed with the CPU functions, as the GPU's tables are;
  * - flat typed arrays of the snapshot's original f64 statistics, so nothing is allocated per request
  *
- * Because the operations and their grouping are Stage 1's, the scores are bit-identical to selectPuctAction's,
- * and the move key order equals compareMoveIds order (§3.4), so the pick equals selectPuctAction(...).index on every node
+ * Because the operations and their grouping match selectPuctAction's, the scores are bit-identical to its scores,
+ * and the move key order equals compareMoveIds order, so the pick equals selectPuctAction(...).index on every node
  * test/gpu-cpu/lean-select.test.ts checks that, and the benchmark rechecks it for every timed request
  *
  * Test and benchmark code only: production CPU PUCT (src/search) is unchanged and does not use this

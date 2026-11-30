@@ -1,11 +1,12 @@
 /**
- * Search creation: root evaluation outside the simulation count (D6), terminal roots (D7), and option validation
- * Fixtures F1 (creation) and F4 (terminal roots) of docs/STAGE2A_MCTS_SPEC.md §13
+ * Search creation: root evaluation outside the simulation count, terminal roots, and option validation
+ * Fixtures F1 (creation) and F4 (terminal roots)
  */
 
 import { describe, expect, it } from 'vitest';
 
-import { ChessState, UniformEvaluator, type Evaluator } from '../../src/index.js';
+import { ChessState, type Evaluator } from '../../src/index.js';
+import { UniformEvaluator } from '../helpers/uniform-evaluator.js';
 import { SerialMcts, assertTreeInvariants, type MctsOptions } from '../../src/mcts/index.js';
 import { C1, F4_STALEMATE_ROOT_FEN, FOOLS_MATE } from '../fixtures/mcts.js';
 import { playAll } from '../helpers/assertions.js';

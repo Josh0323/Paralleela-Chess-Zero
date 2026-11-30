@@ -1,10 +1,5 @@
-/**
- * Immutable upload of a tree snapshot and its lookup tables (docs/MILESTONE2_GPU_SELECTION_SPEC.md §3.2, §3.5)
- *
- * The node, edge, and table buffers are created mappedAtCreation with usage STORAGE | COPY_SRC and without COPY_DST,
- * so after creation no queue write or copy can target them, and the kernel binds them read-only
- * COPY_SRC exists only so tests can read the bytes back and confirm they never changed (G9)
- */
+// Snapshot and table buffers are filled at creation and have no COPY_DST, so nothing can write them afterwards
+// COPY_SRC exists only so tests can read the bytes back and confirm they never changed
 
 import { BUFFER_USAGE, maxStorageBytes, withErrorScopes, type GpuBufferLike, type GpuDeviceLike } from './device.js';
 import { GpuSelectionError } from './errors.js';
@@ -15,7 +10,7 @@ import type { SelectionTables } from './tables.js';
 /** Usage of every immutable buffer: bindable as storage and readable by copy, never writable after creation */
 export const IMMUTABLE_USAGE = BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_SRC;
 
-/** The parts of an IndexedTree the GPU needs; P4's raw test snapshots supply these directly */
+/** The parts of an IndexedTree the GPU needs; the tests' raw snapshots supply these directly */
 export type SnapshotBytes = Pick<IndexedTree, 'nodeCount' | 'edgeCount' | 'nodeBytes' | 'edgeBytes' | 'maxVisitSum' | 'maxEdgeCount'>;
 
 export interface GpuTreeSnapshot {
@@ -41,15 +36,7 @@ export interface GpuSelectionTables {
   destroy(): void;
 }
 
-/**
- * Uploads a snapshot's node headers and edge records
- *
- * A snapshot with no edges still gets a one-record edge buffer of zeros, because a binding must be at least one array element;
- * no node references it, since every node then has edgeCount 0
- *
- * @throws GpuSelectionError with code 'invalid-request' for inconsistent byte lengths, 'device-limits' for a buffer the device cannot bind,
- *         or 'webgpu-error' for an error reported by WebGPU
- */
+// A snapshot with no edges still gets a one-record edge buffer, because a binding must hold at least one element
 export async function uploadSnapshot(device: GpuDeviceLike, tree: SnapshotBytes): Promise<GpuTreeSnapshot> {
   const { nodeCount, edgeCount, nodeBytes, edgeBytes, maxVisitSum, maxEdgeCount } = tree;
   for (const [name, value] of [['nodeCount', nodeCount], ['edgeCount', edgeCount], ['maxVisitSum', maxVisitSum], ['maxEdgeCount', maxEdgeCount]] as const) {
@@ -100,11 +87,6 @@ export async function uploadSnapshot(device: GpuDeviceLike, tree: SnapshotBytes)
   }
 }
 
-/**
- * Uploads lookup tables built by buildSelectionTables
- *
- * @throws GpuSelectionError with code 'invalid-request', 'device-limits', or 'webgpu-error'
- */
 export async function uploadSelectionTables(device: GpuDeviceLike, tables: SelectionTables): Promise<GpuSelectionTables> {
   const { length, packed, unvisitedValue32 } = tables;
   if (!Number.isSafeInteger(length) || length < 1 || !(packed instanceof Float32Array) || packed.length !== 2 * length) {

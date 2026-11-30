@@ -1,16 +1,17 @@
 import { absoluteModelUrl, type EngineChoice } from '../models';
 import type { EngineHost, HostMessage, WorkerRequest } from './host';
 
-export function createWorkerHost(onMessage: (message: HostMessage) => void, stopTimeoutMs = 1000): EngineHost {
+const STOP_TIMEOUT_MS = 1000;
+
+export function createWorkerHost(onMessage: (message: HostMessage) => void): EngineHost {
   let worker: Worker | null = null;
   let engine: EngineChoice | null = null;
-  let disposed = false;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   const inFlight = new Set<number>();
   const stopping = new Set<number>();
 
   // Always async, so the game never handles a host message in the middle of its own dispatch
-  const emit = (message: HostMessage): void => queueMicrotask(() => !disposed && onMessage(message));
+  const emit = (message: HostMessage): void => queueMicrotask(() => onMessage(message));
   const post = (request: WorkerRequest): void => worker?.postMessage(request);
 
   function clearKillTimer(): void {
@@ -88,14 +89,9 @@ export function createWorkerHost(onMessage: (message: HostMessage) => void, stop
       stopping.add(requestId);
       post({ type: 'stop', requestId });
       killTimer ??= setTimeout(() => {
-        emit({ type: 'log', message: `Engine did not stop within ${stopTimeoutMs} ms; restarting it` });
+        emit({ type: 'log', message: `Engine did not stop within ${STOP_TIMEOUT_MS} ms; restarting it` });
         restart();
-      }, stopTimeoutMs);
-    },
-
-    dispose() {
-      disposed = true;
-      shutdown();
+      }, STOP_TIMEOUT_MS);
     },
   };
 }

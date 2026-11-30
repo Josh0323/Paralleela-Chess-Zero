@@ -1,5 +1,5 @@
 /**
- * G9 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.3) and the P4 lifecycle checks on real hardware
+ * G9 and the lifecycle checks on real hardware
  *
  * Immutability: after 1,000 dispatches (half with diagnostics) the node, edge and table buffers read back byte-equal to the upload,
  * their usage lacks COPY_DST, and WebGPU itself rejects a queue write into them

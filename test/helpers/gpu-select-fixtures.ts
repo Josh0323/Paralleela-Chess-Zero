@@ -1,8 +1,8 @@
 /**
- * G1 fixture edge sets (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.1 FIX-1, §9.3 G1)
+ * G1 fixture edge sets
  *
- * Copied from test/search/select.test.ts, which is not modified; FIX-1 checks that Stage 1 still selects `oracle` for each
- * `predicted` is the class the §7 rule assigns from the CPU values alone; two Stage 1 fixtures are near-ties by construction
+ * Copied from test/search/select.test.ts, which is not modified; FIX-1 checks that selectPuctAction still selects `oracle` for each
+ * `predicted` is the class the equivalence rule assigns from the CPU values alone; two CPU fixtures are near-ties by construction
  */
 
 import { PMCTS_V4_TABLE1_PUCT, type PuctOptions } from '../../src/index.js';
@@ -13,7 +13,7 @@ export interface SelectFixture {
   readonly name: string;
   readonly edges: readonly EdgeSpec[];
   readonly options: PuctOptions;
-  /** The action Stage 1 selects, as asserted in test/search/select.test.ts or computed from it */
+  /** The action selectPuctAction picks, as asserted in test/search/select.test.ts or computed from it */
   readonly oracle: string;
   readonly predicted: 'EXACT' | 'NEAR_TIE';
 }
@@ -70,7 +70,7 @@ export const G1_FIXTURES: readonly SelectFixture[] = [
   { name: 'fixture 11, one visited action', edges: [['e1e2', 1, 5, -5]], options: constant(2), oracle: 'e1e2', predicted: 'EXACT' },
 ];
 
-/** Stage 1 fixtures that cannot be represented on the GPU, with the bound that excludes each (§3.6) */
+/** CPU fixtures that cannot be represented on the GPU, with the bound that excludes each */
 export const G1_EXCLUDED: readonly { readonly name: string; readonly edges: readonly EdgeSpec[]; readonly options: PuctOptions; readonly code: string }[] = [
   {
     name: 'fixture 15, N = 2^51 with c_puct 1e301',

@@ -431,8 +431,6 @@ function describeResult(result: GameResult, human: Color | null): string {
     case 'checkmate':
       if (human === null) return `Checkmate, ${colorName(result.winner)} wins (${score})`;
       return `Checkmate, ${result.winner === human ? 'you win' : 'engine wins'} (${score})`;
-    case 'resign':
-      return `You resigned (${score})`;
     case 'draw':
       return `Draw: ${result.reasons.join(', ')} (${score})`;
   }

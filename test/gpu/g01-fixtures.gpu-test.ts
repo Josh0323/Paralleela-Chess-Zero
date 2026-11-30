@@ -1,5 +1,5 @@
 /**
- * G1 (docs/MILESTONE2_GPU_SELECTION_SPEC.md §9.3): the Stage 1 fixture edge sets on real hardware
+ * G1: the CPU fixture edge sets on real hardware
  *
  * Each fixture must take its predicted class: EXACT ones must pick the oracle edge; the two near-ties by construction must stay in A
  * Negative controls: mutants M1 (n + 1) and M6 (edge offset) must each produce at least one FAIL

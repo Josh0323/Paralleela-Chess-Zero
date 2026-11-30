@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { PRIOR_SUM_TOLERANCE, normalizePriors, validatePriorDistribution, type SearchErrorCode } from '../../src/index.js';
+import { PRIOR_SUM_TOLERANCE, validatePriorDistribution, type SearchErrorCode } from '../../src/index.js';
 import { deepFreeze, expectSearchError } from '../helpers/search.js';
 
 describe('validatePriorDistribution', () => {
@@ -60,46 +60,4 @@ describe('validatePriorDistribution', () => {
       expectSearchError(() => validatePriorDistribution(priors as number[]), code);
     });
   }
-});
-
-describe('normalizePriors', () => {
-  // [1, 3] has sum 4, so the result is [1/4, 3/4]
-  // Normalizing by the maximum instead would give [1/3, 1], and skipping normalization would return the input
-  it('divides each weight by the sum', () => {
-    expect(normalizePriors([1, 3])).toEqual([0.25, 0.75]);
-  });
-
-  // [2, 1, 0, 1] has sum 4, so the result is [1/2, 1/4, 0, 1/4] and the masked zero stays exactly zero
-  it('keeps masked zeros at zero and preserves order', () => {
-    expect(normalizePriors([2, 1, 0, 1])).toEqual([0.5, 0.25, 0, 0.25]);
-  });
-
-  it('maps a single positive weight to probability 1', () => {
-    expect(normalizePriors([0.3])).toEqual([1]);
-  });
-
-  it('produces a vector that passes validation', () => {
-    expect(() => validatePriorDistribution(normalizePriors([0.1, 0.2, 0.3]))).not.toThrow();
-  });
-
-  it('returns a new frozen array and leaves the input untouched', () => {
-    const weights = deepFreeze([2, 2]);
-    const result = normalizePriors(weights);
-    expect(result).not.toBe(weights);
-    expect(Object.isFrozen(result)).toBe(true);
-    expect(weights).toEqual([2, 2]);
-  });
-
-  // AZG falls back to a uniform distribution here, and this project rejects instead so an all-masked policy is never hidden
-  it('rejects an all-zero vector rather than substituting a uniform distribution', () => {
-    expectSearchError(() => normalizePriors([0, 0, 0]), 'invalid-distribution');
-  });
-
-  it('rejects empty, negative, NaN, infinite, and overflowing inputs', () => {
-    expectSearchError(() => normalizePriors([]), 'empty-action-set');
-    expectSearchError(() => normalizePriors([1, -1, 1]), 'invalid-prior');
-    expectSearchError(() => normalizePriors([Number.NaN]), 'invalid-number');
-    expectSearchError(() => normalizePriors([Number.POSITIVE_INFINITY]), 'invalid-number');
-    expectSearchError(() => normalizePriors([Number.MAX_VALUE, Number.MAX_VALUE]), 'invalid-distribution');
-  });
 });

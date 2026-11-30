@@ -1,11 +1,7 @@
-/**
- * Batched PUCT with virtual loss: one evaluator call per batch of up to batchSize leaves
- *
- * Each walk adds a virtual loss (Stage 1 applyVirtualLoss) to every edge on its path, so later walks in the batch diverge
- * Virtual losses live in a per-batch map and never enter the tree's statistics
- * Terminal leaves are backed up as soon as a walk reaches them; a walk that reaches a leaf already in the batch ends gathering
- * With batchSize 1 no virtual loss is ever active during selection, so the search matches SerialMcts exactly
- */
+// Batched PUCT with virtual loss: one evaluator call per batch of up to batchSize leaves
+// Each walk adds a virtual loss to every edge on its path, so later walks in the batch diverge
+// Virtual losses live in a per-batch map and never enter the tree's statistics
+// With batchSize 1 no virtual loss is ever active during selection, so the search matches SerialMcts exactly
 
 import type { MoveId } from '../chess/move.js';
 import { ChessState, type GameStatus } from '../chess/state.js';
@@ -69,11 +65,6 @@ export class BatchedMcts {
     this.#options = options;
   }
 
-  /**
-   * Creates a search and evaluates its root in a batch of one
-   *
-   * @throws MctsError with code 'invalid-options' for a bad root, evaluator, options or batchSize
-   */
   static async create(root: ChessState, evaluator: Evaluator, options: BatchedMctsOptions): Promise<BatchedMcts> {
     if (!(root instanceof ChessState)) throw new MctsError('invalid-options', 'The search root must be a ChessState');
     if (typeof evaluator !== 'object' || evaluator === null || typeof evaluator.evaluate !== 'function') {
@@ -131,15 +122,9 @@ export class BatchedMcts {
     return describeNode(this.#root);
   }
 
-  /**
-   * Runs one batch of at most min(batchSize, limit) simulations
-   *
-   * Terminal simulations commit as they are found; the evaluated leaves commit together after the evaluator call,
-   * so a failure there leaves them all uncommitted and keeps the terminal ones
-   *
-   * @throws MctsError with code 'reentrant-call', 'terminal-root' or 'invalid-budget'
-   * @throws any evaluation or backup error
-   */
+  // Runs at most min(batchSize, limit) simulations; a walk that reaches a leaf already in the batch ends gathering
+  // Terminal simulations commit as they are found; the evaluated leaves commit together after the evaluator call,
+  // so a failure there leaves them all uncommitted and keeps the terminal ones
   async runBatch(limit: number = this.#options.batchSize): Promise<BatchTrace> {
     if (this.#pending) throw new MctsError('reentrant-call', 'A batch is already pending on this search');
     const root = this.#root;
@@ -241,7 +226,6 @@ export class BatchedMcts {
   }
 }
 
-/** A frozen copy of the tree behind a batched search, for the invariant checker; not exported from the package */
 export function batchedTreeAccess(search: BatchedMcts): TreeAccess {
   return readTree(search);
 }
