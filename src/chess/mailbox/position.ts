@@ -42,10 +42,10 @@ export const square = (file: number, rank: number): number => rank * 8 + file;
 export const squareName = (sq: number): string => FILES[sq & 7]! + String((sq >> 3) + 1);
 
 // Keys come from a hash of their index, so the WGSL side computes the same keys without a table
-const KEY_SALT = 0x9e3779b9;
-const CASTLING_KEY_BASE = 15 * 64;
-const EP_KEY_BASE = CASTLING_KEY_BASE + 16;
-const SIDE_KEY = EP_KEY_BASE + 8;
+export const KEY_SALT = 0x9e3779b9;
+export const CASTLING_KEY_BASE = 15 * 64;
+export const EP_KEY_BASE = CASTLING_KEY_BASE + 16;
+export const SIDE_KEY = EP_KEY_BASE + 8;
 
 export function zobristKey(index: number, half: 0 | 1): number {
   return hash32((((index << 1) | half) + KEY_SALT) >>> 0);
