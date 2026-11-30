@@ -14,6 +14,7 @@ import {
   keyTo,
   legalMoveKeys,
   makeMove,
+  moveKey,
 } from './mailbox/movegen.js';
 import { BLACK, KING, PAWN, positionFromFen, positionToFen, squareName, type Position } from './mailbox/position.js';
 import { formatMoveId, toMoveId, type LegalMove, type MoveId, type MoveSpec } from './move.js';
@@ -299,11 +300,18 @@ function isThreefold(record: PositionRecord): boolean {
 const PIECE_TYPES: readonly PieceType[] = ['p', 'n', 'b', 'r', 'q', 'k'];
 const moveIds: MoveId[] = [];
 
-function moveIdOf(key: number): MoveId {
+export function moveIdOf(key: number): MoveId {
   const promotion = keyPromotion(key);
   const spec = { from: squareName(keyFrom(key)) as Square, to: squareName(keyTo(key)) as Square };
   moveIds[key] ??= formatMoveId(promotion === 0 ? spec : { ...spec, promotion: PIECE_TYPES[promotion - 1] as PromotionPiece });
   return moveIds[key];
+}
+
+const PROMOTION_KINDS: Readonly<Record<string, number>> = { n: 2, b: 3, r: 4, q: 5 };
+const squareIndex = (name: string): number => (name.charCodeAt(1) - 49) * 8 + (name.charCodeAt(0) - 97);
+
+export function moveKeyOf(id: MoveId): number {
+  return moveKey(squareIndex(id.slice(0, 2)), squareIndex(id.slice(2, 4)), PROMOTION_KINDS[id.charAt(4)] ?? 0);
 }
 
 function legalMove(position: Position, key: number, color: Color, san: (id: MoveId) => string): LegalMove {
