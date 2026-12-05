@@ -4,7 +4,6 @@
 import * as ort from 'onnxruntime-web';
 
 import type { GpuBufferLike, GpuDeviceLike } from '../src/gpu/device.js';
-import { GpuChessRules } from '../src/gpu/chess/rules.js';
 import { GpuPmctsKernels } from '../src/gpu/pmcts/kernels.js';
 import { GpuPmcts, type GpuPmctsNetwork } from '../src/gpu/pmcts/search.js';
 import { ChessState, Lc0Evaluator, createOrtNetwork } from '../src/index.js';
@@ -57,7 +56,7 @@ async function main(): Promise<boolean> {
   const gpuSession = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu'], preferredOutputLocation: 'gpu-buffer' });
   const cpuFedSession = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu'] });
   const device = (await ort.env.webgpu.device) as unknown as GpuDeviceLike;
-  const kernels = await GpuPmctsKernels.create(await GpuChessRules.create(device));
+  const kernels = await GpuPmctsKernels.create(device);
   const network = ortNetwork(gpuSession);
   const evaluator = new Lc0Evaluator(createOrtNetwork(cpuFedSession, ort.Tensor));
 
@@ -83,7 +82,7 @@ async function main(): Promise<boolean> {
 
       start = performance.now();
       const gpu = await GpuPmcts.create(kernels, root(), network, options);
-      await gpu.run();
+      for (let i = 0; i < ITERATIONS; i++) await gpu.runIteration();
       const gpuOutput = await gpu.rootOutput();
       const gpuMs = performance.now() - start;
 

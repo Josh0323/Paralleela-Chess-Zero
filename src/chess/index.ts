@@ -1,4 +1,3 @@
-export { ChessAdapterError, type ChessAdapterErrorCode } from './errors.js';
 export {
   compareMoveIds,
   formatMoveId,

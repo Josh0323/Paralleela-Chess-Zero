@@ -4,7 +4,6 @@
 
 import { Chess, validateFen } from 'chess.js';
 
-import { ChessAdapterError } from './errors.js';
 import {
   epCaptureLegal,
   inCheck,
@@ -89,7 +88,7 @@ export class ChessState {
       typeof (raw as { startFen?: unknown }).startFen !== 'string' ||
       !Array.isArray((raw as { moves?: unknown }).moves)
     ) {
-      throw new ChessAdapterError('invalid-snapshot', 'Snapshot must be an object with a string startFen and a moves array');
+      throw new Error('Snapshot must be an object with a string startFen and a moves array');
     }
     try {
       const startFen = validateAndNormalizeFen(snapshot.startFen);
@@ -97,10 +96,7 @@ export class ChessState {
       for (const move of snapshot.moves) state = state.play(toMoveId(move));
       return state;
     } catch (error) {
-      if (error instanceof ChessAdapterError && error.code !== 'invariant-violation') {
-        throw new ChessAdapterError('invalid-snapshot', `Snapshot could not be replayed: ${error.message}`, { cause: error });
-      }
-      throw error;
+      throw new Error(`Snapshot could not be replayed: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
   }
 
@@ -171,7 +167,7 @@ export class ChessState {
     }
     const key = this.#keyById.get(id);
     if (key === undefined) {
-      throw new ChessAdapterError('illegal-move', `Illegal move ${id} in position ${this.fen()}`);
+      throw new Error(`Illegal move ${id} in position ${this.fen()}`);
     }
     const parent = this.#record;
     return new ChessState(this.startFen, { parent, move: id, position: makeMove(parent.position, key), ply: parent.ply + 1, fen: undefined });
@@ -222,7 +218,7 @@ export class ChessState {
       this.#sans = new Map(new Chess(this.fen()).moves({ verbose: true }).map((move) => [move.lan, move.san]));
     }
     const san = this.#sans.get(id);
-    if (san === undefined) throw invariant(`chess.js has no SAN for ${id} in ${this.fen()}`);
+    if (san === undefined) throw new Error(`chess.js has no SAN for ${id} in ${this.fen()}`);
     return san;
   }
 }
@@ -236,16 +232,16 @@ const CASTLING_REQUIREMENTS: Readonly<Record<string, { color: Color; king: Squar
 
 function validateAndNormalizeFen(fen: string): string {
   if (typeof fen !== 'string') {
-    throw new ChessAdapterError('invalid-fen', `FEN must be a string, received ${typeof fen}`);
+    throw new Error(`FEN must be a string, received ${typeof fen}`);
   }
   // Requiring single spaces and six fields prevents chess.js from padding omitted fields with defaults
   const fields = fen.split(' ');
   if (fields.length !== 6 || fields.some((field) => field.length === 0)) {
-    throw new ChessAdapterError('invalid-fen', `FEN must have exactly six single-space-separated fields: ${JSON.stringify(fen)}`);
+    throw new Error(`FEN must have exactly six single-space-separated fields: ${JSON.stringify(fen)}`);
   }
   const verdict = validateFen(fen);
   if (!verdict.ok) {
-    throw new ChessAdapterError('invalid-fen', `${verdict.error ?? 'Invalid FEN'}: ${fen}`);
+    throw new Error(`${verdict.error ?? 'Invalid FEN'}: ${fen}`);
   }
   const game = new Chess(fen);
 
@@ -263,7 +259,7 @@ function validateAndNormalizeFen(fen: string): string {
         rook?.type !== 'r' ||
         rook.color !== requirement.color
       ) {
-        throw new ChessAdapterError('invalid-fen', `Castling right '${right}' requires king and rook on home squares: ${fen}`);
+        throw new Error(`Castling right '${right}' requires king and rook on home squares: ${fen}`);
       }
     }
   }
@@ -271,7 +267,7 @@ function validateAndNormalizeFen(fen: string): string {
   const mover = game.turn();
   const waitingKing = game.findPiece({ type: 'k', color: opponent(mover) })[0];
   if (waitingKing === undefined || game.isAttacked(waitingKing, mover)) {
-    throw new ChessAdapterError('invalid-fen', `Side not to move is in check, so the position is unreachable: ${fen}`);
+    throw new Error(`Side not to move is in check, so the position is unreachable: ${fen}`);
   }
 
   return game.fen();
@@ -341,8 +337,4 @@ function legalMove(position: Position, key: number, color: Color, san: (id: Move
     ...(captured === undefined ? {} : { captured }),
   } as const;
   return Object.freeze(move);
-}
-
-function invariant(message: string): ChessAdapterError {
-  return new ChessAdapterError('invariant-violation', message);
 }

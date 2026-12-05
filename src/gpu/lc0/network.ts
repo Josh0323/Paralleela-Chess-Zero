@@ -13,7 +13,6 @@
 
 import type { AttentionNetworkWeights, Dense, LayerNorm } from '../../engine/lc0/attention-weights.js';
 import { LC0_INPUT_PLANES, LC0_INPUT_SIZE } from '../../engine/lc0/encoding.js';
-import { Lc0Error } from '../../engine/lc0/errors.js';
 import type { Lc0Network, Lc0NetworkOutput } from '../../engine/lc0/network.js';
 import { LC0_POLICY_SIZE } from '../../engine/lc0/policy.js';
 import { toHalf } from './half.js';
@@ -148,7 +147,7 @@ interface Activations {
  *
  * The caller keeps ownership of the device; dispose() frees only this network's buffers
  *
- * @throws GpuSelectionError with code 'webgpu-error' when WebGPU reports an error while creating buffers or pipelines
+ * @throws when WebGPU reports an error while creating buffers or pipelines
  */
 export async function createWebGpuLc0Network(
   device: GpuDeviceLike,
@@ -161,10 +160,10 @@ export async function createWebGpuLc0Network(
   return network;
 }
 
-/** @throws Lc0Error with code 'invalid-option' when the precision uses f16 and the device lacks 'shader-f16' */
+/** @throws when the precision uses f16 and the device lacks 'shader-f16' */
 function checkPrecision(device: GpuDeviceLike, precision: Precision): void {
   if ((precision.storage === 'f16' || precision.accumulate !== 'f32') && device.features?.has('shader-f16') !== true) {
-    throw new Lc0Error('invalid-option', "f16 precision needs a device created with the 'shader-f16' feature");
+    throw new Error("f16 precision needs a device created with the 'shader-f16' feature");
   }
 }
 
@@ -264,14 +263,14 @@ export class WebGpuLc0Network implements Lc0Network {
   /**
    * Sizes the activation buffers for at least this many positions
    *
-   * @throws Lc0Error with code 'invalid-option' when that many positions exceed the device's buffer limits
+   * @throws when that many positions exceed the device's buffer limits
    */
   async reserve(positions: number): Promise<void> {
     if (this.#activations !== undefined && this.#activations.capacity >= positions) return;
     const capacity = Math.max(positions, 2 * (this.#activations?.capacity ?? 0));
     const limit = this.#maxCapacity();
     if (positions > limit) {
-      throw new Lc0Error('invalid-option', `A batch of ${positions} positions exceeds this device's buffer limits (at most ${limit})`);
+      throw new Error(`A batch of ${positions} positions exceeds this device's buffer limits (at most ${limit})`);
     }
     this.#destroyActivations();
     this.#activations = await withErrorScopes(this.#device, 'lc0 activation allocation', () => this.#allocate(Math.min(capacity, limit)));
@@ -302,7 +301,7 @@ export class WebGpuLc0Network implements Lc0Network {
    *
    * Separate passes add a little overhead per dispatch, so the sum is somewhat more than run() takes
    *
-   * @throws Lc0Error with code 'invalid-option' when the device was not created with the 'timestamp-query' feature
+   * @throws when the device was not created with the 'timestamp-query' feature
    */
   profile(planes: Float32Array, batch: number): Promise<readonly StepTiming[]> {
     const result = this.#queue.then(() => this.#profile(planes, batch));
@@ -320,9 +319,9 @@ export class WebGpuLc0Network implements Lc0Network {
   }
 
   async #run(planes: Float32Array, batch: number): Promise<Lc0NetworkOutput> {
-    if (this.#disposed) throw new Lc0Error('invalid-option', 'The network has been disposed');
+    if (this.#disposed) throw new Error('The network has been disposed');
     if (!Number.isInteger(batch) || batch < 1 || planes.length !== batch * LC0_INPUT_SIZE) {
-      throw new Lc0Error('invalid-option', `Expected ${batch} × ${LC0_INPUT_SIZE} input values, got ${planes.length}`);
+      throw new Error(`Expected ${batch} × ${LC0_INPUT_SIZE} input values, got ${planes.length}`);
     }
     await this.reserve(batch);
     const act = this.#activations!;
@@ -344,10 +343,10 @@ export class WebGpuLc0Network implements Lc0Network {
   }
 
   async #runResident(planes: GpuBufferLike, batch: number): Promise<{ readonly policy: GpuBufferLike; readonly wdl: GpuBufferLike }> {
-    if (this.#disposed) throw new Lc0Error('invalid-option', 'The network has been disposed');
+    if (this.#disposed) throw new Error('The network has been disposed');
     const inputBytes = batch * LC0_INPUT_SIZE * 4;
     if (!Number.isInteger(batch) || batch < 1 || planes.size < inputBytes) {
-      throw new Lc0Error('invalid-option', `Expected a planes buffer of at least ${batch} × ${LC0_INPUT_SIZE} floats, got ${planes.size} bytes`);
+      throw new Error(`Expected a planes buffer of at least ${batch} × ${LC0_INPUT_SIZE} floats, got ${planes.size} bytes`);
     }
     await this.reserve(batch);
     const act = this.#activations!;
@@ -391,7 +390,7 @@ export class WebGpuLc0Network implements Lc0Network {
     const device = this.#device;
     const timestamps = this.#device as unknown as TimestampDeviceLike;
     if (typeof timestamps.features?.has !== 'function' || !timestamps.features.has('timestamp-query')) {
-      throw new Lc0Error('invalid-option', "profile() needs a device created with the 'timestamp-query' feature");
+      throw new Error("profile() needs a device created with the 'timestamp-query' feature");
     }
     await this.#run(planes, batch);
     const steps = this.#activations!.steps;
@@ -521,7 +520,7 @@ export class WebGpuLc0Network implements Lc0Network {
       epilogue: { readonly residual: GpuBufferLike; readonly alpha: number } | { readonly gate: true } | undefined = undefined,
     ): void => {
       if (dense.inputs % 4 !== 0 || dense.outputs % 4 !== 0) {
-        throw new Lc0Error('invalid-network', `${label}: the matmul kernel needs inputs and outputs divisible by 4, got ${dense.inputs} × ${dense.outputs}`);
+        throw new Error(`${label}: the matmul kernel needs inputs and outputs divisible by 4, got ${dense.inputs} × ${dense.outputs}`);
       }
       const variant: MatmulVariant = {
         activation,

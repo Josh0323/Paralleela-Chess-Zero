@@ -2,11 +2,11 @@
 // Appended to the chess and lc0 kernels, whose functions expansion and evaluation use; same single-exit style (see rules.wgsl.ts)
 // The batch buffer carries the counts between kernels, so the host never reads them back during a search
 
-import { NO_CHILD, PMCTS_C_SCALE, PMCTS_C_VISIT, RESCALE_EPSILON, THRESHOLD_RESOLUTION } from '../../pmcts/config.js';
+import { PMCTS_C_SCALE, PMCTS_C_VISIT, RESCALE_EPSILON, THRESHOLD_RESOLUTION } from '../../pmcts/config.js';
 import { LC0_INPUT_SIZE } from '../../engine/lc0/encoding.js';
 import { LC0_POLICY_SIZE } from '../../engine/lc0/policy.js';
 import { LC0_WGSL } from '../chess/lc0.wgsl.js';
-import { MAX_MOVES, MOVE_LIST_WORDS, POSITION_WORDS } from '../chess/layout.js';
+import { MAX_MOVES, MOVE_LIST_WORDS, NONE, POSITION_WORDS } from '../chess/layout.js';
 import { RULES_WORKGROUP_SIZE } from '../chess/rules.wgsl.js';
 import { BATCH, EDGE_DATA, EDGE_WORDS, LOG_ZERO, NODE_WORDS, PARTICLE_WORDS, STAT, STAT_WORDS } from './layout.js';
 
@@ -35,7 +35,7 @@ const NODE_WORDS: u32 = ${NODE_WORDS}u;
 const STAT_WORDS: u32 = ${STAT_WORDS}u;
 const EDGE_WORDS: u32 = ${EDGE_WORDS}u;
 const PARTICLE_WORDS: u32 = ${PARTICLE_WORDS}u;
-const NO_CHILD: u32 = ${NO_CHILD}u;
+const NO_CHILD: u32 = ${NONE}u;
 const R: u32 = ${THRESHOLD_RESOLUTION}u;
 const LOG_ZERO: f32 = ${LOG_ZERO};
 const C_VISIT: f32 = ${PMCTS_C_VISIT};

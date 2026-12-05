@@ -3,7 +3,6 @@
 
 import type { LegalMove } from '../../chess/move.js';
 import type { Color, Square } from '../../chess/types.js';
-import { Lc0Error } from './errors.js';
 import { LC0_POLICY_MOVES } from './policy-table.js';
 
 export const LC0_POLICY_SIZE = 1858;
@@ -27,7 +26,7 @@ export function lc0PolicyIndex(move: Pick<LegalMove, 'from' | 'to' | 'promotion'
   const suffix = move.promotion === undefined || move.promotion === 'n' ? '' : move.promotion;
   const index = INDEX_BY_MOVE.get(from + to + suffix);
   if (index === undefined) {
-    throw new Lc0Error('unmapped-move', `Move ${move.from}${move.to}${move.promotion ?? ''} has no lc0 policy index`);
+    throw new Error(`Move ${move.from}${move.to}${move.promotion ?? ''} has no lc0 policy index`);
   }
   return index;
 }

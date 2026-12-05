@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
 
-import { ChessAdapterError, ChessState, STANDARD_START_FEN, createRng } from '../src/index.js';
+import { ChessState, STANDARD_START_FEN, createRng } from '../src/index.js';
 import { PERFT_POSITIONS, type PerftTally } from './fixtures/perft-positions.js';
 import { FOOLS_MATE, START, playAll } from './helpers.js';
 
@@ -46,9 +46,9 @@ describe('moves', () => {
   });
 
   it('rejects illegal and malformed moves and invalid FENs', () => {
-    expect(() => START.play('e2e5')).toThrow(ChessAdapterError);
-    expect(() => START.play('nonsense')).toThrow(ChessAdapterError);
-    expect(() => ChessState.fromFen('not a fen')).toThrow(ChessAdapterError);
+    expect(() => START.play('e2e5')).toThrow(/Illegal move/);
+    expect(() => START.play('nonsense')).toThrow(/Malformed/);
+    expect(() => ChessState.fromFen('not a fen')).toThrow(/FEN/);
     expect(START.fen()).toBe(STANDARD_START_FEN);
   });
 });

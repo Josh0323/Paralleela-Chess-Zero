@@ -1,7 +1,5 @@
-// Structural subsets of the WebGPU types, so the library compiles without DOM or WebGPU typings
-// A browser GPUDevice and a dawn.node GPUDevice both satisfy GpuDeviceLike (test/gpu-cpu/device-types.test.ts)
-
-import { GpuSelectionError } from './errors.js';
+// Structural subsets of the WebGPU types, so the library compiles without DOM or WebGPU typings, and the helpers every kernel host shares
+// A browser GPUDevice and a dawn.node GPUDevice both satisfy GpuDeviceLike (test/device-types.test.ts)
 
 export const BUFFER_USAGE = Object.freeze({
   MAP_READ: 0x0001,
@@ -17,6 +15,11 @@ export const BUFFER_USAGE = Object.freeze({
 });
 
 export const MAP_MODE_READ = 0x0001;
+export const STORAGE_USAGE = BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_SRC | BUFFER_USAGE.COPY_DST;
+
+/** The bits of x as a float32, for a u32 uniform word */
+export const f32Bits = (x: number): number => new Uint32Array(Float32Array.of(x).buffer)[0]!;
+const MAX_WORKGROUPS = 65535;
 
 export interface GpuBufferLike {
   readonly size: number;
@@ -140,17 +143,13 @@ export async function acquireDevice(
   gpu: GpuLike,
   options: { readonly powerPreference?: 'low-power' | 'high-performance'; readonly optionalFeatures?: readonly string[] } = {},
 ): Promise<AcquiredDevice> {
-  if (typeof gpu !== 'object' || gpu === null || typeof gpu.requestAdapter !== 'function') {
-    throw new GpuSelectionError('webgpu-unavailable', 'WebGPU is not available: no GPU object with requestAdapter was provided');
-  }
+  if (typeof gpu?.requestAdapter !== 'function') throw new Error('WebGPU is not available: no GPU object with requestAdapter was provided');
   const adapter = await gpu.requestAdapter(options.powerPreference === undefined ? {} : { powerPreference: options.powerPreference });
-  if (adapter === null) {
-    throw new GpuSelectionError('webgpu-unavailable', 'WebGPU is not available: requestAdapter returned no adapter');
-  }
+  if (adapter === null) throw new Error('WebGPU is not available: requestAdapter returned no adapter');
   const info = adapter.info;
   const name = `${info.vendor} ${info.architecture} ${info.device} ${info.description}`.trim();
   if (info.isFallbackAdapter === true || SOFTWARE_ADAPTER_PATTERN.test(name)) {
-    throw new GpuSelectionError('webgpu-unavailable', `Adapter "${name}" is a software adapter; hardware-backed WebGPU is required`);
+    throw new Error(`Adapter "${name}" is a software adapter; hardware-backed WebGPU is required`);
   }
   const features = (options.optionalFeatures ?? []).filter((name) => adapter.features?.has(name) === true);
   const device = await (features.length === 0 ? adapter.requestDevice() : adapter.requestDevice({ requiredFeatures: features }));
@@ -183,8 +182,70 @@ export async function withErrorScopes<T>(device: GpuDeviceLike, what: string, wo
     if (error !== null) captured.push(`${kind}: ${error.message}`);
   }
   if (captured.length > 0) {
-    throw new GpuSelectionError('webgpu-error', `WebGPU reported an error during ${what}: ${captured.join('; ')}`, threw ? { cause: thrown } : undefined);
+    throw new Error(`WebGPU reported an error during ${what}: ${captured.join('; ')}`, threw ? { cause: thrown } : undefined);
   }
   if (threw) throw thrown;
   return result as T;
+}
+
+// Compiles code once and creates one pipeline per entry point; synchronously, because createComputePipelineAsync crashes dawn.node 0.6.2
+export async function compileKernels<E extends string>(device: GpuDeviceLike, code: string, label: string, entryPoints: readonly E[]): Promise<Record<E, GpuComputePipelineLike>> {
+  const module = await withErrorScopes(device, `${label} shader compilation`, () => device.createShaderModule({ code, label }));
+  const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
+  if (errors.length > 0) throw new Error(`${label} failed to compile: ${errors.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; ')}`);
+  const pipelines = {} as Record<E, GpuComputePipelineLike>;
+  for (const entryPoint of entryPoints) {
+    pipelines[entryPoint] = await withErrorScopes(device, `pipeline ${entryPoint}`, () =>
+      device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint }, label: `${label}-${entryPoint}` }),
+    );
+  }
+  return pipelines;
+}
+
+// Zero-sized buffers cannot be bound, so an empty one still gets a word
+export function createBuffer(device: GpuDeviceLike, bytes: number, label: string, usage = STORAGE_USAGE): GpuBufferLike {
+  const size = Math.max(4, Math.ceil(bytes / 4) * 4);
+  if (size > maxStorageBytes(device.limits)) throw new Error(`${label} needs ${size} bytes, above this device's storage buffer limit`);
+  return device.createBuffer({ size, usage, label });
+}
+
+export function upload(device: GpuDeviceLike, words: Uint32Array, label: string): GpuBufferLike {
+  const buffer = createBuffer(device, words.byteLength, label);
+  device.queue.writeBuffer(buffer, 0, new Uint8Array(words.buffer, words.byteOffset, words.byteLength));
+  return buffer;
+}
+
+// Waits for every earlier submission that writes buffer
+export async function readBuffer(device: GpuDeviceLike, buffer: GpuBufferLike, words: number): Promise<Uint32Array> {
+  const bytes = Math.max(4, words * 4);
+  const staging = createBuffer(device, bytes, 'pcz-staging', BUFFER_USAGE.MAP_READ | BUFFER_USAGE.COPY_DST);
+  try {
+    const encoder = device.createCommandEncoder();
+    encoder.copyBufferToBuffer(buffer, 0, staging, 0, bytes);
+    device.queue.submit([encoder.finish()]);
+    await staging.mapAsync(MAP_MODE_READ, 0, bytes);
+    const copy = new Uint32Array(staging.getMappedRange(0, bytes).slice(0), 0, words);
+    staging.unmap();
+    return copy;
+  } finally {
+    staging.destroy();
+  }
+}
+
+// One compute pass over bind group 0, given as (binding, buffer) pairs
+export async function dispatch(device: GpuDeviceLike, pipeline: GpuComputePipelineLike, workgroups: number, bindings: readonly (readonly [number, GpuBufferLike])[]): Promise<void> {
+  if (workgroups > MAX_WORKGROUPS) throw new Error(`${workgroups} workgroups exceed the ${MAX_WORKGROUPS} one dispatch allows`);
+  await withErrorScopes(device, 'dispatch', () => {
+    const bindGroup = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: bindings.map(([binding, buffer]) => ({ binding, resource: { buffer } })),
+    });
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bindGroup);
+    pass.dispatchWorkgroups(workgroups);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+  });
 }

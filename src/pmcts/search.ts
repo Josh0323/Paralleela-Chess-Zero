@@ -1,10 +1,7 @@
 import type { Search } from '../engine/contract.js';
 import { treeSearch, type SearchTree } from '../engine/search.js';
+import { PMCTS_PARTICLES } from './config.js';
 import { ParticleMcts, type PmctsRootOutput } from './particle.js';
-
-/** Particles per iteration, i.e. positions per network call */
-export const PMCTS_PARTICLES = 16;
-export const PMCTS_MAX_DEPTH = 64;
 
 interface ParticleSearch {
   runIteration(): Promise<unknown>;
@@ -39,7 +36,7 @@ export function pmctsTree(search: ParticleSearch, iterations: number, particles:
 export function createCpuPmctsSearch(particles = PMCTS_PARTICLES): Search {
   return treeSearch(async (root, params, evaluator) => {
     const iterations = pmctsIterations(params.nodes, particles);
-    const search = await ParticleMcts.create(root, evaluator, { particles, iterations, seed: params.seed, maxDepth: PMCTS_MAX_DEPTH });
+    const search = await ParticleMcts.create(root, evaluator, { particles, iterations, seed: params.seed });
     return pmctsTree(search, iterations, particles);
   });
 }

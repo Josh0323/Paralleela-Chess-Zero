@@ -8,13 +8,7 @@ export const RESCALE_EPSILON = 1e-8;
 
 /** Draws are u32 hashes >>> 8, in [0, 2^24) */
 export const THRESHOLD_RESOLUTION = 16_777_216;
-/** Most legal moves in any chess position */
-export const MAX_EDGES_PER_NODE = 218;
-export const DEFAULT_MAX_DEPTH = 128;
-
-// The GPU tree's flat encoding
-export const NO_CHILD = 0xffff_ffff;
-export const KIND_EXPANDED = 0;
-export const KIND_TERMINAL = 1;
-export const END_LEAF = 0;
-export const END_TERMINAL = 1;
+/** Particles per iteration, i.e. positions per network call */
+export const PMCTS_PARTICLES = 16;
+/** The longest particle path */
+export const PMCTS_MAX_DEPTH = 64;

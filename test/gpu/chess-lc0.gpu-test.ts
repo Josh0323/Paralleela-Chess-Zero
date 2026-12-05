@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { makeMove, moveKey } from '../../src/chess/mailbox/movegen.js';
 import { positionFromFen } from '../../src/chess/mailbox/position.js';
-import type { AcquiredDevice } from '../../src/gpu/device.js';
+import { createBuffer, readBuffer, upload, type AcquiredDevice } from '../../src/gpu/device.js';
 import { MAX_MOVES, MOVE_LIST_WORDS, NONE, POSITION_WORDS, packPosition } from '../../src/gpu/chess/layout.js';
 import { GpuLc0Codec } from '../../src/gpu/chess/lc0.js';
 import { GpuChessRules } from '../../src/gpu/chess/rules.js';
@@ -114,13 +114,13 @@ describe('game_status', () => {
   it('matches ChessState.status() for every position, repetitions and fifty-move draws included', async () => {
     const { states, packed } = corpus();
     const rules = gpu().rules;
-    const positions = rules.upload(packed, 'positions');
-    const moves = rules.createBuffer(states.length * MOVE_LIST_WORDS * 4, 'moves');
-    const statuses = rules.createBuffer(states.length * 4, 'statuses');
+    const positions = upload(rules.device, packed, 'positions');
+    const moves = createBuffer(rules.device, states.length * MOVE_LIST_WORDS * 4, 'moves');
+    const statuses = createBuffer(rules.device, states.length * 4, 'statuses');
     try {
       await rules.legalMoves(positions, states.length, moves);
       await rules.gameStatus(positions, states.length, moves, statuses);
-      const words = await rules.read(statuses, states.length);
+      const words = await readBuffer(rules.device, statuses, states.length);
       const expected = states.map((s) => statusWord(s.status()));
       const wrong = expected.flatMap((word, i) => (words[i] === word ? [] : [`${i} ${states[i]!.fen()}: gpu ${words[i]}, cpu ${word}`]));
       expect(wrong.slice(0, 5)).toEqual([]);

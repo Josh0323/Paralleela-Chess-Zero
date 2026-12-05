@@ -8,7 +8,6 @@
 // Known difference from lc0: ChessState.fromFen drops an en passant square no pawn can capture, while lc0 keeps it,
 // so a start FEN with such a square encodes its padded history differently (see the tests)
 
-import { Lc0Error } from './errors.js';
 
 export const LC0_INPUT_PLANES = 112;
 const LC0_PLANE_SIZE = 64;
@@ -32,7 +31,7 @@ interface ParsedFen {
 function parseFen(fen: string): ParsedFen {
   const [placement, turn, castling, enPassant, rule50] = fen.split(' ');
   if (placement === undefined || (turn !== 'w' && turn !== 'b') || castling === undefined || enPassant === undefined) {
-    throw new Lc0Error('invalid-history', `Malformed FEN in history: ${JSON.stringify(fen)}`);
+    throw new Error(`Malformed FEN in history: ${JSON.stringify(fen)}`);
   }
   return { placement, turn, castling, enPassant, rule50: Number(rule50 ?? '0') };
 }
@@ -84,7 +83,7 @@ export function encodeClassical112(
   offset = 0,
 ): Float32Array {
   if (fens.length === 0) {
-    throw new Lc0Error('invalid-history', 'Cannot encode an empty history');
+    throw new Error('Cannot encode an empty history');
   }
   const current = parseFen(fens[fens.length - 1]!);
   const black = current.turn === 'b';

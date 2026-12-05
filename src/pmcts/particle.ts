@@ -10,8 +10,8 @@ import type { Evaluator } from '../engine/contract.js';
 import { readEvaluations, terminalValue } from '../engine/evaluation.js';
 import { hash32 } from '../engine/rng.js';
 import { deduplicate, nodeBackups, updatedStatistics } from './backup.js';
-import { DEFAULT_MAX_DEPTH, PMCTS_ETA } from './config.js';
-import { nodePolicy } from './policy.js';
+import { PMCTS_ETA, PMCTS_MAX_DEPTH } from './config.js';
+import { nodePolicy, type ChildStats } from './policy.js';
 import { assertCounterRange, drawU, quantizeProposal, sampleEdge } from './thresholds.js';
 
 export interface ParticleMctsOptions {
@@ -106,7 +106,7 @@ export class ParticleMcts {
   }
 
   static async create(root: ChessState, evaluator: Evaluator, options: ParticleMctsOptions): Promise<ParticleMcts> {
-    const { particles, iterations, seed, maxDepth = DEFAULT_MAX_DEPTH } = options;
+    const { particles, iterations, seed, maxDepth = PMCTS_MAX_DEPTH } = options;
     for (const [name, value] of [['particles', particles], ['iterations', iterations], ['maxDepth', maxDepth]] as const) {
       if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a safe integer ≥ 1, received ${String(value)}`);
     }
@@ -229,9 +229,12 @@ export class ParticleMcts {
     return node;
   }
 
+  #childStats(node: PmctsNode): (ChildStats | null)[] {
+    return node.children.map((c) => (c === null ? null : { q: perspective(c.v, c.state.sideToMove, node.state.sideToMove), visits: c.M }));
+  }
+
   #policyOf(node: PmctsNode) {
-    const children = node.children.map((c) => (c === null ? null : { q: perspective(c.v, c.state.sideToMove, node.state.sideToMove), visits: c.M }));
-    return nodePolicy({ priors: node.priors, rawValue: node.rawValue, children, eta: PMCTS_ETA });
+    return nodePolicy({ priors: node.priors, rawValue: node.rawValue, children: this.#childStats(node), eta: PMCTS_ETA });
   }
 
   #refresh(node: PmctsNode): void {
@@ -242,28 +245,7 @@ export class ParticleMcts {
 
   rootOutput(): PmctsRootOutput {
     const root = this.#nodes[0]!;
-    const searchPolicy = this.#policyOf(root).logTarget.map((l) => Math.exp(l));
-    const visitedMass = root.children.reduce((sum, c, a) => (c === null ? sum : sum + searchPolicy[a]!), 0);
-    const children: PmctsRootChild[] = root.actions.map((move, a) => {
-      const c = root.children[a]!;
-      return {
-        move,
-        prior: root.priors[a]!,
-        visits: c === null ? 0 : c.M,
-        q: c === null ? null : perspective(c.v, c.state.sideToMove, root.state.sideToMove),
-        searchPolicy: searchPolicy[a]!,
-        visitedPolicy: c === null || visitedMass === 0 ? 0 : searchPolicy[a]! / visitedMass,
-      };
-    });
-    const visited = children.filter((c) => c.visits > 0);
-    // Before any iteration π̄ has no support, so the highest prior plays
-    if (visited.length === 0) {
-      const best = [...children].sort((x, y) => y.prior - x.prior || compareMoveIds(x.move, y.move))[0]!;
-      return { move: best.move, value: root.v, children };
-    }
-    const best = [...visited].sort((x, y) => y.visitedPolicy - x.visitedPolicy || y.visits - x.visits || compareMoveIds(x.move, y.move))[0]!;
-    const value = visited.reduce((sum, c) => sum + c.visitedPolicy * c.q!, 0);
-    return { move: best.move, value, children };
+    return pmctsRootOutput(root.actions, root.priors, root.rawValue, root.v, this.#childStats(root));
   }
 
   /** Every node in allocation order */
@@ -279,4 +261,29 @@ export class ParticleMcts {
       children: n.children.map((c) => (c === null ? -1 : c.index)),
     }));
   }
+}
+
+// Eqs. 50–51 at the root: π_search, π̄ restricted to visited moves, the move argmax π̄ and the value Σ π̄ q
+// Before any visit π̄ has no support, so the highest prior plays
+export function pmctsRootOutput(moves: readonly MoveId[], priors: readonly number[], rawValue: number, v: number, children: readonly (ChildStats | null)[]): PmctsRootOutput {
+  const searchPolicy = nodePolicy({ priors, rawValue, children, eta: PMCTS_ETA }).logTarget.map((l) => Math.exp(l));
+  const visitedMass = children.reduce((sum, c, a) => (c === null ? sum : sum + searchPolicy[a]!), 0);
+  const rows: PmctsRootChild[] = moves.map((move, a) => {
+    const c = children[a]!;
+    return {
+      move,
+      prior: priors[a]!,
+      visits: c === null ? 0 : c.visits,
+      q: c === null ? null : c.q,
+      searchPolicy: searchPolicy[a]!,
+      visitedPolicy: c === null || visitedMass === 0 ? 0 : searchPolicy[a]! / visitedMass,
+    };
+  });
+  const visited = rows.filter((c) => c.visits > 0);
+  if (visited.length === 0) {
+    const best = [...rows].sort((x, y) => y.prior - x.prior || compareMoveIds(x.move, y.move))[0]!;
+    return { move: best.move, value: v, children: rows };
+  }
+  const best = [...visited].sort((x, y) => y.visitedPolicy - x.visitedPolicy || y.visits - x.visits || compareMoveIds(x.move, y.move))[0]!;
+  return { move: best.move, value: visited.reduce((sum, c) => sum + c.visitedPolicy * c.q!, 0), children: rows };
 }
