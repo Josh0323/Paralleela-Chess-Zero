@@ -4,9 +4,9 @@ import { createCpuPmctsSearch } from '../src/pmcts/search.js';
 import {
   ChessState,
   MUZERO_EXPLORATION,
-  createBatchedPuctSearch,
-  createSerialPuctSearch,
+  createPuctSearch,
   policySearch,
+  type Evaluator,
   type ExplorationSchedule,
   type Search,
   type SearchParams,
@@ -17,8 +17,8 @@ import { FIFTY_MOVE_FEN, FOOLS_MATE, MATE_IN_ONE_FEN, ONLY_MOVE_FEN, START, hash
 const PARAMS: SearchParams = { nodes: 64, exploration: MUZERO_EXPLORATION, unvisitedValue: 0, seed: 565 };
 
 const SEARCHES: readonly [string, Search][] = [
-  ['tree', createSerialPuctSearch()],
-  ['batched', createBatchedPuctSearch(8)],
+  ['tree', createPuctSearch(1)],
+  ['batched', createPuctSearch(8)],
   ['pmcts', createCpuPmctsSearch()],
 ];
 
@@ -50,6 +50,14 @@ describe.each(SEARCHES)('%s search', (_name, search) => {
 
   it('rejects a finished game', async () => {
     await expect(search(playAll(START, FOOLS_MATE).snapshot(), PARAMS, hashEvaluator(1))).rejects.toThrow();
+  });
+
+  it('rejects priors that do not sum to 1', async () => {
+    const unnormalized: Evaluator = {
+      evaluate: async (states) => states.map((s) => ({ priors: new Map(s.legalMoveIds().map((m) => [m, 1])), wdl: { w: 1, d: 0, l: 0 } })),
+      dispose: async () => {},
+    };
+    await expect(search(START.snapshot(), PARAMS, unnormalized)).rejects.toThrow(/sum to 1/);
   });
 });
 
@@ -89,7 +97,7 @@ describe('behaviour snapshot', () => {
     visited: r.children.filter((c) => c.visits > 0).map((c) => `${c.move} ${c.visits} ${round(c.q)} ${round(c.prior)}`),
   });
 
-  it.each([...SEARCHES, ['batched 3', createBatchedPuctSearch(3)] as [string, Search]])('%s', async (name, search) => {
+  it.each([...SEARCHES, ['batched 3', createPuctSearch(3)] as [string, Search]])('%s', async (name, search) => {
     const out: Record<string, unknown> = {};
     for (const [rootName, root] of roots) {
       for (const [scheduleName, exploration] of name === 'pmcts' ? schedules.slice(0, 1) : schedules) {

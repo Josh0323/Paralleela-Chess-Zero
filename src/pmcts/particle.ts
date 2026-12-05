@@ -18,8 +18,7 @@ import { ChessState } from '../chess/state.js';
 import type { Color } from '../chess/types.js';
 import type { Evaluator } from '../engine/contract.js';
 import { hash32 } from '../engine/rng.js';
-import { readEvaluations } from '../mcts/evaluation.js';
-import { terminalValue } from '../search/value.js';
+import { readEvaluations, terminalValue } from '../engine/evaluation.js';
 import { deduplicate, nodeBackups, updatedStatistics, type MergedParticle, type NodeBackup } from './backup.js';
 import { DEFAULT_MAX_DEPTH, END_LEAF, END_TERMINAL, MAX_EDGES_PER_NODE, PMCTS_ETA, type PmctsAblation } from './config.js';
 import { PmctsError } from './errors.js';
@@ -157,7 +156,7 @@ export class ParticleMcts {
   /**
    * Validates options, evaluates the root (Alg. 2 step 2) and builds the first snapshot
    *
-   * @throws PmctsError 'invalid-options', 'terminal-root' or 'rng-range'; evaluator errors pass through as MctsError
+   * @throws PmctsError 'invalid-options', 'terminal-root' or 'rng-range'; evaluator errors pass through
    */
   static async create(root: ChessState, evaluator: Evaluator, options: ParticleMctsOptions): Promise<ParticleMcts> {
     if (!(root instanceof ChessState)) throw new PmctsError('invalid-options', 'The search root must be a ChessState');
@@ -271,7 +270,7 @@ export class ParticleMcts {
         const evaluation = evaluationOf.get(p.slot)!;
         child = this.#append(p.state, p.parent, p.edge, 'expanded', evaluation.value, evaluation.priors);
       } else {
-        child = this.#append(p.state, p.parent, p.edge, 'terminal', terminalValue(p.status, p.state.sideToMove).value, []);
+        child = this.#append(p.state, p.parent, p.edge, 'terminal', terminalValue(p.status), []);
       }
       created.push(child.index);
       newSlots.add(p.slot);

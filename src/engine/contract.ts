@@ -3,7 +3,7 @@
 
 import type { MoveId } from '../chess/move.js';
 import type { ChessState, ChessStateSnapshot } from '../chess/state.js';
-import type { ExplorationSchedule } from '../search/exploration.js';
+import type { ExplorationSchedule } from '../puct/exploration.js';
 
 export interface Wdl {
   readonly w: number;

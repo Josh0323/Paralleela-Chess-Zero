@@ -1,4 +1,4 @@
-import { createBatchedPuctSearch, createSerialPuctSearch, policySearch, type Search } from '../../src/index.js';
+import { createPuctSearch, policySearch, type Search } from '../../src/index.js';
 import { createGpuPmctsSearch } from '../../src/gpu/pmcts-search.js';
 import { createCpuPmctsSearch } from '../../src/pmcts/search.js';
 import { BATCH_SIZE, type SearchMode } from '../models';
@@ -12,9 +12,9 @@ const pmctsSearch: Search = (start, params, evaluator, options) => {
 };
 
 export const modelSearches: Record<SearchMode, Search> = {
-  tree: createSerialPuctSearch(),
+  tree: createPuctSearch(1),
   // Up to BATCH_SIZE leaves per network call, with virtual loss
-  batched: createBatchedPuctSearch(BATCH_SIZE),
+  batched: createPuctSearch(BATCH_SIZE),
   pmcts: pmctsSearch,
   policy: policySearch,
 };
