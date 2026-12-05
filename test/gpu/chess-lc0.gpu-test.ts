@@ -1,6 +1,5 @@
-// Game status, lc0 input planes and policy priors on the GPU against ChessState and Lc0Evaluator, on games stored as
-// parent-linked chains full of repetitions, fifty-move counts and en passant
-// Run: PCZ_GPU_ADAPTER="<dawn adapter name>" PCZ_GPU_BACKEND=<d3d12|vulkan|metal> npx vitest run --config vitest.gpu.config.ts test/gpu/chess-lc0.gpu-test.ts
+// Game status, lc0 input planes and policy priors on the GPU against ChessState and Lc0Evaluator, on games full of
+// repetitions, fifty-move counts and en passant
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 

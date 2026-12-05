@@ -1,16 +1,5 @@
-/**
- * Perft reference positions and expected counts
- *
- * Source: Chess Programming Wiki, "Perft Results", https://www.chessprogramming.org/Perft_Results
- * Accessed 2026-11-08 while the site was serving "a temporary, read-only recovery of the chessprogrammingwiki"
- * The page shows no last-modified date
- * Every number below was transcribed from that page, not computed by this project
- * These counts are independent of chess.js because they were produced by other engines and published by third parties
- *
- * The tally helper counts Captures, E.p., Castles, Promotions, Checks, and Checkmates over the moves made at the final ply
- * It counts en passant as a capture and counts discovered and double checks as checks
- * These counting conventions are this project's reading of the CPW columns, and every published tally below is reproduced under them
- */
+// Perft counts transcribed from the Chess Programming Wiki, https://www.chessprogramming.org/Perft_Results (accessed 2026-11-08)
+// Tallies count the moves made at the final ply; en passant counts as a capture
 
 export interface PerftTally {
   readonly nodes: number;
@@ -25,13 +14,10 @@ export interface PerftTally {
 export interface PerftPosition {
   readonly name: string;
   readonly fen: string;
-  /** Why the position is in the suite */
   readonly exercises: string;
-  /** Provenance credited by the CPW page */
   readonly credit: string;
-  /** Full per-depth tallies from CPW, keyed by depth */
   readonly tallies: Readonly<Record<number, PerftTally>>;
-  /** Node-only counts from CPW for depths where the full tally is too slow or not published */
+  // Node-only counts for depths without a published tally
   readonly nodes: Readonly<Record<number, number>>;
 }
 
@@ -58,8 +44,7 @@ const INITIAL_POSITION: PerftPosition = {
   nodes: { 4: 197281 },
 };
 
-// CPW prints this FEN without the halfmove and fullmove fields, so '0 1' was appended
-// The counters cannot change perft results because perft does not stop at draws by rule
+// CPW omits the move counters; '0 1' was appended
 const KIWIPETE: PerftPosition = {
   name: 'Position 2 (Kiwipete)',
   fen: 'r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1',

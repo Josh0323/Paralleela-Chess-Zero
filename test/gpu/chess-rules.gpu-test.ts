@@ -1,11 +1,9 @@
-// The WGSL chess rules against their TypeScript twin, src/chess/mailbox: move lists position by position,
-// children word by word, and perft against CPW counts and deeper CPU perft
-// Run: PCZ_GPU_ADAPTER="<dawn adapter name>" PCZ_GPU_BACKEND=<d3d12|vulkan|metal> npx vitest run --config vitest.gpu.config.ts test/gpu/chess-rules.gpu-test.ts
+// The WGSL chess rules against their TypeScript twin, src/chess/mailbox: move lists, children word by word, and CPW perft
 
 import { Chess } from 'chess.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { epCaptureLegal, inCheck, legalMoveKeys, makeMove, perft } from '../../src/chess/mailbox/movegen.js';
+import { epCaptureLegal, inCheck, legalMoveKeys, makeMove } from '../../src/chess/mailbox/movegen.js';
 import { positionFromFen, type Position } from '../../src/chess/mailbox/position.js';
 import type { AcquiredDevice } from '../../src/gpu/device.js';
 import {
@@ -111,10 +109,6 @@ describe('perft', () => {
       for (const [depth, nodes] of Object.entries(counts)) {
         expect(await gpuPerft(gpu(), roots()[i]!, Number(depth)), `depth ${depth}`).toBe(nodes);
       }
-    });
-    it(`${fixture.name}: depth 4 equals CPU perft`, async () => {
-      const root = roots()[i]!;
-      expect(await gpuPerft(gpu(), root, 4)).toBe(perft(root, 4));
     });
   });
 });

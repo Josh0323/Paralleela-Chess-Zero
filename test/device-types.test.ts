@@ -1,13 +1,8 @@
-/**
- * Type-level check: the DOM lib's WebGPU types are assignable to the structural types in src/gpu/device.ts
- *
- * The test config includes the DOM lib, whose WebGPU declarations come with TypeScript 7.0.2; @webgpu/types is deliberately not referenced
- * The assertions are checked by `npm run typecheck`; the runtime test only keeps the file from being empty
- */
+// The DOM lib's WebGPU types fit the structural types in src/gpu/device.ts; npm run typecheck does the checking
 
 import { expect, it } from 'vitest';
 
-import type { GpuAdapterLike, GpuBufferLike, GpuDeviceLike, GpuLike } from '../../src/gpu/device.js';
+import type { GpuAdapterLike, GpuBufferLike, GpuDeviceLike, GpuLike } from '../src/gpu/device.js';
 
 function assignable<T>(value: T): T {
   return value;
