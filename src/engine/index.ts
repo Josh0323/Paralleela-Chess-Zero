@@ -3,14 +3,13 @@ export type {
   Evaluation,
   Evaluator,
   ModelEntry,
-  PuctParams,
   RootChild,
   Search,
   SearchOptions,
   SearchParams,
-  SearchProgress,
   SearchResult,
   Wdl,
 } from './contract.js';
 export { createRng, hash32 } from './rng.js';
+export { policySearch, treeSearch, type RootSummary, type SearchTree } from './search.js';
 export * from './lc0/index.js';

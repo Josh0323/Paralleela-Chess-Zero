@@ -2,6 +2,8 @@
 
 Two independent sets of reports: GPU PUCT selection (`npm run bench:gpu-select`) and full-network inference (`npm run bench:inference`).
 
+The specs, scripts, commands and tests cited below were removed in the refactor. They are still in the history at commit `2ba2975`: read one with `git show 2ba2975:<path>`.
+
 ## GPU PUCT selection
 
 
@@ -129,6 +131,7 @@ What the figures do **not** show:
 To reproduce, run from the repository root with Python 3.11 or later:
 
 ```sh
+git checkout 2ba2975 -- scripts/plot-benchmarks.py scripts/requirements-plots.txt
 python -m pip install -r scripts/requirements-plots.txt   # matplotlib 3.10.6, numpy 2.2.6
 python scripts/plot-benchmarks.py           # writes docs/benchmarks/figures/
 python scripts/plot-benchmarks.py --check   # regenerates in a temporary folder and compares byte for byte

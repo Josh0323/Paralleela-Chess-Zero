@@ -2,7 +2,7 @@
   "name": "paralleela-chess-zero",
   "version": "0.0.0",
   "private": true,
-  "description": "CPU PUCT baseline and chess-state adapter for Paralleela Chess Zero (CIS 565 final project)",
+  "description": "Browser chess engine: lc0-guided PUCT and PMCTS search on WebGPU (CIS 565 final project)",
   "type": "module",
   "engines": {
     "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
@@ -11,19 +11,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:gpu": "node scripts/run-gpu-tests.mjs",
-    "bench:gpu-select": "node scripts/bench-gpu-select.mjs",
-    "bench:mcts": "node scripts/bench-mcts.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json --noEmit",
-    "build": "tsc -p tsconfig.build.json",
-    "check": "npm run typecheck && npm run build && npm test",
+    "check": "npm run typecheck && npm test",
     "dev": "vite --config app/vite.config.ts",
     "build:app": "vite build --config app/vite.config.ts",
     "preview": "vite preview --config app/vite.config.ts",
-    "typecheck:app": "tsc -p app/tsconfig.json",
-    "fetch-models": "node scripts/fetch-models.mjs",
-    "probe:inference": "npm run build && node scripts/probe-inference.mjs",
-    "bench:inference": "npm run build && node scripts/bench-inference.mjs",
-    "bench:leaf": "npm run build && node scripts/bench-leaf.mjs"
+    "typecheck:app": "tsc -p app/tsconfig.json"
   },
   "dependencies": {
     "@lichess-org/chessground": "10.5.0",

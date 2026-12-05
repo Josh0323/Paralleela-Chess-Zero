@@ -3,10 +3,10 @@
 
 import { LC0_INPUT_SIZE } from '../../engine/lc0/encoding.js';
 import { LC0_POLICY_MOVES } from '../../engine/lc0/policy-table.js';
-import type { GpuBufferLike, GpuComputePipelineLike } from '../device.js';
+import { compileKernels, createBuffer, f32Bits, readBuffer, upload, type GpuBufferLike, type GpuComputePipelineLike } from '../device.js';
 import { MAX_MOVES, MOVE_LIST_WORDS, POSITION_WORDS } from './layout.js';
 import { LC0_BINDINGS, LC0_WGSL } from './lc0.wgsl.js';
-import { compileKernels, type GpuChessRules } from './rules.js';
+import { runKernel, type GpuChessRules } from './rules.js';
 import { RULES_BINDINGS } from './rules.wgsl.js';
 
 const squareIndex = (name: string): number => (name.charCodeAt(1) - 49) * 8 + (name.charCodeAt(0) - 97);
@@ -37,7 +37,7 @@ export class GpuLc0Codec {
   static async create(rules: GpuChessRules): Promise<GpuLc0Codec> {
     const pipelines = await compileKernels(rules.device, LC0_WGSL, 'pcz-lc0', ['encode_planes', 'policy_priors']);
     const table = lc0PolicyTable();
-    return new GpuLc0Codec(rules, pipelines, rules.upload(new Uint32Array(table.buffer), 'pcz-lc0-policy-table'));
+    return new GpuLc0Codec(rules, pipelines, upload(rules.device, new Uint32Array(table.buffer), 'pcz-lc0-policy-table'));
   }
 
   dispose(): void {
@@ -46,7 +46,7 @@ export class GpuLc0Codec {
 
   /** Writes count × 112 × 64 floats, the network input for positions targets[0…count) */
   async encode(positions: GpuBufferLike, targets: GpuBufferLike, count: number, planes: GpuBufferLike): Promise<void> {
-    await this.rules.dispatch(this.#pipelines.encode_planes, count * 8, [count, 0, 0, 0], [
+    await runKernel(this.rules.device, this.#pipelines.encode_planes, count * 8, [count, 0, 0, 0], [
       [RULES_BINDINGS.positions, positions],
       [LC0_BINDINGS.targets, targets],
       [LC0_BINDINGS.planes, planes],
@@ -63,8 +63,7 @@ export class GpuLc0Codec {
     priors: GpuBufferLike,
     temperature = 1,
   ): Promise<void> {
-    const temperatureBits = new Uint32Array(Float32Array.of(temperature).buffer)[0]!;
-    await this.rules.dispatch(this.#pipelines.policy_priors, count, [count, 1, MOVE_LIST_WORDS, temperatureBits], [
+    await runKernel(this.rules.device, this.#pipelines.policy_priors, count, [count, 1, MOVE_LIST_WORDS, f32Bits(temperature)], [
       [RULES_BINDINGS.positions, positions],
       [RULES_BINDINGS.moves, moves],
       [LC0_BINDINGS.targets, targets],
@@ -77,23 +76,24 @@ export class GpuLc0Codec {
   /** For tests: planes and priors for packed positions, after legal_moves on all of them */
   async run(packed: Uint32Array, targets: Uint32Array, logits: Float32Array, temperature = 1): Promise<{ planes: Float32Array; priors: Float32Array }> {
     const rules = this.rules;
+    const device = rules.device;
     const count = targets.length;
     const positionCount = packed.length / POSITION_WORDS;
     const owned = [
-      rules.upload(packed, 'pcz-lc0-positions'),
-      rules.createBuffer(positionCount * MOVE_LIST_WORDS * 4, 'pcz-lc0-moves'),
-      rules.upload(targets, 'pcz-lc0-targets'),
-      rules.upload(new Uint32Array(logits.buffer, logits.byteOffset, logits.length), 'pcz-lc0-logits'),
-      rules.createBuffer(count * LC0_INPUT_SIZE * 4, 'pcz-lc0-planes'),
-      rules.createBuffer(count * MAX_MOVES * 4, 'pcz-lc0-priors'),
+      upload(device, packed, 'pcz-lc0-positions'),
+      createBuffer(device, positionCount * MOVE_LIST_WORDS * 4, 'pcz-lc0-moves'),
+      upload(device, targets, 'pcz-lc0-targets'),
+      upload(device, new Uint32Array(logits.buffer, logits.byteOffset, logits.length), 'pcz-lc0-logits'),
+      createBuffer(device, count * LC0_INPUT_SIZE * 4, 'pcz-lc0-planes'),
+      createBuffer(device, count * MAX_MOVES * 4, 'pcz-lc0-priors'),
     ] as const;
     const [positions, moves, targetBuffer, logitBuffer, planes, priors] = owned;
     try {
       await rules.legalMoves(positions, positionCount, moves);
       await this.encode(positions, targetBuffer, count, planes);
       await this.priors(positions, moves, targetBuffer, count, logitBuffer, priors, temperature);
-      const planeWords = await rules.read(planes, count * LC0_INPUT_SIZE);
-      const priorWords = await rules.read(priors, count * MAX_MOVES);
+      const planeWords = await readBuffer(device, planes, count * LC0_INPUT_SIZE);
+      const priorWords = await readBuffer(device, priors, count * MAX_MOVES);
       return { planes: new Float32Array(planeWords.buffer), priors: new Float32Array(priorWords.buffer) };
     } finally {
       for (const buffer of owned) buffer.destroy();

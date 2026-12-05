@@ -9,7 +9,6 @@
  * Every dense layer's matrix is row-major [inputs × outputs], so y = x · W + b, as in the ONNX MatMul
  */
 
-import { Lc0Error } from './errors.js';
 import { LC0_INPUT_PLANES } from './encoding.js';
 import { readOnnxModel, type OnnxModel, type OnnxTensor } from './onnx.js';
 import { LC0_POLICY_SIZE } from './policy.js';
@@ -91,7 +90,7 @@ export const LC0_RAW_POLICY_SIZE = 64 * 64 + 3 * 64;
 /**
  * Reads an attention-body network from the bytes of its ONNX file
  *
- * @throws Lc0Error with code 'invalid-network' when the model cannot be parsed or is not an attention-body network this code implements
+ * @throws when the model cannot be parsed or is not an attention-body network this code implements
  */
 export function readAttentionNetwork(bytes: Uint8Array): AttentionNetworkWeights {
   return attentionNetworkFromOnnx(readOnnxModel(bytes));
@@ -100,7 +99,7 @@ export function readAttentionNetwork(bytes: Uint8Array): AttentionNetworkWeights
 export function attentionNetworkFromOnnx(model: OnnxModel): AttentionNetworkWeights {
   const nodes = new Map(model.nodes.map((node) => [node.name, node]));
   const fail = (detail: string): never => {
-    throw new Lc0Error('invalid-network', `Not a supported lc0 attention-body network: ${detail}`);
+    throw new Error(`Not a supported lc0 attention-body network: ${detail}`);
   };
 
   const tensor = (name: string, dims?: readonly number[]): OnnxTensor => {

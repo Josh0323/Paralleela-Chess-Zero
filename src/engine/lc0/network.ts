@@ -1,7 +1,6 @@
 // Typed structurally so the library never imports onnxruntime: the app and the Node tests each pass their own runtime
 
 import { LC0_INPUT_PLANES } from './encoding.js';
-import { Lc0Error } from './errors.js';
 import { LC0_POLICY_SIZE } from './policy.js';
 
 export interface Lc0NetworkOutput {
@@ -38,7 +37,7 @@ export function createOrtNetwork(session: OrtSessionLike, Tensor: OrtTensorConst
   const wdlName = find('wdl');
   const mlhName = find('mlh');
   if (input === undefined || policyName === undefined || wdlName === undefined) {
-    throw new Lc0Error('invalid-network-output', `Model needs an input plus policy and wdl outputs, found outputs ${session.outputNames.join(', ')}`);
+    throw new Error(`Model needs an input plus policy and wdl outputs, found outputs ${session.outputNames.join(', ')}`);
   }
 
   return {
@@ -47,7 +46,7 @@ export function createOrtNetwork(session: OrtSessionLike, Tensor: OrtTensorConst
       const tensor = (name: string, perPosition: number): Float32Array => {
         const data = results[name]?.data;
         if (!(data instanceof Float32Array) || data.length !== batch * perPosition) {
-          throw new Lc0Error('invalid-network-output', `Output ${name} is not ${batch} × ${perPosition} float32 values`);
+          throw new Error(`Output ${name} is not ${batch} × ${perPosition} float32 values`);
         }
         return data;
       };

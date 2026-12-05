@@ -1,4 +1,4 @@
-import { PMCTS_V4_TABLE1_PUCT, hash32, opponent, type ChessState, type Color } from '../src/index.js';
+import { MUZERO_EXPLORATION, hash32, opponent, type ChessState, type Color } from '../src/index.js';
 import type { ModelEntry, SearchParams } from '../src/engine/contract.js';
 import { createBoard, drawArrows, drawBoard, type Key } from './board';
 import { createGame, currentAnalysis, pendingRequest, reduce, resultScore, type GameEvent, type GameResult, type GameState, type LastSearch, type Sides } from './controller';
@@ -22,7 +22,6 @@ const HAS_WEBGPU = 'gpu' in navigator;
 const SEARCH_MODES: readonly [SearchMode, string][] = [
   ['tree', 'Tree search (PUCT)'],
   ['batched', `Batched tree search (${BATCH_SIZE} per batch)`],
-  ['gpu-batched', 'Batched tree search, descent on the GPU (WebGPU)'],
   ['pmcts', 'PMCTS (all on the GPU with the GPU network)'],
   ['policy', 'Policy only (top prior)'],
 ];
@@ -39,7 +38,7 @@ const SIDES: readonly [SideChoice, string][] = [
 // Nodes and the search mode apply from the engine's next move; engine and device reload the engine and keep the position
 export function renderGame(root: HTMLElement, start?: ChessState): void {
   let settings = loadSettings();
-  if (!HAS_WEBGPU) settings = { ...settings, device: 'cpu', search: settings.search === 'gpu-batched' ? 'batched' : settings.search };
+  if (!HAS_WEBGPU) settings = { ...settings, device: 'cpu' };
   let models: readonly ModelEntry[] = [];
   let manifestLoaded = false;
   let cachedIds = new Set<string>();
@@ -105,7 +104,6 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
   const deviceRadios = radios('device', DEVICES, settings.device);
   if (!HAS_WEBGPU) deviceRadios[1]!.querySelector('input')!.disabled = true;
   const searchRadios = radios('search', SEARCH_MODES, settings.search);
-  if (!HAS_WEBGPU) searchRadios.find((label) => label.querySelector<HTMLInputElement>('input')!.value === 'gpu-batched')!.querySelector('input')!.disabled = true;
   const settingsForm = el(
     'form',
     { class: 'settings' },
@@ -176,13 +174,10 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
 
   function searchParams(next: GameState): SearchParams {
     return {
-      algorithm: 'puct',
-      backend: 'cpu',
       nodes: settings.nodes,
-      // TODO(Ethan): confirm these PUCT defaults (exploration schedule, unvisited Q, move temperature)
-      exploration: PMCTS_V4_TABLE1_PUCT,
+      // TODO(Ethan): confirm these PUCT defaults (exploration schedule, unvisited Q)
+      exploration: MUZERO_EXPLORATION,
       unvisitedValue: 0,
-      moveTemperature: 0,
       seed: hash32(gameSeed + next.position.ply),
     };
   }

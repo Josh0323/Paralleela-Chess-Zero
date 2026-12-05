@@ -38,12 +38,8 @@ export interface Precision {
 }
 
 export const F32: Precision = Object.freeze({ storage: 'f32', accumulate: 'f32' });
-/** f16 storage and f16 matmul arithmetic, as lc0's Metal backend runs by default */
-export const F16: Precision = Object.freeze({ storage: 'f16', accumulate: 'f16' });
 /** f16 storage and arithmetic, with f32 sums across matmul K tiles */
 export const F16_MIXED: Precision = Object.freeze({ storage: 'f16', accumulate: 'mixed' });
-/** f16 storage with f32 accumulation: half the memory traffic, with less rounding error */
-export const F16_F32_ACCUMULATE: Precision = Object.freeze({ storage: 'f16', accumulate: 'f32' });
 
 /** Bytes per stored value */
 export function storageBytes(precision: Precision): number {

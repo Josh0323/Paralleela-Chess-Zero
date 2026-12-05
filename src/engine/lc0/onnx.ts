@@ -7,7 +7,6 @@
  * Field numbers are those of onnx/onnx.proto (ModelProto.graph = 7, GraphProto.node = 1, GraphProto.initializer = 5, …)
  */
 
-import { Lc0Error } from './errors.js';
 
 export interface OnnxTensor {
   readonly name: string;
@@ -143,14 +142,14 @@ class Reader {
   }
 }
 
-function malformed(detail: string): Lc0Error {
-  return new Lc0Error('invalid-network', `ONNX model is malformed: ${detail}`);
+function malformed(detail: string): Error {
+  return new Error(`ONNX model is malformed: ${detail}`);
 }
 
 /**
  * Reads the initializers and nodes of an ONNX model's main graph
  *
- * @throws Lc0Error with code 'invalid-network' when the bytes are not a parseable model, or an initializer uses
+ * @throws when the bytes are not a parseable model, or an initializer uses
  *   external data, an unsupported data type, or an int64 value outside the int32 range
  */
 export function readOnnxModel(bytes: Uint8Array): OnnxModel {

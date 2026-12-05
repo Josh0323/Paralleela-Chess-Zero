@@ -30,7 +30,7 @@ export async function loadModelBytes(model: ModelEntry, onProgress: (loaded: num
   const bytes = await readWithProgress(response, model.bytes, onProgress);
   const hash = await sha256Hex(bytes);
   if (hash !== model.sha256) {
-    const hint = bytes.length === model.bytes ? '' : '. Is the file missing? Try `npm run fetch-models`';
+    const hint = bytes.length === model.bytes ? '' : '. Is the file missing? See Quick start in the README';
     throw new Error(
       `${model.name} failed its checksum (${bytes.length} bytes, sha256 ${hash.slice(0, 12)}…, expected ${model.sha256.slice(0, 12)}…)${hint}`,
     );

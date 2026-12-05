@@ -3,7 +3,7 @@
 
 import type { MoveId } from '../chess/move.js';
 import type { ChessState, ChessStateSnapshot } from '../chess/state.js';
-import type { ExplorationSchedule } from '../search/exploration.js';
+import type { ExplorationSchedule } from '../puct/exploration.js';
 
 export interface Wdl {
   readonly w: number;
@@ -32,18 +32,13 @@ export interface ModelEntry {
   readonly options?: Readonly<Record<string, unknown>>;
 }
 
-export interface PuctParams {
-  readonly algorithm: 'puct';
-  readonly backend: 'cpu';
+// exploration is read only by PUCT and seed only by PMCTS; unvisitedValue is the q reported for an unvisited move
+export interface SearchParams {
   readonly nodes: number;
   readonly exploration: ExplorationSchedule;
   readonly unvisitedValue: number;
-  /** 0 plays the most-visited move */
-  readonly moveTemperature: number;
   readonly seed: number;
 }
-
-export type SearchParams = PuctParams;
 
 export interface RootChild {
   readonly move: MoveId;
@@ -56,14 +51,9 @@ export interface SearchResult {
   readonly move: MoveId;
   readonly rootWdl: Wdl | null;
   readonly nodes: number;
-  /** Sorted by visits, most first */
+  /** Most visits first, then larger prior, then smaller MoveId */
   readonly children: readonly RootChild[];
   readonly stopReason: 'budget' | 'aborted' | 'only-move';
-}
-
-export interface SearchProgress {
-  readonly nodes: number;
-  readonly best: MoveId;
 }
 
 /** Structurally satisfied by the browser's AbortSignal */
@@ -73,7 +63,6 @@ export interface AbortFlag {
 
 export interface SearchOptions {
   readonly signal?: AbortFlag;
-  readonly onProgress?: (progress: SearchProgress) => void;
   /** Call often, e.g. once per simulation; the host throttles it and uses it to process stop messages */
   readonly yieldNow?: () => Promise<void>;
 }

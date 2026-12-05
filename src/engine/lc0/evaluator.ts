@@ -5,7 +5,6 @@ import type { MoveId } from '../../chess/move.js';
 import type { ChessState } from '../../chess/state.js';
 import type { Evaluation, Evaluator, Wdl } from '../contract.js';
 import { LC0_INPUT_SIZE, encodeClassical112 } from './encoding.js';
-import { Lc0Error } from './errors.js';
 import { lc0HistoryFens } from './history.js';
 import type { Lc0Network } from './network.js';
 import { DEFAULT_LC0_OPTIONS, type Lc0ModelOptions } from './options.js';
@@ -45,7 +44,7 @@ export class Lc0Evaluator implements Evaluator {
     const weights = scaled.map((x) => Math.exp(x - max));
     const sum = weights.reduce((total, w) => total + w, 0);
     if (moves.length > 0 && !(sum > 0 && Number.isFinite(sum))) {
-      throw new Lc0Error('invalid-network-output', `Policy logits for ${state.fen()} are not finite`);
+      throw new Error(`Policy logits for ${state.fen()} are not finite`);
     }
     return new Map(moves.map((move, i) => [move.id, weights[i]! / sum]));
   }
@@ -54,7 +53,7 @@ export class Lc0Evaluator implements Evaluator {
 function toWdl(wdl: Float32Array, i: number): Wdl {
   const [w, d, l] = [wdl[3 * i]!, wdl[3 * i + 1]!, wdl[3 * i + 2]!];
   if (![w, d, l].every((x) => Number.isFinite(x) && x >= 0 && x <= 1)) {
-    throw new Lc0Error('invalid-network-output', `WDL output ${w}, ${d}, ${l} is not a probability triple`);
+    throw new Error(`WDL output ${w}, ${d}, ${l} is not a probability triple`);
   }
   return { w, d, l };
 }
