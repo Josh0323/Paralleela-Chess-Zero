@@ -91,7 +91,7 @@ async function runSearch(request: Extract<WorkerRequest, { type: 'search' }>): P
         if (flag.aborted) return;
         scope.postMessage({ type: 'progress', requestId, report: { ...progress, timeMs: performance.now() - begin } });
       };
-      const result = await modelSearches[mode ?? 'tree'](start, params, evaluator, { signal: flag, yieldNow, onProgress });
+      const result = await modelSearches[mode ?? 'mcts'](start, params, evaluator, { signal: flag, yieldNow, onProgress });
       scope.postMessage({ type: 'result', requestId, report: { ...result, timeMs: performance.now() - begin } });
     } catch (error) {
       scope.postMessage({ type: 'error', requestId, message: errorMessage(error) });

@@ -4,8 +4,8 @@ import { createCpuPmctsSearch } from '../src/pmcts/search.js';
 import {
   ChessState,
   MUZERO_EXPLORATION,
-  createPuctSearch,
   policySearch,
+  puctSearch,
   treeSearch,
   type Evaluator,
   type ExplorationSchedule,
@@ -18,8 +18,8 @@ import { FIFTY_MOVE_FEN, FOOLS_MATE, MATE_IN_ONE_FEN, ONLY_MOVE_FEN, START, hash
 const PARAMS: SearchParams = { nodes: 64, exploration: MUZERO_EXPLORATION, unvisitedValue: 0, seed: 565 };
 
 const SEARCHES: readonly [string, Search][] = [
-  ['tree', createPuctSearch(1)],
-  ['batched', createPuctSearch(8)],
+  ['tree', (start, params, evaluator, options) => puctSearch(start, { ...params, batchSize: 1 }, evaluator, options)],
+  ['batched', (start, params, evaluator, options) => puctSearch(start, { ...params, batchSize: 8 }, evaluator, options)],
   ['pmcts', createCpuPmctsSearch()],
 ];
 
@@ -141,7 +141,8 @@ describe('behaviour snapshot', () => {
     visited: r.children.filter((c) => c.visits > 0).map((c) => `${c.move} ${c.visits} ${round(c.q)} ${round(c.prior)}`),
   });
 
-  it.each([...SEARCHES, ['batched 3', createPuctSearch(3)] as [string, Search]])('%s', async (name, search) => {
+  const batched3: Search = (start, params, evaluator, options) => puctSearch(start, { ...params, batchSize: 3 }, evaluator, options);
+  it.each([...SEARCHES, ['batched 3', batched3] as [string, Search]])('%s', async (name, search) => {
     const out: Record<string, unknown> = {};
     for (const [rootName, root] of roots) {
       for (const [scheduleName, exploration] of name === 'pmcts' ? schedules.slice(0, 1) : schedules) {

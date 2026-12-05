@@ -1,7 +1,7 @@
-import { createPuctSearch, policySearch, type Search } from '../../src/index.js';
+import { puctSearch, type Search } from '../../src/index.js';
 import { createGpuPmctsSearch } from '../../src/gpu/pmcts-search.js';
 import { createCpuPmctsSearch } from '../../src/pmcts/search.js';
-import { BATCH_SIZE, type SearchMode } from '../models';
+import type { SearchMode } from '../models';
 import type { EngineEvaluator } from './registry';
 
 // PMCTS runs entirely on the GPU when the custom kernels hold the network on a device it can share; otherwise on the CPU
@@ -12,9 +12,7 @@ const pmctsSearch: Search = (start, params, evaluator, options) => {
 };
 
 export const modelSearches: Record<SearchMode, Search> = {
-  tree: createPuctSearch(1),
-  // Up to BATCH_SIZE leaves per network call, with virtual loss
-  batched: createPuctSearch(BATCH_SIZE),
+  // params.batchSize picks serial PUCT (1, or omitted) vs batched with virtual loss
+  mcts: puctSearch,
   pmcts: pmctsSearch,
-  policy: policySearch,
 };

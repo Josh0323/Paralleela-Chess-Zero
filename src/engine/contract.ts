@@ -32,7 +32,7 @@ export interface ModelEntry {
   readonly options?: Readonly<Record<string, unknown>>;
 }
 
-// exploration is read only by PUCT and seed only by PMCTS; unvisitedValue is the q reported for an unvisited move
+// exploration and batchSize are read only by PUCT, and seed only by PMCTS; unvisitedValue is the q reported for an unvisited move
 // nodes is a hard cap, not a target: the search also stops at timeLimitMs, whichever comes first
 export interface SearchParams {
   readonly nodes: number;
@@ -41,6 +41,8 @@ export interface SearchParams {
   readonly exploration: ExplorationSchedule;
   readonly unvisitedValue: number;
   readonly seed: number;
+  /** Leaves gathered per network call in PUCT, each walked with virtual loss; defaults to 1 (serial PUCT) when omitted */
+  readonly batchSize?: number;
 }
 
 export interface RootChild {

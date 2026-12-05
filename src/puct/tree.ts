@@ -44,13 +44,12 @@ interface Walk {
   readonly edges: readonly Edge[];
 }
 
-// batchSize 1 is serial PUCT; larger batches add virtual loss and send up to batchSize leaves per evaluator call
-export function createPuctSearch(batchSize = 1): Search {
+// params.batchSize 1 (the default) is serial PUCT; larger batches add virtual loss and send up to batchSize leaves per evaluator call
+export const puctSearch: Search = treeSearch((root, params, evaluator) => {
+  const batchSize = params.batchSize ?? 1;
   if (!Number.isSafeInteger(batchSize) || batchSize < 1) throw new Error(`batchSize must be a safe integer ≥ 1, received ${String(batchSize)}`);
-  return treeSearch((root, params, evaluator) =>
-    PuctTree.create(root, evaluator, { exploration: params.exploration, unvisitedValue: params.unvisitedValue, batchSize, nodes: params.nodes }),
-  );
-}
+  return PuctTree.create(root, evaluator, { exploration: params.exploration, unvisitedValue: params.unvisitedValue, batchSize, nodes: params.nodes });
+});
 
 // The root evaluation is not a simulation, so Σ N(root, ·) = nodes
 class PuctTree implements SearchTree {

@@ -7,11 +7,24 @@ import { errorMessage, type EngineHost, type HostMessage } from './engine/host';
 import { clearModelCache, isModelCached } from './engine/model-cache';
 import { createWorkerHost } from './engine/worker-host';
 import { log } from './log';
-import { BATCH_SIZE, absoluteModelUrl, engineName, loadManifest, resolveEngine, type Device, type EngineChoice, type SearchMode } from './models';
+import { absoluteModelUrl, engineName, loadManifest, resolveEngine, type Device, type EngineChoice, type SearchMode } from './models';
 import { parseGame } from './pgn';
 import { openPromotionPicker } from './promotion';
 import { arrowMoves, nodesPerSecond, sanOf, topMoves, wdlForWhite, type WhiteWdl } from './report';
-import { DEFAULT_SETTINGS, NODES_MAX, NODES_MIN, TIME_LIMIT_MAX, TIME_LIMIT_MIN, loadSettings, sanitizeSettings, saveSettings, type GameSettings, type SideChoice } from './settings';
+import {
+  BATCH_SIZE_MAX,
+  BATCH_SIZE_MIN,
+  DEFAULT_SETTINGS,
+  NODES_MAX,
+  NODES_MIN,
+  TIME_LIMIT_MAX,
+  TIME_LIMIT_MIN,
+  loadSettings,
+  sanitizeSettings,
+  saveSettings,
+  type GameSettings,
+  type SideChoice,
+} from './settings';
 
 const DEVICES: readonly [Device, string][] = [
   ['cpu', 'CPU (WebAssembly)'],
@@ -21,10 +34,8 @@ const HAS_WEBGPU = 'gpu' in navigator;
 const TOP_MOVES_SHOWN = 16;
 
 const SEARCH_MODES: readonly [SearchMode, string][] = [
-  ['tree', 'Tree search (PUCT)'],
-  ['batched', `Batched tree search (${BATCH_SIZE} per batch)`],
-  ['pmcts', 'PMCTS (all on the GPU with the GPU network)'],
-  ['policy', 'Policy only (top prior)'],
+  ['mcts', 'MCTS'],
+  ['pmcts', 'PMCTS'],
 ];
 
 const SIDES: readonly [SideChoice, string][] = [
@@ -109,6 +120,15 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     step: '1',
     value: String(settings.timeLimitSeconds),
   });
+  const batchSizeInput = el('input', {
+    id: 'batchSize',
+    name: 'batchSize',
+    type: 'number',
+    min: String(BATCH_SIZE_MIN),
+    max: String(BATCH_SIZE_MAX),
+    step: '1',
+    value: String(settings.batchSize),
+  });
   const radios = <T extends string>(name: string, options: readonly [T, string][], checked: T) =>
     options.map(([value, label]) => el('label', {}, el('input', { type: 'radio', name, value, checked: checked === value }), label));
   const deviceRadios = radios('device', DEVICES, settings.device);
@@ -124,8 +144,13 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
       'fieldset',
       {},
       el('legend', {}, 'Search budget'),
-      el('label', {}, 'Nodes (hard cap) ', nodesInput, el('span', { class: 'muted' }, ` ${NODES_MIN}–${NODES_MAX}`)),
-      el('label', {}, 'Time limit (s) ', timeLimitInput, el('span', { class: 'muted' }, ' 0 = none; the search stops at whichever limit comes first')),
+      el(
+        'div',
+        { class: 'choices' },
+        el('label', {}, 'Nodes ', nodesInput),
+        el('label', {}, 'Time limit ', timeLimitInput),
+        el('label', {}, 'Batch size ', batchSizeInput),
+      ),
     ),
     el('fieldset', {}, el('legend', {}, 'Play as'), el('div', { class: 'choices' }, ...radios('side', SIDES, settings.side))),
   );
@@ -135,13 +160,21 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     settings = readSettings();
     nodesInput.value = String(settings.nodes);
     timeLimitInput.value = String(settings.timeLimitSeconds);
+    batchSizeInput.value = String(settings.batchSize);
     saveSettings(settings);
     if (settings.engineId !== prev.engineId || settings.device !== prev.device) loadEngine();
     if (settings.side !== prev.side) changeSide();
     if (settings.search !== prev.search) {
       log(`Move choice: ${SEARCH_MODES.find(([mode]) => mode === settings.search)?.[1]}, from the next engine move`);
     }
-    if (settings.nodes !== prev.nodes || settings.timeLimitSeconds !== prev.timeLimitSeconds || settings.search !== prev.search) dispatch({ type: 'reanalyse' });
+    if (
+      settings.nodes !== prev.nodes ||
+      settings.timeLimitSeconds !== prev.timeLimitSeconds ||
+      settings.batchSize !== prev.batchSize ||
+      settings.search !== prev.search
+    ) {
+      dispatch({ type: 'reanalyse' });
+    }
     render();
   });
 
@@ -198,6 +231,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
       exploration: MUZERO_EXPLORATION,
       unvisitedValue: 0,
       seed: hash32(gameSeed + next.position.ply),
+      batchSize: settings.batchSize,
     };
   }
 
@@ -234,11 +268,13 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     const data = new FormData(settingsForm);
     const nodes = data.get('nodes');
     const timeLimitSeconds = data.get('timeLimitSeconds');
+    const batchSize = data.get('batchSize');
     return sanitizeSettings({
       engineId: String(data.get('engine') ?? settings.engineId),
       side: data.get('side') ?? settings.side,
       nodes: nodes === null || nodes === '' ? settings.nodes : Number(nodes),
       timeLimitSeconds: timeLimitSeconds === null || timeLimitSeconds === '' ? settings.timeLimitSeconds : Number(timeLimitSeconds),
+      batchSize: batchSize === null || batchSize === '' ? settings.batchSize : Number(batchSize),
       device: data.get('device') ?? settings.device,
       search: data.get('search') ?? settings.search,
     });
@@ -390,9 +426,8 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     const heading = engine ? `${engineName(engine)}${device === null ? '' : ` · ${device.toUpperCase()}`}` : 'Engine';
     info.replaceChildren(el('h3', {}, heading), ...engineInfo(state));
 
-    // Policy only runs no simulations
-    nodesInput.disabled = settings.search === 'policy';
-    timeLimitInput.disabled = settings.search === 'policy';
+    // Batch size only matters to MCTS
+    batchSizeInput.disabled = settings.search !== 'mcts';
 
     // A game started from a FEN may begin with Black to move and a later move number
     const [, side, , , , fullmove] = state.position.startFen.split(' ');
