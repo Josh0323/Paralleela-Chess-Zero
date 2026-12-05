@@ -29,7 +29,7 @@ export function sanitizeSettings(value: unknown): GameSettings {
       : DEFAULT_SETTINGS.nodes;
   const device = raw['device'] === 'cpu' || raw['device'] === 'gpu' ? raw['device'] : DEFAULT_SETTINGS.device;
   const search =
-    raw['search'] === 'tree' || raw['search'] === 'batched' || raw['search'] === 'gpu-batched' || raw['search'] === 'pmcts' || raw['search'] === 'policy'
+    raw['search'] === 'tree' || raw['search'] === 'batched' || raw['search'] === 'pmcts' || raw['search'] === 'policy'
       ? raw['search']
       : DEFAULT_SETTINGS.search;
   return { engineId, side, nodes, device, search };

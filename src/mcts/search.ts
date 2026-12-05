@@ -30,18 +30,16 @@ export function createBatchedPuctSearch(batchSize: number): Search {
   );
 }
 
-export interface PuctTree {
+interface PuctTree {
   readonly simulations: number;
   rootStatistics(): readonly RootEdgeStatistics[];
   rootWdl(): Wdl | null;
   greedyAction(): MoveId;
 }
 
-// Also the Search over GpuBatchedMcts (src/gpu/search.ts); dispose runs after the report is read, however the search ends
-export function puctSearch<T extends PuctTree>(
+function puctSearch<T extends PuctTree>(
   create: (root: ChessState, evaluator: Evaluator, puct: MctsOptions['puct']) => Promise<T>,
   step: (mcts: T, remaining: number) => Promise<unknown>,
-  dispose?: (mcts: T) => void,
 ): Search {
   return async (start, params, evaluator, options = {}) => {
     validateParams(params);
@@ -50,22 +48,18 @@ export function puctSearch<T extends PuctTree>(
       throw new MctsError('terminal-root', `Cannot search a finished game (${root.fen()})`);
     }
     const mcts = await create(root, evaluator, { exploration: params.exploration, unvisitedValue: params.unvisitedValue });
-    try {
-      // A single legal move needs no search, so this returns before any yield, abort check or progress call
-      if (root.legalMoveIds().length === 1) return report(mcts, params, 'only-move');
+    // A single legal move needs no search, so this returns before any yield, abort check or progress call
+    if (root.legalMoveIds().length === 1) return report(mcts, params, 'only-move');
 
-      while (mcts.simulations < params.nodes) {
-        await options.yieldNow?.();
-        // Checked before the first step too, so an abort that is already set runs nothing
-        if (options.signal?.aborted) break;
-        await step(mcts, params.nodes - mcts.simulations);
-        // The step has committed, so a throwing callback cannot undo it
-        options.onProgress?.(Object.freeze({ nodes: mcts.simulations, best: chooseMove(mcts) }));
-      }
-      return report(mcts, params, mcts.simulations === params.nodes ? 'budget' : 'aborted');
-    } finally {
-      dispose?.(mcts);
+    while (mcts.simulations < params.nodes) {
+      await options.yieldNow?.();
+      // Checked before the first step too, so an abort that is already set runs nothing
+      if (options.signal?.aborted) break;
+      await step(mcts, params.nodes - mcts.simulations);
+      // The step has committed, so a throwing callback cannot undo it
+      options.onProgress?.(Object.freeze({ nodes: mcts.simulations, best: chooseMove(mcts) }));
     }
+    return report(mcts, params, mcts.simulations === params.nodes ? 'budget' : 'aborted');
   };
 }
 
