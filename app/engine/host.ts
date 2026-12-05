@@ -17,12 +17,12 @@ export type HostMessage =
 export type WorkerRequest =
   | { readonly type: 'init'; readonly engine: EngineChoice }
   /** mode picks the model's search per move, so it can change mid-game without reloading the network */
-  | { readonly type: 'search'; readonly requestId: number; readonly start: ChessStateSnapshot; readonly params: SearchParams; readonly mode?: SearchMode }
+  | { readonly type: 'search'; readonly requestId: number; readonly start: ChessStateSnapshot; readonly params: SearchParams; readonly mode: SearchMode }
   | { readonly type: 'stop'; readonly requestId: number };
 
 export interface EngineHost {
   init(engine: EngineChoice): void;
-  search(requestId: number, start: ChessStateSnapshot, params: SearchParams, mode?: SearchMode): void;
+  search(requestId: number, start: ChessStateSnapshot, params: SearchParams, mode: SearchMode): void;
   stop(requestId: number): void;
 }
 

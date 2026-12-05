@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { ChessState } from '../src/index.js';
 
-export interface LoadedGame {
+interface LoadedGame {
   /** Carries the game's moves as history, so the network sees the earlier positions and repetitions count */
   readonly position: ChessState;
   /** One per move of position.history() */

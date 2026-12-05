@@ -9,7 +9,7 @@ export type GameResult =
   | { readonly kind: 'checkmate'; readonly winner: Color }
   | { readonly kind: 'draw'; readonly reasons: readonly DrawReason[] };
 
-export type EngineStatus =
+type EngineStatus =
   | { readonly kind: 'loading' }
   | { readonly kind: 'ready' }
   | { readonly kind: 'error'; readonly message: string };
@@ -21,7 +21,7 @@ export type Sides = Color | 'both' | null;
 // 'paused' is an engine-vs-engine turn waiting for a 'step' event before the engine searches
 // 'analysis' lets the human move either side while the engine searches the position without playing; requestId is
 // null until the engine can take a request, and also once the position's analysis has arrived
-export type Turn =
+type Turn =
   | { readonly kind: 'human' }
   | { readonly kind: 'paused' }
   | { readonly kind: 'engine'; readonly requestId: number | null }
@@ -35,7 +35,7 @@ export interface LastSearch {
 }
 
 /** One ply taken back, with what is needed to replay it exactly */
-export interface RedoPly {
+interface RedoPly {
   readonly move: string;
   readonly san: string;
   readonly search: LastSearch | null;

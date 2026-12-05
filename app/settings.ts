@@ -1,7 +1,8 @@
-import type { Device, SearchMode } from './models';
+import { DEVICES, SEARCH_MODES, type Device, type SearchMode } from './models';
 
 // 'engine' makes the engine play both sides, one move per click; 'analysis' lets the human move both sides while the engine evaluates
-export type SideChoice = 'w' | 'b' | 'random' | 'engine' | 'analysis';
+export const SIDES = { w: 'White', b: 'Black', random: 'Random', engine: 'Engine vs engine', analysis: 'Analysis (move both sides)' } as const;
+type SideChoice = keyof typeof SIDES;
 
 export interface GameSettings {
   readonly engineId: string;
@@ -21,12 +22,8 @@ export interface GameSettings {
   readonly search: SearchMode;
 }
 
-export const NODES_MIN = 1;
-export const NODES_MAX = 1_000_000;
-export const TIME_LIMIT_MIN = 0;
-export const TIME_LIMIT_MAX = 600;
-export const BATCH_SIZE_MIN = 1;
-export const BATCH_SIZE_MAX = 256;
+export const LIMITS = { nodes: { min: 1, max: 1_000_000 }, timeLimitSeconds: { min: 0, max: 600 }, batchSize: { min: 1, max: 256 } } as const;
+export type NumberSetting = keyof typeof LIMITS;
 // An empty engineId means the first model in models.json
 export const DEFAULT_SETTINGS: GameSettings = { engineId: '', side: 'w', nodes: 100, timeLimitSeconds: 0, batchSize: 1, device: 'cpu', search: 'mcts' };
 
@@ -35,23 +32,15 @@ const STORAGE_KEY = 'pcz.settings.v1';
 export function sanitizeSettings(value: unknown): GameSettings {
   if (typeof value !== 'object' || value === null) return DEFAULT_SETTINGS;
   const raw = value as Record<string, unknown>;
-  const engineId = typeof raw['engineId'] === 'string' ? raw['engineId'] : DEFAULT_SETTINGS.engineId;
-  const side = raw['side'] === 'w' || raw['side'] === 'b' || raw['side'] === 'random' || raw['side'] === 'engine' || raw['side'] === 'analysis' ? raw['side'] : DEFAULT_SETTINGS.side;
-  const nodes =
-    typeof raw['nodes'] === 'number' && Number.isFinite(raw['nodes'])
-      ? Math.min(NODES_MAX, Math.max(NODES_MIN, Math.round(raw['nodes'])))
-      : DEFAULT_SETTINGS.nodes;
-  const timeLimitSeconds =
-    typeof raw['timeLimitSeconds'] === 'number' && Number.isFinite(raw['timeLimitSeconds'])
-      ? Math.min(TIME_LIMIT_MAX, Math.max(TIME_LIMIT_MIN, Math.round(raw['timeLimitSeconds'])))
-      : DEFAULT_SETTINGS.timeLimitSeconds;
-  const batchSize =
-    typeof raw['batchSize'] === 'number' && Number.isFinite(raw['batchSize'])
-      ? Math.min(BATCH_SIZE_MAX, Math.max(BATCH_SIZE_MIN, Math.round(raw['batchSize'])))
-      : DEFAULT_SETTINGS.batchSize;
-  const device = raw['device'] === 'cpu' || raw['device'] === 'gpu' ? raw['device'] : DEFAULT_SETTINGS.device;
-  const search = raw['search'] === 'mcts' || raw['search'] === 'pmcts' ? raw['search'] : DEFAULT_SETTINGS.search;
-  return { engineId, side, nodes, timeLimitSeconds, batchSize, device, search };
+  return {
+    engineId: typeof raw['engineId'] === 'string' ? raw['engineId'] : DEFAULT_SETTINGS.engineId,
+    side: oneOf(raw['side'], SIDES, DEFAULT_SETTINGS.side),
+    nodes: clamp(raw, 'nodes'),
+    timeLimitSeconds: clamp(raw, 'timeLimitSeconds'),
+    batchSize: clamp(raw, 'batchSize'),
+    device: oneOf(raw['device'], DEVICES, DEFAULT_SETTINGS.device),
+    search: oneOf(raw['search'], SEARCH_MODES, DEFAULT_SETTINGS.search),
+  };
 }
 
 export function loadSettings(): GameSettings {
@@ -69,4 +58,15 @@ export function saveSettings(settings: GameSettings): void {
   } catch {
     // Storage can be blocked (private mode, site settings); settings just won't persist
   }
+}
+
+function oneOf<T extends string>(value: unknown, options: Readonly<Record<T, string>>, fallback: T): T {
+  return typeof value === 'string' && Object.hasOwn(options, value) ? (value as T) : fallback;
+}
+
+// Rounds into LIMITS; anything but a finite number gives the default
+function clamp(raw: Readonly<Record<string, unknown>>, name: NumberSetting): number {
+  const value = raw[name];
+  const { min, max } = LIMITS[name];
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : DEFAULT_SETTINGS[name];
 }
