@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { Connect4State, MUZERO_EXPLORATION, puctSearch, type Search, type SearchParams } from '../src/index.js';
+import {
+  CONNECT4_INPUT_SIZE,
+  CONNECT4_SHAPE,
+  Connect4Evaluator,
+  Connect4State,
+  MUZERO_EXPLORATION,
+  createOrtNetwork,
+  encodeConnect4,
+  puctSearch,
+  type OrtSessionLike,
+  type OrtTensorConstructor,
+  type Search,
+  type SearchParams,
+} from '../src/index.js';
 import { createCpuPmctsSearch } from '../src/pmcts/search.js';
 import { uniformEvaluator } from './helpers.js';
 
@@ -70,4 +83,52 @@ describe('the searches on Connect 4', () => {
       expect([result.stopReason, result.move]).toEqual(['budget', '4']);
     });
   }
+});
+
+describe('Connect4Evaluator', () => {
+  it('encodes the board from the side to move, as training/connect4.py does', () => {
+    const planes = new Float32Array(CONNECT4_INPUT_SIZE);
+    // The first player to move again: its disc at the bottom of column 4, the second player's above it
+    encodeConnect4(Connect4State.fromMoves('44'), planes);
+    expect([planes[3], planes[42 + 7 + 3], planes.reduce((a, b) => a + b)]).toEqual([1, 1, 2]);
+    encodeConnect4(Connect4State.fromMoves('4'), planes);
+    expect(Array.from(planes.subarray(42, 49))).toEqual([0, 0, 0, 1, 0, 0, 0]);
+  });
+
+  it('softmaxes the legal columns only and passes the WDL through', async () => {
+    const evaluator = new Connect4Evaluator({
+      async run(_planes, batch) {
+        return { policy: new Float32Array(batch * 7).map((_, i) => i % 7), wdl: new Float32Array(batch * 3).fill(0.25).map((x, i) => (i % 3 === 1 ? 0.5 : x)) };
+      },
+    });
+    const [evaluation] = await evaluator.evaluate([Connect4State.fromMoves('111111')]);
+    const priors = evaluation!.priors;
+    expect([...priors.keys()]).toEqual(['2', '3', '4', '5', '6', '7']);
+    expect([...priors.values()].reduce((a, b) => a + b)).toBeCloseTo(1, 12);
+    expect(priors.get('3')! / priors.get('2')!).toBeCloseTo(Math.E, 12);
+    expect(evaluation!.wdl).toEqual({ w: 0.25, d: 0.5, l: 0.25 });
+  });
+});
+
+interface NodeModules {
+  existsSync(path: string): boolean;
+  fileURLToPath(url: URL): string;
+}
+const fs = (await import('node:' + 'fs')) as NodeModules;
+const { fileURLToPath } = (await import('node:' + 'url')) as NodeModules;
+const MODEL_PATH = fileURLToPath(new URL('../app/public/models/connect4.onnx', import.meta.url));
+const hasModel = fs.existsSync(MODEL_PATH);
+
+// Trained with training/train.py and copied there; skipped without it, like the T1 tests
+describe.skipIf(!hasModel)('the trained Connect 4 network', async () => {
+  const ort = (await import('onnxruntime-' + 'node')) as { InferenceSession: { create(path: string): Promise<OrtSessionLike> }; Tensor: OrtTensorConstructor };
+  const evaluator = hasModel ? new Connect4Evaluator(createOrtNetwork(await ort.InferenceSession.create(MODEL_PATH), ort.Tensor, CONNECT4_SHAPE)) : undefined;
+
+  it('takes a win and blocks one', async () => {
+    const params: SearchParams = { nodes: 200, exploration: MUZERO_EXPLORATION, unvisitedValue: 0, seed: 565 };
+    for (const moves of ['112233', '1122336']) {
+      const result = await puctSearch(Connect4State.fromMoves(moves), params, evaluator!);
+      expect(result.move, moves).toBe('4');
+    }
+  });
 });
