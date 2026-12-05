@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { createCpuPmctsSearch } from '../src/gpu/pmcts-search.js';
+import { createCpuPmctsSearch } from '../src/pmcts/search.js';
 import {
   ChessState,
-  PMCTS_V4_TABLE1_PUCT,
+  MUZERO_EXPLORATION,
   createBatchedPuctSearch,
   createSerialPuctSearch,
+  policySearch,
   type ExplorationSchedule,
   type Search,
   type SearchParams,
@@ -13,15 +14,7 @@ import {
 } from '../src/index.js';
 import { FIFTY_MOVE_FEN, FOOLS_MATE, MATE_IN_ONE_FEN, ONLY_MOVE_FEN, START, hashEvaluator, playAll, uniformEvaluator } from './helpers.js';
 
-const PARAMS: SearchParams = {
-  algorithm: 'puct',
-  backend: 'cpu',
-  nodes: 64,
-  exploration: PMCTS_V4_TABLE1_PUCT,
-  unvisitedValue: 0,
-  moveTemperature: 0,
-  seed: 565,
-};
+const PARAMS: SearchParams = { nodes: 64, exploration: MUZERO_EXPLORATION, unvisitedValue: 0, seed: 565 };
 
 const SEARCHES: readonly [string, Search][] = [
   ['tree', createSerialPuctSearch()],
@@ -60,10 +53,19 @@ describe.each(SEARCHES)('%s search', (_name, search) => {
   });
 });
 
-it('reports progress after every PUCT simulation', async () => {
-  const seen: number[] = [];
-  await createSerialPuctSearch()(START.snapshot(), { ...PARAMS, nodes: 5 }, hashEvaluator(1), { onProgress: (p) => seen.push(p.nodes) });
-  expect(seen).toEqual([1, 2, 3, 4, 5]);
+it('policy search plays the highest prior and reports the raw policy', async () => {
+  const result = await policySearch(MIDDLEGAME.snapshot(), PARAMS, hashEvaluator(1));
+  const [evaluation] = await hashEvaluator(1).evaluate([MIDDLEGAME]);
+  const best = Math.max(...evaluation!.priors.values());
+  expect([result.nodes, result.stopReason, result.rootWdl]).toEqual([0, 'budget', evaluation!.wdl]);
+  expect(result.children.map((c) => c.prior)).toEqual([...evaluation!.priors.values()].sort((a, b) => b - a));
+  expect(evaluation!.priors.get(result.move)).toBe(best);
+});
+
+it('PMCTS draws its particles from the seed', async () => {
+  const visits = async (seed: number) => (await createCpuPmctsSearch()(MIDDLEGAME.snapshot(), { ...PARAMS, seed }, hashEvaluator(1))).children.map((c) => c.visits);
+  expect(await visits(1)).toEqual(await visits(1));
+  expect(await visits(1)).not.toEqual(await visits(2));
 });
 
 // Pins the root statistics of every search, so a refactor that changes search behaviour fails here
@@ -76,7 +78,7 @@ describe('behaviour snapshot', () => {
     ['fifty-move draw in one', ChessState.fromFen(FIFTY_MOVE_FEN)],
   ];
   const schedules: readonly [string, ExplorationSchedule][] = [
-    ['dynamic', PMCTS_V4_TABLE1_PUCT],
+    ['dynamic', MUZERO_EXPLORATION],
     ['constant 1.5', { kind: 'constant', cPuct: 1.5 }],
   ];
   const round = (x: number) => Math.round(x * 1e9) / 1e9;

@@ -7,18 +7,17 @@ export interface ConstantExploration {
 }
 
 // C(n) = c_init + ln((n + c_base + 1) / c_base), the growing coefficient of AlphaZero and MuZero, with n = Σ_b N(s,b)
-// The kind name is historical: this is not PMCTS's schedule, which counts the node's own expansion in n
-export interface PmctsDynamicExploration {
-  readonly kind: 'pmcts-dynamic';
+export interface MuZeroExploration {
+  readonly kind: 'muzero';
   readonly cInit: number;
   readonly cBase: number;
 }
 
-export type ExplorationSchedule = ConstantExploration | PmctsDynamicExploration;
+export type ExplorationSchedule = ConstantExploration | MuZeroExploration;
 
-// MuZero's constants (also PMCTS v4 Table 1, hence the name); the sources use them with values in [0, 1], here Q is in [−1, 1]
-export const PMCTS_V4_TABLE1_PUCT: PmctsDynamicExploration = Object.freeze({
-  kind: 'pmcts-dynamic',
+// MuZero's constants; MuZero uses them with Q in [0, 1], here Q is in [−1, 1]
+export const MUZERO_EXPLORATION: MuZeroExploration = Object.freeze({
+  kind: 'muzero',
   cInit: 1.25,
   cBase: 19652,
 });
@@ -52,7 +51,7 @@ export function assertExplorationSchedule(schedule: unknown): asserts schedule i
     assertPositive(raw.cPuct, 'c_puct');
     return;
   }
-  if (raw.kind === 'pmcts-dynamic') {
+  if (raw.kind === 'muzero') {
     assertPositive(raw.cInit, 'c_init');
     assertPositive(raw.cBase, 'c_base');
     return;

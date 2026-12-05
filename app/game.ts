@@ -1,4 +1,4 @@
-import { PMCTS_V4_TABLE1_PUCT, hash32, opponent, type ChessState, type Color } from '../src/index.js';
+import { MUZERO_EXPLORATION, hash32, opponent, type ChessState, type Color } from '../src/index.js';
 import type { ModelEntry, SearchParams } from '../src/engine/contract.js';
 import { createBoard, drawArrows, drawBoard, type Key } from './board';
 import { createGame, currentAnalysis, pendingRequest, reduce, resultScore, type GameEvent, type GameResult, type GameState, type LastSearch, type Sides } from './controller';
@@ -174,13 +174,10 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
 
   function searchParams(next: GameState): SearchParams {
     return {
-      algorithm: 'puct',
-      backend: 'cpu',
       nodes: settings.nodes,
-      // TODO(Ethan): confirm these PUCT defaults (exploration schedule, unvisited Q, move temperature)
-      exploration: PMCTS_V4_TABLE1_PUCT,
+      // TODO(Ethan): confirm these PUCT defaults (exploration schedule, unvisited Q)
+      exploration: MUZERO_EXPLORATION,
       unvisitedValue: 0,
-      moveTemperature: 0,
       seed: hash32(gameSeed + next.position.ply),
     };
   }

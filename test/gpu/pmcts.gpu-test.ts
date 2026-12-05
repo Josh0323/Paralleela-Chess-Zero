@@ -10,9 +10,10 @@ import { F16_MIXED, F32 } from '../../src/gpu/lc0/kernels.wgsl.js';
 import { createWebGpuLc0Network, type WebGpuLc0Network } from '../../src/gpu/lc0/network.js';
 import { GpuPmctsKernels } from '../../src/gpu/pmcts/kernels.js';
 import { GpuPmcts, fakeGpuNetwork, type GpuPmctsNetwork } from '../../src/gpu/pmcts/search.js';
-import { createCpuPmctsSearch, createGpuPmctsSearch } from '../../src/gpu/pmcts-search.js';
-import { ChessState, LC0_INPUT_SIZE, LC0_POLICY_SIZE, Lc0Evaluator, PMCTS_V4_TABLE1_PUCT, hash32, type Lc0Network, type SearchParams } from '../../src/index.js';
+import { createGpuPmctsSearch } from '../../src/gpu/pmcts-search.js';
+import { ChessState, LC0_INPUT_SIZE, LC0_POLICY_SIZE, Lc0Evaluator, MUZERO_EXPLORATION, hash32, type Lc0Network, type SearchParams } from '../../src/index.js';
 import { ParticleMcts, type PmctsNodeView } from '../../src/pmcts/particle.js';
+import { createCpuPmctsSearch } from '../../src/pmcts/search.js';
 import { adapterFlags, loadDawn } from './harness.js';
 
 let acquired: AcquiredDevice;
@@ -90,7 +91,7 @@ const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const HISTORY = () => ChessState.fromSnapshot({ startFen: START, moves: ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'g8f6', 'e1g1', 'f6e4'] });
 // Ra8 mates at once, so particles end at a checkmate node
 const BACK_RANK = '6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1';
-const PARAMS: SearchParams = { algorithm: 'puct', backend: 'cpu', nodes: 400, exploration: PMCTS_V4_TABLE1_PUCT, unvisitedValue: 0, moveTemperature: 0, seed: 1 };
+const PARAMS: SearchParams = { nodes: 400, exploration: MUZERO_EXPLORATION, unvisitedValue: 0, seed: 565 };
 
 describe('GpuPmcts builds the same tree as ParticleMcts', () => {
   const roots: readonly [string, () => ChessState][] = [

@@ -2,11 +2,11 @@ export { SearchError, type SearchErrorCode } from './errors.js';
 export { PRIOR_SUM_TOLERANCE, validatePriorDistribution } from './priors.js';
 export { applyEdgeBackup, applyVirtualLoss, createEdgeStats, initialEdgeStats, meanActionValue, type EdgeStats } from './edge.js';
 export {
-  PMCTS_V4_TABLE1_PUCT,
+  MUZERO_EXPLORATION,
   explorationCoefficient,
   type ConstantExploration,
   type ExplorationSchedule,
-  type PmctsDynamicExploration,
+  type MuZeroExploration,
 } from './exploration.js';
 export {
   parentVisitCount,
