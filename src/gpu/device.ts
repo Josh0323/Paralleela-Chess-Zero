@@ -188,15 +188,22 @@ export async function withErrorScopes<T>(device: GpuDeviceLike, what: string, wo
   return result as T;
 }
 
-// Compiles code once and creates one pipeline per entry point; synchronously, because createComputePipelineAsync crashes dawn.node 0.6.2
-export async function compileKernels<E extends string>(device: GpuDeviceLike, code: string, label: string, entryPoints: readonly E[]): Promise<Record<E, GpuComputePipelineLike>> {
+// Compiles code once and creates one pipeline per entry point, with the code's override constants; synchronously, because
+// createComputePipelineAsync crashes dawn.node 0.6.2
+export async function compileKernels<E extends string>(
+  device: GpuDeviceLike,
+  code: string,
+  label: string,
+  entryPoints: readonly E[],
+  constants: Readonly<Record<string, number>> = {},
+): Promise<Record<E, GpuComputePipelineLike>> {
   const module = await withErrorScopes(device, `${label} shader compilation`, () => device.createShaderModule({ code, label }));
   const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (errors.length > 0) throw new Error(`${label} failed to compile: ${errors.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; ')}`);
   const pipelines = {} as Record<E, GpuComputePipelineLike>;
   for (const entryPoint of entryPoints) {
     pipelines[entryPoint] = await withErrorScopes(device, `pipeline ${entryPoint}`, () =>
-      device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint }, label: `${label}-${entryPoint}` }),
+      device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint, constants }, label: `${label}-${entryPoint}` }),
     );
   }
   return pipelines;

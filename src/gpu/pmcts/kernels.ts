@@ -1,13 +1,71 @@
 // Host side of the GPU PMCTS kernels: compiled once, dispatched on caller-owned buffers
 
-import { PMCTS_ETA } from '../../pmcts/config.js';
+import { LC0_INPUT_SIZE } from '../../engine/lc0/encoding.js';
+import { LC0_POLICY_SIZE } from '../../engine/lc0/policy.js';
+import { PMCTS_C_SCALE, PMCTS_C_VISIT, PMCTS_ETA, RESCALE_EPSILON, THRESHOLD_RESOLUTION } from '../../pmcts/config.js';
 import { BUFFER_USAGE, compileKernels, createBuffer, dispatch, f32Bits, type GpuBufferLike, type GpuComputePipelineLike, type GpuDeviceLike } from '../device.js';
-import { LC0_BINDINGS } from '../chess/lc0.wgsl.js';
-import { MOVE_LIST_WORDS } from '../chess/layout.js';
-import { runKernel } from '../chess/rules.js';
-import { RULES_BINDINGS } from '../chess/rules.wgsl.js';
-import { PARTICLE_BINDINGS, PARTICLE_WGSL, PARTICLE_WORKGROUP_SIZE } from './particle.wgsl.js';
-import { PMCTS_BINDINGS, PMCTS_WGSL } from './pmcts.wgsl.js';
+import { MOVE_LIST_WORDS, NONE } from '../chess/layout.js';
+import { LC0_BINDINGS, LC0_CONSTANTS, LC0_WGSL } from '../chess/lc0.js';
+import { RULES_BINDINGS, runKernel } from '../chess/rules.js';
+import { BATCH, EDGE_DATA, EDGE_WORDS, LOG_ZERO, NODE_WORDS, PARTICLE_WORDS, STAT, STAT_WORDS } from './layout.js';
+import particleWgsl from './particle.wgsl?raw';
+import pmctsWgsl from './pmcts.wgsl?raw';
+
+export const PARTICLE_WORKGROUP_SIZE = 64;
+export const PARTICLE_BINDINGS = Object.freeze({ nodes: 0, child: 1, thresh: 2, paths: 3, ends: 4, params: 5 });
+
+export const PMCTS_BINDINGS = Object.freeze({
+  treeNodes: 12,
+  treeChild: 13,
+  treeThresh: 14,
+  stats: 15,
+  edgeData: 16,
+  nodeList: 17,
+  batch: 18,
+  selPaths: 19,
+  selEnds: 20,
+  wdl: 21,
+  fakeLogits: 22,
+  fakeWdl: 23,
+});
+
+/** Kernels that run as one workgroup, one invocation per particle */
+export const PMCTS_PARTICLE_LIMIT = 256;
+
+/** pmcts.wgsl after the chess and lc0 kernels */
+const PMCTS_WGSL = LC0_WGSL + pmctsWgsl;
+const PMCTS_CONSTANTS: Readonly<Record<string, number>> = Object.freeze({
+  ...LC0_CONSTANTS,
+  PARTICLE_LIMIT: PMCTS_PARTICLE_LIMIT,
+  NODE_WORDS,
+  STAT_WORDS,
+  EDGE_WORDS,
+  PARTICLE_WORDS,
+  NO_CHILD: NONE,
+  R: THRESHOLD_RESOLUTION,
+  LOG_ZERO,
+  C_VISIT: PMCTS_C_VISIT,
+  C_SCALE: PMCTS_C_SCALE,
+  RESCALE_EPSILON,
+  INPUT_SIZE: LC0_INPUT_SIZE,
+  POLICY_SIZE: LC0_POLICY_SIZE,
+  EDGE_KEY: EDGE_DATA.key,
+  EDGE_PRIOR: EDGE_DATA.prior,
+  EDGE_LOG_TARGET: EDGE_DATA.logTarget,
+  EDGE_LOG_QUANTIZED: EDGE_DATA.logQuantized,
+  STAT_RAW: STAT.rawValue,
+  STAT_V: STAT.v,
+  STAT_M: STAT.M,
+  B_NODES: BATCH.nodeCount,
+  B_EDGES: BATCH.edgeCount,
+  B_NEW: BATCH.newCount,
+  B_ERRORS: BATCH.errors,
+  B_NODE_CAPACITY: BATCH.nodeCapacity,
+  B_EDGE_CAPACITY: BATCH.edgeCapacity,
+  B_DEPTH: BATCH.maxDepth,
+  B_FIRST_NEW: BATCH.firstNew,
+  B_EXPAND: BATCH.expand,
+});
 
 const ENTRY_POINTS = [
   'refresh_flagged',
@@ -57,8 +115,8 @@ export class GpuPmctsKernels {
 
   // The device stays owned by the caller
   static async create(device: GpuDeviceLike): Promise<GpuPmctsKernels> {
-    const pipelines = await compileKernels(device, PMCTS_WGSL, 'pcz-pmcts', ENTRY_POINTS);
-    const { main } = await compileKernels(device, PARTICLE_WGSL, 'pcz-particle', ['main']);
+    const pipelines = await compileKernels(device, PMCTS_WGSL, 'pcz-pmcts', ENTRY_POINTS, PMCTS_CONSTANTS);
+    const { main } = await compileKernels(device, particleWgsl, 'pcz-particle', ['main'], { WORKGROUP_SIZE: PARTICLE_WORKGROUP_SIZE });
     return new GpuPmctsKernels(device, pipelines, main);
   }
 

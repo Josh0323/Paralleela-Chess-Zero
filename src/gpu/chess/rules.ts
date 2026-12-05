@@ -11,8 +11,46 @@ import {
   type GpuComputePipelineLike,
   type GpuDeviceLike,
 } from '../device.js';
-import { MOVE_LIST_WORDS, POSITION_WORDS } from './layout.js';
-import { RULES_BINDINGS, RULES_WGSL, RULES_WORKGROUP_SIZE } from './rules.wgsl.js';
+import { CASTLING_KEY_BASE, EP_KEY_BASE, KEY_SALT, SIDE_KEY } from '../../chess/mailbox/position.js';
+import { MAX_MOVES, MOVE_LIST_WORDS, NONE, POSITION_WORDS } from './layout.js';
+import rulesWgsl from './rules.wgsl?raw';
+
+export const RULES_WORKGROUP_SIZE = 64;
+export const RULES_BINDINGS = Object.freeze({ positions: 0, moves: 1, params: 2, offsets: 3, children: 4, requests: 5, statuses: 6 });
+
+// Status word: bits 0–1 kind; for a draw, the reasons in the bits above
+export const STATUS = Object.freeze({ ongoing: 0, checkmate: 1, draw: 2, stalemate: 4, insufficientMaterial: 8, threefold: 16, fiftyMove: 32 });
+
+const KNIGHT_STEPS = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]] as const;
+const KING_STEPS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
+
+/** A small table in one u32, bits per entry, as the kernels' unpack() reads it */
+export const pack = (values: readonly number[], bits: number): number => values.reduce((packed, value, i) => packed + value * 2 ** (bits * i), 0);
+
+export const RULES_WGSL = rulesWgsl;
+export const RULES_CONSTANTS: Readonly<Record<string, number>> = Object.freeze({
+  WORKGROUP_SIZE: RULES_WORKGROUP_SIZE,
+  RECORD: POSITION_WORDS,
+  MAX_MOVES,
+  MOVE_LIST: MOVE_LIST_WORDS,
+  NONE,
+  KEY_SALT,
+  CASTLING_KEY_BASE,
+  EP_KEY_BASE,
+  SIDE_KEY,
+  KNIGHT_X: pack(KNIGHT_STEPS.map(([x]) => x + 2), 3),
+  KNIGHT_Y: pack(KNIGHT_STEPS.map(([, y]) => y + 2), 3),
+  KING_X: pack(KING_STEPS.map(([x]) => x + 1), 2),
+  KING_Y: pack(KING_STEPS.map(([, y]) => y + 1), 2),
+  PROMOTION_DIGITS: pack([0, 0, 2, 1, 4, 3, 0], 3),
+  PROMOTION_KINDS: pack([0, 3, 2, 5, 4], 3),
+  STATUS_CHECKMATE: STATUS.checkmate,
+  STATUS_DRAW: STATUS.draw,
+  STATUS_STALEMATE: STATUS.stalemate,
+  STATUS_INSUFFICIENT_MATERIAL: STATUS.insufficientMaterial,
+  STATUS_THREEFOLD: STATUS.threefold,
+  STATUS_FIFTY_MOVE: STATUS.fiftyMove,
+});
 
 type Pipelines = Readonly<Record<'legal_moves' | 'expand_all' | 'make_moves' | 'game_status', GpuComputePipelineLike>>;
 
@@ -44,7 +82,7 @@ export class GpuChessRules {
 
   // The device stays owned by the caller
   static async create(device: GpuDeviceLike): Promise<GpuChessRules> {
-    return new GpuChessRules(device, await compileKernels(device, RULES_WGSL, 'pcz-chess', ['legal_moves', 'expand_all', 'make_moves', 'game_status']));
+    return new GpuChessRules(device, await compileKernels(device, RULES_WGSL, 'pcz-chess', ['legal_moves', 'expand_all', 'make_moves', 'game_status'], RULES_CONSTANTS));
   }
 
   /** Writes [count, flags, keys…] per position at stride words; keys are written only when stride is MOVE_LIST_WORDS */

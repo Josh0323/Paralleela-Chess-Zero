@@ -1,28 +1,12 @@
-// lc0's input encoder and policy decoder in WGSL, appended to the rules kernels whose functions they use
+// lc0's input encoder and policy decoder, appended to the rules kernels whose functions they use
 // encode_planes matches encodeClassical112(lc0HistoryFens(state)) bit for bit; policy_priors matches Lc0Evaluator's
 // softmax over the legal moves, in float32 instead of float64
 // History comes from parent links, so a position's ancestors must be in the same positions buffer
 
-import { positionFromFen } from '../../chess/mailbox/position.js';
-import { STANDARD_START_FEN } from '../../chess/state.js';
-import { LC0_INPUT_PLANES } from '../../engine/lc0/encoding.js';
-import { LC0_POLICY_SIZE } from '../../engine/lc0/policy.js';
-import { POSITION_WORDS, packPosition } from './layout.js';
-import { RULES_WGSL, RULES_WORKGROUP_SIZE } from './rules.wgsl.js';
-
-export const LC0_BINDINGS = Object.freeze({ planes: 7, logits: 8, policyTable: 9, priors: 10, targets: 11 });
-
-function startBoardWords(): number[] {
-  const words = new Uint32Array(POSITION_WORDS);
-  packPosition(positionFromFen(STANDARD_START_FEN), words, 0);
-  return Array.from(words.subarray(0, 8));
-}
-
-export const LC0_WGSL =
-  RULES_WGSL +
-  /* wgsl */ `
-const PLANES: u32 = ${LC0_INPUT_PLANES}u;
-const POLICY: u32 = ${LC0_POLICY_SIZE}u;
+// Set by the host (lc0.ts), which also prepends START_BOARD
+override PLANES: u32;
+override POLICY: u32;
+override PROMOTION_CODES: u32;
 
 @group(0) @binding(7) var<storage, read_write> planes: array<f32>;
 @group(0) @binding(8) var<storage, read> logits: array<f32>;
@@ -90,7 +74,10 @@ fn repeated(p: u32) -> bool {
 // White to move with all four castling rights; the start board can have no en passant square
 fn is_start_position(p: u32) -> bool {
   let r = p * RECORD;
-  return (positions[r + 8u] & 31u) == 30u && ${startBoardWords().map((w, i) => `positions[r + ${i}u] == ${w}u`).join(' && ')};
+  return (positions[r + 8u] & 31u) == 30u &&
+    positions[r + 0u] == START_BOARD[0] && positions[r + 1u] == START_BOARD[1] && positions[r + 2u] == START_BOARD[2] &&
+    positions[r + 3u] == START_BOARD[3] && positions[r + 4u] == START_BOARD[4] && positions[r + 5u] == START_BOARD[5] &&
+    positions[r + 6u] == START_BOARD[6] && positions[r + 7u] == START_BOARD[7];
 }
 
 fn write_plane(out: u32, plane: u32, value: f32) {
@@ -100,7 +87,7 @@ fn write_plane(out: u32, plane: u32, value: f32) {
 }
 
 // One invocation per (target, history step); step 0 also writes the eight auxiliary planes
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn encode_planes(@builtin(global_invocation_id) gid: vec3<u32>) {
   let b = gid.x / 8u;
   let step = gid.x % 8u;
@@ -173,12 +160,12 @@ fn policy_index(key: u32) -> i32 {
   let flip = select(0, 56, turn == BLACK);
   let digit = key % 5u;
   // Table promotion codes: none 0, q 1, r 2, b 3; key digits: none 0, b 1, n 2, q 3, r 4
-  let code = unpack(${[0, 3, 0, 1, 2].reduce((packed, value, i) => packed + value * 4 ** i, 0)}u, 2u, digit);
+  let code = unpack(PROMOTION_CODES, 2u, digit);
   return policy_table[(u32(src ^ flip) * 64u + u32(to ^ flip)) * 4u + code];
 }
 
 // One invocation per target: priors[b · MAX_MOVES + i] for the i-th legal move in key order
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn policy_priors(@builtin(global_invocation_id) gid: vec3<u32>) {
   let b = gid.x;
   if (b >= params.count) { return; }
@@ -201,4 +188,3 @@ fn policy_priors(@builtin(global_invocation_id) gid: vec3<u32>) {
     priors[b * MAX_MOVES + i] = priors[b * MAX_MOVES + i] / sum;
   }
 }
-`;

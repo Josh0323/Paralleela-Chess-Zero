@@ -14,9 +14,8 @@ import { assertCounterRange } from '../../pmcts/thresholds.js';
 import { createBuffer, readBuffer, type GpuBufferLike } from '../device.js';
 import { MAX_MOVES, MOVE_LIST_WORDS, NONE, POSITION_WORDS, packPosition } from '../chess/layout.js';
 import { lc0PolicyTable } from '../chess/lc0.js';
-import { GpuPmctsKernels, type GpuPmctsBuffers } from './kernels.js';
+import { GpuPmctsKernels, PMCTS_PARTICLE_LIMIT, type GpuPmctsBuffers } from './kernels.js';
 import { BATCH, BATCH_ERROR, EDGE_DATA, EDGE_WORDS, KIND_EXPANDED, NODE_WORDS, STAT, STAT_WORDS, batchWords } from './layout.js';
-import { PMCTS_PARTICLE_LIMIT } from './pmcts.wgsl.js';
 
 export interface GpuPmctsNetwork {
   /** Runs on batch × 112 × 8 × 8 planes already on the GPU; the policy logits and WDL stay on the GPU */
