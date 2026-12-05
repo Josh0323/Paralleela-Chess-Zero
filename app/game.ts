@@ -1,50 +1,17 @@
 import { MUZERO_EXPLORATION, hash32, opponent, type ChessState, type Color } from '../src/index.js';
 import type { ModelEntry, SearchParams } from '../src/engine/contract.js';
-import { createBoard, drawArrows, drawBoard, type Key } from './board';
-import { createGame, currentAnalysis, pendingRequest, reduce, resultScore, type GameEvent, type GameResult, type GameState, type LastSearch, type Sides } from './controller';
-import { el } from './dom';
+import { createBoard, drawArrows, drawBoard, openPromotionPicker, type Key } from './board';
+import { createGame, currentAnalysis, pendingRequest, reduce, resultScore, type GameEvent, type GameResult, type GameState, type Sides } from './controller';
+import { el, log } from './dom';
 import { errorMessage, type EngineHost, type HostMessage } from './engine/host';
 import { clearModelCache, isModelCached } from './engine/model-cache';
 import { createWorkerHost } from './engine/worker-host';
-import { log } from './log';
-import { absoluteModelUrl, engineName, loadManifest, resolveEngine, type Device, type EngineChoice, type SearchMode } from './models';
+import { DEVICES, SEARCH_MODES, absoluteModelUrl, loadManifest, resolveEngine, type Device, type EngineChoice } from './models';
 import { parseGame } from './pgn';
-import { openPromotionPicker } from './promotion';
-import { arrowMoves, nodesPerSecond, sanOf, topMoves, wdlForWhite, type WhiteWdl } from './report';
-import {
-  BATCH_SIZE_MAX,
-  BATCH_SIZE_MIN,
-  DEFAULT_SETTINGS,
-  NODES_MAX,
-  NODES_MIN,
-  TIME_LIMIT_MAX,
-  TIME_LIMIT_MIN,
-  loadSettings,
-  sanitizeSettings,
-  saveSettings,
-  type GameSettings,
-  type SideChoice,
-} from './settings';
+import { arrowMoves, engineInfo } from './report';
+import { DEFAULT_SETTINGS, LIMITS, SIDES, loadSettings, sanitizeSettings, saveSettings, type GameSettings, type NumberSetting } from './settings';
 
-const DEVICES: readonly [Device, string][] = [
-  ['cpu', 'CPU (WebAssembly)'],
-  ['gpu', 'GPU (WebGPU)'],
-];
 const HAS_WEBGPU = 'gpu' in navigator;
-const TOP_MOVES_SHOWN = 16;
-
-const SEARCH_MODES: readonly [SearchMode, string][] = [
-  ['mcts', 'MCTS'],
-  ['pmcts', 'PMCTS'],
-];
-
-const SIDES: readonly [SideChoice, string][] = [
-  ['w', 'White'],
-  ['b', 'Black'],
-  ['random', 'Random'],
-  ['engine', 'Engine vs engine'],
-  ['analysis', 'Analysis (move both sides)'],
-];
 
 // One page: the board, the game controls and engine stats, and the settings, which apply without leaving the game
 // Nodes and the search mode apply from the engine's next move; engine and device reload the engine and keep the position
@@ -102,35 +69,13 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
       return refreshCached();
     });
   });
-  const nodesInput = el('input', {
-    id: 'nodes',
-    name: 'nodes',
-    type: 'number',
-    min: String(NODES_MIN),
-    max: String(NODES_MAX),
-    step: '1',
-    value: String(settings.nodes),
-  });
-  const timeLimitInput = el('input', {
-    id: 'timeLimitSeconds',
-    name: 'timeLimitSeconds',
-    type: 'number',
-    min: String(TIME_LIMIT_MIN),
-    max: String(TIME_LIMIT_MAX),
-    step: '1',
-    value: String(settings.timeLimitSeconds),
-  });
-  const batchSizeInput = el('input', {
-    id: 'batchSize',
-    name: 'batchSize',
-    type: 'number',
-    min: String(BATCH_SIZE_MIN),
-    max: String(BATCH_SIZE_MAX),
-    step: '1',
-    value: String(settings.batchSize),
-  });
-  const radios = <T extends string>(name: string, options: readonly [T, string][], checked: T) =>
-    options.map(([value, label]) => el('label', {}, el('input', { type: 'radio', name, value, checked: checked === value }), label));
+  const numberInput = (name: NumberSetting) =>
+    el('input', { id: name, name, type: 'number', min: String(LIMITS[name].min), max: String(LIMITS[name].max), step: '1', value: String(settings[name]) });
+  const nodesInput = numberInput('nodes');
+  const timeLimitInput = numberInput('timeLimitSeconds');
+  const batchSizeInput = numberInput('batchSize');
+  const radios = <T extends string>(name: string, options: Readonly<Record<T, string>>, checked: T) =>
+    Object.entries<string>(options).map(([value, label]) => el('label', {}, el('input', { type: 'radio', name, value, checked: checked === value }), label));
   const deviceRadios = radios('device', DEVICES, settings.device);
   if (!HAS_WEBGPU) deviceRadios[1]!.querySelector('input')!.disabled = true;
   const searchRadios = radios('search', SEARCH_MODES, settings.search);
@@ -165,7 +110,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     if (settings.engineId !== prev.engineId || settings.device !== prev.device) loadEngine();
     if (settings.side !== prev.side) changeSide();
     if (settings.search !== prev.search) {
-      log(`Move choice: ${SEARCH_MODES.find(([mode]) => mode === settings.search)?.[1]}, from the next engine move`);
+      log(`Move choice: ${SEARCH_MODES[settings.search]}, from the next engine move`);
     }
     if (
       settings.nodes !== prev.nodes ||
@@ -240,7 +185,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     if (!manifestLoaded) return;
     const first = models[0];
     if (!first) {
-      dispatch({ type: 'engineError', message: 'No models in models.json; see the Models section of the README' });
+      dispatch({ type: 'engineError', message: 'No models in models.json; see Quick start in the README' });
       return;
     }
     let next = resolveEngine(settings.engineId, models, settings.device);
@@ -251,7 +196,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     }
     if (engine && engineKey(engine) === engineKey(next)) return;
     engine = next;
-    log(`Engine: ${engineName(engine)} on the ${engine.device.toUpperCase()}`);
+    log(`Engine: ${engine.model.name} on the ${engine.device.toUpperCase()}`);
     host.init(engine);
   }
 
@@ -263,18 +208,19 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     dispatch({ type: 'setHuman', human });
   }
 
-  // sanitizeSettings clamps a typed node count into range and keeps the previous one for an empty or invalid entry
+  // sanitizeSettings clamps typed numbers into range; an empty or invalid entry keeps the previous value
   function readSettings(): GameSettings {
     const data = new FormData(settingsForm);
-    const nodes = data.get('nodes');
-    const timeLimitSeconds = data.get('timeLimitSeconds');
-    const batchSize = data.get('batchSize');
+    const number = (name: NumberSetting) => {
+      const value = data.get(name);
+      return value === null || value === '' ? settings[name] : Number(value);
+    };
     return sanitizeSettings({
       engineId: String(data.get('engine') ?? settings.engineId),
       side: data.get('side') ?? settings.side,
-      nodes: nodes === null || nodes === '' ? settings.nodes : Number(nodes),
-      timeLimitSeconds: timeLimitSeconds === null || timeLimitSeconds === '' ? settings.timeLimitSeconds : Number(timeLimitSeconds),
-      batchSize: batchSize === null || batchSize === '' ? settings.batchSize : Number(batchSize),
+      nodes: number('nodes'),
+      timeLimitSeconds: number('timeLimitSeconds'),
+      batchSize: number('batchSize'),
       device: data.get('device') ?? settings.device,
       search: data.get('search') ?? settings.search,
     });
@@ -423,7 +369,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     retryButton.hidden = state.engine.kind !== 'error';
     nextButton.hidden = state.human !== null;
     nextButton.disabled = state.turn.kind !== 'paused';
-    const heading = engine ? `${engineName(engine)}${device === null ? '' : ` · ${device.toUpperCase()}`}` : 'Engine';
+    const heading = engine ? `${engine.model.name}${device === null ? '' : ` · ${device.toUpperCase()}`}` : 'Engine';
     info.replaceChildren(el('h3', {}, heading), ...engineInfo(state));
 
     // Batch size only matters to MCTS
@@ -459,67 +405,6 @@ function engineKey(engine: EngineChoice): string {
 
 function formatMegabytes(bytes: number): string {
   return `${(bytes / 1e6).toFixed(1)} MB`;
-}
-
-function engineInfo(state: GameState): HTMLElement[] {
-  if (state.human === 'both') {
-    const analysis = currentAnalysis(state);
-    if (!analysis) return [el('p', { class: 'muted' }, state.turn.kind === 'over' ? 'The game is over in this position.' : 'Analysing…')];
-    return searchInfo(analysis, 'Best');
-  }
-  if (!state.lastSearch) return [el('p', { class: 'muted' }, 'No engine move yet.')];
-  return searchInfo(state.lastSearch, 'Played');
-}
-
-function searchInfo({ root, report }: LastSearch, label: string): HTMLElement[] {
-  const nps = nodesPerSecond(report);
-  const rows = topMoves(root, report, TOP_MOVES_SHOWN).map((move) =>
-    el(
-      'tr',
-      {},
-      el('td', {}, move.san),
-      el('td', {}, move.share === null ? '–' : percent(move.share)),
-      el('td', {}, signed(move.q)),
-      el('td', {}, percent(move.prior)),
-    ),
-  );
-  return [
-    el('div', {}, `${label} `, el('strong', {}, sanOf(root, report.move))),
-    report.rootWdl ? wdlBar(wdlForWhite(report.rootWdl, root.sideToMove)) : el('div', { class: 'muted' }, 'No W/D/L'),
-    el(
-      'div',
-      { class: 'muted' },
-      `${report.nodes.toLocaleString()} nodes · ${duration(report.timeMs)} · ${nps === null ? '–' : `${Math.round(nps).toLocaleString()} nodes/s`}`,
-    ),
-    el(
-      'table',
-      { class: 'top-moves' },
-      el('thead', {}, el('tr', {}, el('th', {}, 'Move'), el('th', {}, 'Visits'), el('th', {}, 'Q'), el('th', {}, 'P'))),
-      el('tbody', {}, ...rows),
-    ),
-  ];
-}
-
-function wdlBar({ white, draw, black }: WhiteWdl): HTMLElement {
-  const bar = el('div', { class: 'wdl-bar' });
-  for (const [kind, value] of [['white', white], ['draw', draw], ['black', black]] as const) {
-    const segment = el('span', { class: kind });
-    segment.style.width = `${value * 100}%`;
-    bar.append(segment);
-  }
-  return el('div', {}, bar, el('div', { class: 'muted' }, `White ${percent(white)} · Draw ${percent(draw)} · Black ${percent(black)}`));
-}
-
-function percent(value: number): string {
-  return `${Math.round(value * 100)}%`;
-}
-
-function signed(value: number): string {
-  return `${value >= 0 ? '+' : '−'}${Math.abs(value).toFixed(2)}`;
-}
-
-function duration(ms: number): string {
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
 }
 
 function statusText(state: GameState, loadPercent: number | null): string {

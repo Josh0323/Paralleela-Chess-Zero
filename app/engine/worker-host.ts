@@ -83,7 +83,7 @@ export function createWorkerHost(onMessage: (message: HostMessage) => void): Eng
         return;
       }
       inFlight.add(requestId);
-      post(mode === undefined ? { type: 'search', requestId, start, params } : { type: 'search', requestId, start, params, mode });
+      post({ type: 'search', requestId, start, params, mode });
     },
 
     stop(requestId) {

@@ -3,7 +3,7 @@ import type { ModelEntry } from '../../src/engine/contract.js';
 // Bump the version to drop every cached model after a format change
 const MODEL_CACHE = 'pcz-models-v1';
 
-export interface LoadedModel {
+interface LoadedModel {
   readonly bytes: Uint8Array<ArrayBuffer>;
   readonly fromCache: boolean;
 }
@@ -51,7 +51,7 @@ export async function clearModelCache(): Promise<void> {
   if (typeof caches !== 'undefined') await caches.delete(MODEL_CACHE);
 }
 
-export async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   if (!globalThis.crypto?.subtle) {
     throw new Error('Checking model files needs a secure context (https or localhost)');
   }

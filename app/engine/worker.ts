@@ -1,13 +1,27 @@
-import type { Evaluator, ModelEntry, SearchProgress } from '../../src/index.js';
-import type { Device, EngineChoice } from '../models';
+import { puctSearch, type Evaluator, type ModelEntry, type Search, type SearchProgress } from '../../src/index.js';
+import { createGpuPmctsSearch } from '../../src/gpu/pmcts-search.js';
+import { createCpuPmctsSearch } from '../../src/pmcts/search.js';
+import type { Device, EngineChoice, SearchMode } from '../models';
+import { createEvaluator, type EngineEvaluator } from './evaluator';
 import { errorMessage, type HostMessage, type WorkerRequest } from './host';
 import { loadModelBytes } from './model-cache';
-import { createEvaluator } from './registry';
-import { modelSearches } from './searches';
 
 const scope = self as unknown as {
   postMessage(message: HostMessage): void;
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
+};
+
+// PMCTS runs entirely on the GPU when the custom kernels hold the network on a device it can share; otherwise on the CPU
+const cpuPmcts = createCpuPmctsSearch();
+const pmctsSearch: Search = (start, params, evaluator, options) => {
+  const resident = (evaluator as EngineEvaluator).resident;
+  return (resident ? createGpuPmctsSearch(resident) : cpuPmcts)(start, params, evaluator, options);
+};
+
+const modelSearches: Record<SearchMode, Search> = {
+  // params.batchSize picks serial PUCT (1, or omitted) vs batched with virtual loss
+  mcts: puctSearch,
+  pmcts: pmctsSearch,
 };
 
 let evaluator: Evaluator | null = null;
@@ -91,7 +105,7 @@ async function runSearch(request: Extract<WorkerRequest, { type: 'search' }>): P
         if (flag.aborted) return;
         scope.postMessage({ type: 'progress', requestId, report: { ...progress, timeMs: performance.now() - begin } });
       };
-      const result = await modelSearches[mode ?? 'mcts'](start, params, evaluator, { signal: flag, yieldNow, onProgress });
+      const result = await modelSearches[mode](start, params, evaluator, { signal: flag, yieldNow, onProgress });
       scope.postMessage({ type: 'result', requestId, report: { ...result, timeMs: performance.now() - begin } });
     } catch (error) {
       scope.postMessage({ type: 'error', requestId, message: errorMessage(error) });

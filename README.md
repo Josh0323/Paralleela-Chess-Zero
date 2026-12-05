@@ -23,12 +23,10 @@ Then open http://localhost:5173. Another network needs `Input: INPUT_CLASSICAL_1
 
 | Mode | What it does |
 |---|---|
-| Tree search | Serial PUCT: one network call per simulation |
-| Batched tree search | PUCT with virtual loss: up to 8 leaves per network call |
+| MCTS | PUCT tree search. Batch size 1 is serial, one network call per simulation; a larger batch sends up to that many leaves per network call, with virtual loss |
 | PMCTS | PMCTS v4: 16 particles per iteration sample from an improved policy, with importance weights. Every step runs on the GPU when the custom WebGPU kernels run the network; otherwise it runs on the CPU |
-| Policy only | One network call; plays the highest prior |
 
-"Network runs on" picks the device for the network: the CPU runs ONNX Runtime on WebAssembly; the GPU runs our WGSL lc0 network, falling back to ONNX Runtime's WebGPU backend, then to the CPU.
+Each move stops at the node cap or the time limit, whichever comes first. "Network runs on" picks the device for the network: the CPU runs ONNX Runtime on WebAssembly; the GPU runs our WGSL lc0 network, falling back to ONNX Runtime's WebGPU backend, then to the CPU.
 
 ## Architecture
 

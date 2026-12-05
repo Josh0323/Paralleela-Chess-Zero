@@ -37,7 +37,7 @@ export async function createEvaluator(model: ModelEntry, bytes: Uint8Array, devi
   return new Lc0Evaluator(createOrtNetwork(session, ort.Tensor), options);
 }
 
-// f16 storage with f32 sums across matmul K tiles keeps every top move on the reference positions (test/gpu/lc0-network.gpu-test.ts)
+// f16 storage with f32 sums across matmul K tiles keeps every top move on the reference positions (test/gpu/lc0.gpu-test.ts)
 // at about half f32's memory traffic; without 'shader-f16' the kernels run in f32
 // The network gets its own device and destroys it on dispose
 async function createKernelNetwork(bytes: Uint8Array): Promise<{ network: Lc0Network; resident: Omit<ResidentNetwork, 'policyTemperature'>; precision: string }> {

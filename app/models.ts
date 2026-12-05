@@ -1,13 +1,15 @@
 import type { ModelEntry } from '../src/engine/contract.js';
 
-/** Where a model's network runs: 'cpu' is ONNX Runtime's WebAssembly backend, 'gpu' its WebGPU backend */
-export type Device = 'cpu' | 'gpu';
+/** Where the network runs: 'cpu' is ONNX Runtime's WebAssembly backend; 'gpu' our WebGPU kernels, else ONNX Runtime's WebGPU backend */
+export const DEVICES = { cpu: 'CPU (WebAssembly)', gpu: 'GPU (WebGPU)' } as const;
+export type Device = keyof typeof DEVICES;
 
 /**
  * How a model picks its move: 'mcts' runs the PUCT search (batch size is a separate setting; 1 is serial), 'pmcts' runs PMCTS v4
  * (all on the GPU with the custom kernels, else on the CPU).
  */
-export type SearchMode = 'mcts' | 'pmcts';
+export const SEARCH_MODES = { mcts: 'MCTS', pmcts: 'PMCTS' } as const;
+export type SearchMode = keyof typeof SEARCH_MODES;
 
 export interface EngineChoice {
   readonly model: ModelEntry;
@@ -17,10 +19,6 @@ export interface EngineChoice {
 // Page-relative manifest URLs would resolve against the worker script inside the worker
 export function absoluteModelUrl(model: ModelEntry): string {
   return new URL(model.url, document.baseURI).href;
-}
-
-export function engineName(engine: EngineChoice): string {
-  return engine.model.name;
 }
 
 /** engineId is a models.json id */
@@ -43,7 +41,7 @@ export async function loadManifest(): Promise<readonly ModelEntry[]> {
   return parseManifest(data);
 }
 
-export function parseManifest(data: unknown): readonly ModelEntry[] {
+function parseManifest(data: unknown): readonly ModelEntry[] {
   const models = (data as { models?: unknown } | null)?.models;
   if (!Array.isArray(models)) {
     throw new Error('models.json must contain a "models" array');
