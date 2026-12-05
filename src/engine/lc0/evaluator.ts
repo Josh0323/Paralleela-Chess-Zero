@@ -10,7 +10,7 @@ import type { Lc0Network } from './network.js';
 import { DEFAULT_LC0_OPTIONS, type Lc0ModelOptions } from './options.js';
 import { LC0_POLICY_SIZE, lc0PolicyIndex } from './policy.js';
 
-export class Lc0Evaluator implements Evaluator {
+export class Lc0Evaluator implements Evaluator<ChessState> {
   readonly #network: Lc0Network;
   readonly #options: Lc0ModelOptions;
 

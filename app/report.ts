@@ -1,4 +1,4 @@
-import type { ChessState, Color, MoveId } from '../src/index.js';
+import type { ChessState, Color } from '../src/index.js';
 import type { Wdl } from '../src/engine/contract.js';
 import { currentAnalysis, type EngineProgressReport, type EngineReport, type GameState, type LastSearch } from './controller';
 import { el } from './dom';
@@ -12,7 +12,7 @@ interface WhiteWdl {
 }
 
 interface TopMove {
-  readonly move: MoveId;
+  readonly move: string;
   readonly san: string;
   /** Share of root visits, or null when the search reported no visits */
   readonly share: number | null;

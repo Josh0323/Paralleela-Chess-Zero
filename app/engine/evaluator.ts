@@ -1,5 +1,5 @@
 import * as ort from 'onnxruntime-web';
-import { Lc0Evaluator, createOrtNetwork, parseLc0Options, type Evaluator, type Lc0Network, type ModelEntry } from '../../src/index.js';
+import { Lc0Evaluator, createOrtNetwork, parseLc0Options, type ChessState, type Evaluator, type Lc0Network, type ModelEntry } from '../../src/index.js';
 import { readAttentionNetwork } from '../../src/engine/lc0/attention-weights.js';
 import { acquireDevice, type GpuLike } from '../../src/gpu/device.js';
 import { F16_MIXED, F32 } from '../../src/gpu/lc0/kernels.wgsl.js';
@@ -14,7 +14,7 @@ ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardw
 const EXECUTION_PROVIDERS: Record<Device, string> = { cpu: 'wasm', gpu: 'webgpu' };
 
 /** An evaluator, plus the network GpuPmcts can feed on the GPU when the custom kernels run it */
-export type EngineEvaluator = Evaluator & { readonly resident?: ResidentNetwork };
+export type EngineEvaluator = Evaluator<ChessState> & { readonly resident?: ResidentNetwork };
 
 // Receives the models.json entry and the downloaded bytes, already checked against the entry's sha256
 // On the GPU, the hand-written WebGPU kernels (src/gpu/lc0) run the network; if they cannot (no WebGPU, or not an attention-body

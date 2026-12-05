@@ -1,3 +1,4 @@
+import type { ChessState } from '../chess/state.js';
 import type { Search } from '../engine/contract.js';
 import { treeSearch } from '../engine/search.js';
 import { PMCTS_PARTICLES } from '../pmcts/config.js';
@@ -26,8 +27,8 @@ function kernelsFor(device: GpuDeviceLike): Promise<GpuPmctsKernels> {
 }
 
 // Every step runs on the GPU; the evaluator argument is unused, since the network is fed on the GPU
-export function createGpuPmctsSearch(resident: ResidentNetwork, particles = PMCTS_PARTICLES): Search {
-  return treeSearch(async (root, params) => {
+export function createGpuPmctsSearch(resident: ResidentNetwork, particles = PMCTS_PARTICLES): Search<ChessState> {
+  return treeSearch<ChessState>(async (root, params) => {
     const iterations = pmctsIterations(params.nodes, particles);
     const options = { particles, iterations, seed: params.seed, policyTemperature: resident.policyTemperature };
     return pmctsTree(await GpuPmcts.create(await kernelsFor(resident.device), root, resident.network, options), iterations, particles);

@@ -1,4 +1,4 @@
-import { puctSearch, type Evaluator, type ModelEntry, type Search, type SearchProgress } from '../../src/index.js';
+import { ChessState, puctSearch, type Evaluator, type ModelEntry, type Search, type SearchProgress } from '../../src/index.js';
 import { createGpuPmctsSearch } from '../../src/gpu/pmcts-search.js';
 import { createCpuPmctsSearch } from '../../src/pmcts/search.js';
 import type { Device, EngineChoice, SearchMode } from '../models';
@@ -13,18 +13,18 @@ const scope = self as unknown as {
 
 // PMCTS runs entirely on the GPU when the custom kernels hold the network on a device it can share; otherwise on the CPU
 const cpuPmcts = createCpuPmctsSearch();
-const pmctsSearch: Search = (start, params, evaluator, options) => {
+const pmctsSearch: Search<ChessState> = (root, params, evaluator, options) => {
   const resident = (evaluator as EngineEvaluator).resident;
-  return (resident ? createGpuPmctsSearch(resident) : cpuPmcts)(start, params, evaluator, options);
+  return (resident ? createGpuPmctsSearch(resident) : cpuPmcts)(root, params, evaluator, options);
 };
 
-const modelSearches: Record<SearchMode, Search> = {
+const modelSearches: Record<SearchMode, Search<ChessState>> = {
   // params.batchSize picks serial PUCT (1, or omitted) vs batched with virtual loss
   mcts: puctSearch,
   pmcts: pmctsSearch,
 };
 
-let evaluator: Evaluator | null = null;
+let evaluator: Evaluator<ChessState> | null = null;
 let current: { requestId: number; flag: { aborted: boolean } } | null = null;
 
 // The network runs one inference at a time (ORT's WebGPU session rejects an overlapping run with "Session already started"),
@@ -69,7 +69,7 @@ async function init(engine: EngineChoice): Promise<void> {
   });
 }
 
-async function loadModel(model: ModelEntry, device: Device): Promise<{ evaluator: Evaluator; device: Device }> {
+async function loadModel(model: ModelEntry, device: Device): Promise<{ evaluator: Evaluator<ChessState>; device: Device }> {
   let lastPost = 0;
   const { bytes, fromCache } = await loadModelBytes(model, (loaded, total) => {
     const now = performance.now();
@@ -105,7 +105,7 @@ async function runSearch(request: Extract<WorkerRequest, { type: 'search' }>): P
         if (flag.aborted) return;
         scope.postMessage({ type: 'progress', requestId, report: { ...progress, timeMs: performance.now() - begin } });
       };
-      const result = await modelSearches[mode](start, params, evaluator, { signal: flag, yieldNow, onProgress });
+      const result = await modelSearches[mode](ChessState.fromSnapshot(start), params, evaluator, { signal: flag, yieldNow, onProgress });
       scope.postMessage({ type: 'result', requestId, report: { ...result, timeMs: performance.now() - begin } });
     } catch (error) {
       scope.postMessage({ type: 'error', requestId, message: errorMessage(error) });

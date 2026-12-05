@@ -30,7 +30,7 @@ describe('ParticleMcts', () => {
   it('stays usable after a failed evaluation', async () => {
     const inner = hashEvaluator(3);
     let fail = false;
-    const flaky: Evaluator = {
+    const flaky: Evaluator<ChessState> = {
       evaluate: (states) => (fail ? Promise.reject(new Error('network down')) : inner.evaluate(states)),
       dispose: () => inner.dispose(),
     };

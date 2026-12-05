@@ -27,7 +27,7 @@ const MIDDLEGAME = playAll(START, ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'a7a6
 
 describe.each(SEARCHES)('%s search', (_name, search) => {
   it('spends the node budget and reports every legal root move', async () => {
-    const result = await search(MIDDLEGAME.snapshot(), PARAMS, hashEvaluator(1));
+    const result = await search(MIDDLEGAME, PARAMS, hashEvaluator(1));
     expect(result.stopReason).toBe('budget');
     expect(result.nodes).toBe(64);
     expect(result.children.map((c) => c.move).sort()).toEqual([...MIDDLEGAME.legalMoveIds()].sort());
@@ -35,22 +35,22 @@ describe.each(SEARCHES)('%s search', (_name, search) => {
   });
 
   it('finds mate in one', async () => {
-    const result = await search(ChessState.fromFen(MATE_IN_ONE_FEN).snapshot(), { ...PARAMS, nodes: 200 }, uniformEvaluator);
+    const result = await search(ChessState.fromFen(MATE_IN_ONE_FEN), { ...PARAMS, nodes: 200 }, uniformEvaluator);
     expect(result.move).toBe('f1f8');
   });
 
   it('plays the only legal move without searching', async () => {
-    const result = await search(ChessState.fromFen(ONLY_MOVE_FEN).snapshot(), PARAMS, hashEvaluator(1));
+    const result = await search(ChessState.fromFen(ONLY_MOVE_FEN), PARAMS, hashEvaluator(1));
     expect([result.move, result.nodes, result.stopReason]).toEqual(['a1b2', 0, 'only-move']);
   });
 
   it('stops when aborted', async () => {
-    const result = await search(START.snapshot(), PARAMS, hashEvaluator(1), { signal: { aborted: true } });
+    const result = await search(START, PARAMS, hashEvaluator(1), { signal: { aborted: true } });
     expect([result.nodes, result.stopReason]).toEqual([0, 'aborted']);
   });
 
   it('rejects a finished game', async () => {
-    await expect(search(playAll(START, FOOLS_MATE).snapshot(), PARAMS, hashEvaluator(1))).rejects.toThrow();
+    await expect(search(playAll(START, FOOLS_MATE), PARAMS, hashEvaluator(1))).rejects.toThrow();
   });
 
   it('rejects priors that do not sum to 1', async () => {
@@ -58,7 +58,7 @@ describe.each(SEARCHES)('%s search', (_name, search) => {
       evaluate: async (states) => states.map((s) => ({ priors: new Map(s.legalMoveIds().map((m) => [m, 1])), wdl: { w: 1, d: 0, l: 0 } })),
       dispose: async () => {},
     };
-    await expect(search(START.snapshot(), PARAMS, unnormalized)).rejects.toThrow(/sum to 1/);
+    await expect(search(START, PARAMS, unnormalized)).rejects.toThrow(/sum to 1/);
   });
 });
 
@@ -88,7 +88,7 @@ function fakeSearch(totalSteps: number, stepDelayMs: number): Search {
 describe('treeSearch time limit and progress', () => {
   it('stops at the time limit before the node budget', async () => {
     const search = fakeSearch(1000, 5);
-    const result = await search(START.snapshot(), { ...PARAMS, nodes: 1000, timeLimitMs: 20 }, hashEvaluator(1));
+    const result = await search(START, { ...PARAMS, nodes: 1000, timeLimitMs: 20 }, hashEvaluator(1));
     expect(result.stopReason).toBe('time');
     expect(result.nodes).toBeGreaterThan(0);
     expect(result.nodes).toBeLessThan(1000);
@@ -97,7 +97,7 @@ describe('treeSearch time limit and progress', () => {
   it('reports growing progress while it keeps searching', async () => {
     const search = fakeSearch(25, 8);
     const progressNodes: number[] = [];
-    const result = await search(START.snapshot(), { ...PARAMS, nodes: 25 }, hashEvaluator(1), { onProgress: (p) => progressNodes.push(p.nodes) });
+    const result = await search(START, { ...PARAMS, nodes: 25 }, hashEvaluator(1), { onProgress: (p) => progressNodes.push(p.nodes) });
     expect(result.stopReason).toBe('budget');
     expect(progressNodes.length).toBeGreaterThan(0);
     for (let i = 1; i < progressNodes.length; i++) expect(progressNodes[i]!).toBeGreaterThanOrEqual(progressNodes[i - 1]!);
@@ -106,7 +106,7 @@ describe('treeSearch time limit and progress', () => {
 });
 
 it('policy search plays the highest prior and reports the raw policy', async () => {
-  const result = await policySearch(MIDDLEGAME.snapshot(), PARAMS, hashEvaluator(1));
+  const result = await policySearch(MIDDLEGAME, PARAMS, hashEvaluator(1));
   const [evaluation] = await hashEvaluator(1).evaluate([MIDDLEGAME]);
   const best = Math.max(...evaluation!.priors.values());
   expect([result.nodes, result.stopReason, result.rootWdl]).toEqual([0, 'budget', evaluation!.wdl]);
@@ -115,7 +115,7 @@ it('policy search plays the highest prior and reports the raw policy', async () 
 });
 
 it('PMCTS draws its particles from the seed', async () => {
-  const visits = async (seed: number) => (await createCpuPmctsSearch()(MIDDLEGAME.snapshot(), { ...PARAMS, seed }, hashEvaluator(1))).children.map((c) => c.visits);
+  const visits = async (seed: number) => (await createCpuPmctsSearch()(MIDDLEGAME, { ...PARAMS, seed }, hashEvaluator(1))).children.map((c) => c.visits);
   expect(await visits(1)).toEqual(await visits(1));
   expect(await visits(1)).not.toEqual(await visits(2));
 });
@@ -146,7 +146,7 @@ describe('behaviour snapshot', () => {
     const out: Record<string, unknown> = {};
     for (const [rootName, root] of roots) {
       for (const [scheduleName, exploration] of name === 'pmcts' ? schedules.slice(0, 1) : schedules) {
-        const result = await search(root.snapshot(), { ...PARAMS, nodes: 160, exploration }, hashEvaluator(7));
+        const result = await search(root, { ...PARAMS, nodes: 160, exploration }, hashEvaluator(7));
         out[`${rootName}, ${scheduleName}`] = summary(result);
       }
     }

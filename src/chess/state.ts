@@ -3,6 +3,7 @@
 // The rules run on our mailbox generator (src/chess/mailbox); chess.js validates FENs and writes SAN, and is the tests' oracle
 
 import { Chess, validateFen } from 'chess.js';
+import type { GameState } from '../engine/game.js';
 
 import {
   epCaptureLegal,
@@ -47,7 +48,7 @@ interface PositionRecord {
 }
 
 // Positions are never written after creation, so sibling branches cannot observe each other's moves
-export class ChessState {
+export class ChessState implements GameState {
   /** Normalized by fromFen */
   readonly startFen: string;
 
@@ -111,6 +112,10 @@ export class ChessState {
   // Lossy: it has no repetition history, so never copy a state through it
   fen(): string {
     return fenOf(this.#record);
+  }
+
+  toString(): string {
+    return this.fen();
   }
 
   history(): readonly MoveId[] {

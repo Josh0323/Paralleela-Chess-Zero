@@ -1,6 +1,5 @@
-import { compareMoveIds, type MoveId } from '../chess/move.js';
-import { ChessState } from '../chess/state.js';
 import type { Evaluator, RootChild, Search, SearchParams, SearchResult, Wdl } from './contract.js';
+import { compareMoves, type GameState } from './game.js';
 
 // A search tree that owns its budget; treeSearch drives it and builds the report
 export interface SearchTree {
@@ -15,10 +14,10 @@ export interface SearchTree {
 
 export interface RootSummary {
   /** Defaults to the first child in report order */
-  readonly move?: MoveId;
+  readonly move?: string;
   readonly wdl: Wdl | null;
   /** In any order; q is null for an unvisited move */
-  readonly children: readonly { readonly move: MoveId; readonly visits: number; readonly q: number | null; readonly prior: number }[];
+  readonly children: readonly { readonly move: string; readonly visits: number; readonly q: number | null; readonly prior: number }[];
 }
 
 // How often onProgress may be called, regardless of how often a step completes
@@ -27,16 +26,15 @@ const PROGRESS_INTERVAL_MS = 100;
 function reportChildren(summary: RootSummary, unvisitedValue: number): RootChild[] {
   return summary.children
     .map((c) => ({ move: c.move, visits: c.visits, q: c.q ?? unvisitedValue, prior: c.prior }))
-    .sort((a, b) => b.visits - a.visits || b.prior - a.prior || compareMoveIds(a.move, b.move));
+    .sort((a, b) => b.visits - a.visits || b.prior - a.prior || compareMoves(a.move, b.move));
 }
 
 // Yields and checks the abort flag and time limit before each step; a step in flight always completes
-export function treeSearch(create: (root: ChessState, params: SearchParams, evaluator: Evaluator) => Promise<SearchTree>): Search {
-  return async (start, params, evaluator, options = {}) => {
+export function treeSearch<S extends GameState>(create: (root: S, params: SearchParams, evaluator: Evaluator<S>) => Promise<SearchTree>): Search<S> {
+  return async (root, params, evaluator, options = {}) => {
     if (!Number.isSafeInteger(params.nodes) || params.nodes < 1) throw new Error(`nodes must be a safe integer ≥ 1, received ${String(params.nodes)}`);
     if (params.timeLimitMs !== undefined && !(params.timeLimitMs > 0)) throw new Error(`timeLimitMs must be > 0, received ${String(params.timeLimitMs)}`);
-    const root = ChessState.fromSnapshot(start);
-    if (root.status().kind !== 'ongoing') throw new Error(`Cannot search a finished game (${root.fen()})`);
+    if (root.status().kind !== 'ongoing') throw new Error(`Cannot search a finished game (${root})`);
     const legal = root.legalMoveIds();
     if (legal.length === 1) {
       return { move: legal[0]!, rootWdl: null, nodes: 0, children: [{ move: legal[0]!, visits: 0, q: params.unvisitedValue, prior: 1 }], stopReason: 'only-move' };

@@ -3,11 +3,9 @@
 // reweights and deduplicates the particles, and updates every node on a surviving path with Eq. 9
 // Nothing changes until the evaluator has returned, so a failed evaluation leaves the search unchanged
 
-import { compareMoveIds, type MoveId } from '../chess/move.js';
-import type { ChessState } from '../chess/state.js';
-import type { Color } from '../chess/types.js';
 import type { Evaluator } from '../engine/contract.js';
 import { readEvaluations, terminalValue } from '../engine/evaluation.js';
+import { compareMoves, type GameState, type Side } from '../engine/game.js';
 import { hash32 } from '../engine/rng.js';
 import { deduplicate, nodeBackups, updatedStatistics } from './backup.js';
 import { PMCTS_ETA, PMCTS_MAX_DEPTH } from './config.js';
@@ -25,7 +23,7 @@ export interface ParticleMctsOptions {
 export interface PmctsNodeView {
   readonly index: number;
   readonly parent: number;
-  readonly action: MoveId | null;
+  readonly action: string | null;
   readonly kind: 'expanded' | 'terminal';
   readonly rawValue: number;
   readonly v: number;
@@ -34,7 +32,7 @@ export interface PmctsNodeView {
 }
 
 export interface PmctsRootChild {
-  readonly move: MoveId;
+  readonly move: string;
   readonly prior: number;
   readonly visits: number;
   /** From the root's side to move, null when unvisited */
@@ -46,8 +44,8 @@ export interface PmctsRootChild {
 }
 
 export interface PmctsRootOutput {
-  /** argmax π̄; ties to larger M, then smaller MoveId */
-  readonly move: MoveId;
+  /** argmax π̄; ties to larger M, then smaller move */
+  readonly move: string;
   /** Σ π̄ q, Eq. 50 */
   readonly value: number;
   readonly children: readonly PmctsRootChild[];
@@ -55,13 +53,13 @@ export interface PmctsRootOutput {
 
 interface PmctsNode {
   readonly index: number;
-  readonly state: ChessState;
+  readonly state: GameState;
   readonly kind: 'expanded' | 'terminal';
   readonly parent: PmctsNode | null;
   readonly parentEdge: number;
   /** The evaluator's w − l, or the exact value of a terminal node, for the side to move */
   readonly rawValue: number;
-  readonly actions: readonly MoveId[];
+  readonly actions: readonly string[];
   readonly priors: readonly number[];
   /** Slots number every edge in node allocation order; equal final slots mean equal paths */
   readonly edgeStart: number;
@@ -82,7 +80,7 @@ interface Walk {
   readonly logWeight: number;
 }
 
-function perspective(value: number, from: Color, to: Color): number {
+function perspective(value: number, from: Side, to: Side): number {
   if (value === 0) return 0;
   return from === to ? value : -value;
 }
@@ -105,14 +103,14 @@ export class ParticleMcts {
     this.#key = key;
   }
 
-  static async create(root: ChessState, evaluator: Evaluator, options: ParticleMctsOptions): Promise<ParticleMcts> {
+  static async create(root: GameState, evaluator: Evaluator, options: ParticleMctsOptions): Promise<ParticleMcts> {
     const { particles, iterations, seed, maxDepth = PMCTS_MAX_DEPTH } = options;
     for (const [name, value] of [['particles', particles], ['iterations', iterations], ['maxDepth', maxDepth]] as const) {
       if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a safe integer ≥ 1, received ${String(value)}`);
     }
     if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffff_ffff) throw new Error(`seed must be a u32, received ${String(seed)}`);
     assertCounterRange(iterations - 1, particles, maxDepth);
-    if (root.status().kind !== 'ongoing') throw new Error(`Cannot search a finished game (${root.fen()})`);
+    if (root.status().kind !== 'ongoing') throw new Error(`Cannot search a finished game (${root})`);
     const search = new ParticleMcts(evaluator, particles, iterations, maxDepth, hash32(seed >>> 0));
     const [evaluation] = await readEvaluations([root], evaluator);
     search.#refresh(search.#append(root, null, -1, 'expanded', evaluation!.value, evaluation!.priors));
@@ -206,7 +204,7 @@ export class ParticleMcts {
     });
   }
 
-  #append(state: ChessState, parent: PmctsNode | null, parentEdge: number, kind: 'expanded' | 'terminal', rawValue: number, priors: readonly number[]): PmctsNode {
+  #append(state: GameState, parent: PmctsNode | null, parentEdge: number, kind: 'expanded' | 'terminal', rawValue: number, priors: readonly number[]): PmctsNode {
     const actions = kind === 'expanded' ? state.legalMoveIds() : [];
     const node: PmctsNode = {
       index: this.#nodes.length,
@@ -265,7 +263,7 @@ export class ParticleMcts {
 
 // Eqs. 50–51 at the root: π_search, π̄ restricted to visited moves, the move argmax π̄ and the value Σ π̄ q
 // Before any visit π̄ has no support, so the highest prior plays
-export function pmctsRootOutput(moves: readonly MoveId[], priors: readonly number[], rawValue: number, v: number, children: readonly (ChildStats | null)[]): PmctsRootOutput {
+export function pmctsRootOutput(moves: readonly string[], priors: readonly number[], rawValue: number, v: number, children: readonly (ChildStats | null)[]): PmctsRootOutput {
   const searchPolicy = nodePolicy({ priors, rawValue, children, eta: PMCTS_ETA }).logTarget.map((l) => Math.exp(l));
   const visitedMass = children.reduce((sum, c, a) => (c === null ? sum : sum + searchPolicy[a]!), 0);
   const rows: PmctsRootChild[] = moves.map((move, a) => {
@@ -281,9 +279,9 @@ export function pmctsRootOutput(moves: readonly MoveId[], priors: readonly numbe
   });
   const visited = rows.filter((c) => c.visits > 0);
   if (visited.length === 0) {
-    const best = [...rows].sort((x, y) => y.prior - x.prior || compareMoveIds(x.move, y.move))[0]!;
+    const best = [...rows].sort((x, y) => y.prior - x.prior || compareMoves(x.move, y.move))[0]!;
     return { move: best.move, value: v, children: rows };
   }
-  const best = [...visited].sort((x, y) => y.visitedPolicy - x.visitedPolicy || y.visits - x.visits || compareMoveIds(x.move, y.move))[0]!;
+  const best = [...visited].sort((x, y) => y.visitedPolicy - x.visitedPolicy || y.visits - x.visits || compareMoves(x.move, y.move))[0]!;
   return { move: best.move, value: visited.reduce((sum, c) => sum + c.visitedPolicy * c.q!, 0), children: rows };
 }

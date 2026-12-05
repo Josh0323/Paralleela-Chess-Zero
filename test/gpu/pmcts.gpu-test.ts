@@ -145,7 +145,7 @@ describe("the app's PMCTS searches on the f16 network", () => {
     ready();
     const gpuSearch = createGpuPmctsSearch({ device: acquired.device, network: resident(network16), policyTemperature: 1 });
     for (const fen of [START, 'r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ - 0 9', BACK_RANK]) {
-      const start = ChessState.fromFen(fen).snapshot();
+      const start = ChessState.fromFen(fen);
       const gpu = await gpuSearch(start, PARAMS, new Lc0Evaluator(network16));
       const cpu = await createCpuPmctsSearch()(start, PARAMS, new Lc0Evaluator(network16));
       expect([gpu.stopReason, gpu.nodes, gpu.move], fen).toEqual(['budget', 400, cpu.move]);
@@ -160,7 +160,7 @@ describe("the app's PMCTS searches on the f16 network", () => {
     const signal = { aborted: false };
     let yields = 0;
     const search = createGpuPmctsSearch({ device: acquired.device, network: resident(network16), policyTemperature: 1 });
-    const result = await search(ChessState.initial().snapshot(), { ...PARAMS, nodes: 800 }, new Lc0Evaluator(network16), {
+    const result = await search(ChessState.initial(), { ...PARAMS, nodes: 800 }, new Lc0Evaluator(network16), {
       signal,
       yieldNow: async () => void (++yields > 3 && (signal.aborted = true)),
     });
