@@ -1,6 +1,6 @@
 import type { Side } from '../src/index.js';
 import type { Wdl } from '../src/engine/contract.js';
-import { currentAnalysis, type EngineProgressReport, type EngineReport, type GameState, type LastSearch, type Position, type Rules } from './controller';
+import type { EngineProgressReport, EngineReport, LastSearch, Position, Rules } from './controller';
 import { el } from './dom';
 
 const TOP_MOVES_SHOWN = 16;
@@ -36,28 +36,16 @@ function nodesPerSecond(report: EngineReport | EngineProgressReport): number | n
   return report.timeMs > 0 ? report.nodes / (report.timeMs / 1000) : null;
 }
 
-// The search the board shows: in analysis the engine's view of the current position, otherwise its last decision until the
-// human replies
-export function boardSearch<P extends Position>(state: GameState<P>): LastSearch<P> | null {
-  const search = state.human === 'both' ? currentAnalysis(state) : state.lastSearch;
-  if (!search || (state.human !== 'both' && state.position.ply !== search.root.ply + 1)) return null;
-  return search;
+export interface SearchInfo {
+  readonly table: HTMLElement;
+  readonly nodes: number;
+  readonly nps: number | null;
 }
 
-export function engineInfo<P extends Position>(state: GameState<P>, sides: Readonly<Record<Side, string>>): HTMLElement[] {
-  if (state.human === 'both') {
-    const analysis = currentAnalysis(state);
-    if (!analysis) return [el('p', { class: 'muted' }, state.turn.kind === 'over' ? 'The game is over in this position.' : 'Analysing…')];
-    return searchInfo(state.rules, analysis, 'Best', sides);
-  }
-  if (!state.lastSearch) return [el('p', { class: 'muted' }, 'No engine move yet.')];
-  return searchInfo(state.rules, state.lastSearch, 'Played', sides);
-}
-
-function searchInfo<P extends Position>(rules: Rules<P>, search: LastSearch<P>, label: string, sides: Readonly<Record<Side, string>>): HTMLElement[] {
-  const { root, report } = search;
-  const nps = nodesPerSecond(report);
-  const rows = topMoves(rules, search, TOP_MOVES_SHOWN).map((move) =>
+// A side's top moves, node count and search speed, for that side's panel
+export function searchInfo<P extends Position>(rules: Rules<P>, search: LastSearch<P>, count = TOP_MOVES_SHOWN): SearchInfo {
+  const { report } = search;
+  const rows = topMoves(rules, search, count).map((move) =>
     el(
       'tr',
       {},
@@ -67,43 +55,47 @@ function searchInfo<P extends Position>(rules: Rules<P>, search: LastSearch<P>, 
       el('td', {}, percent(move.prior)),
     ),
   );
-  return [
-    el('div', {}, `${label} `, el('strong', {}, labelOf(rules, root, report.move))),
-    report.rootWdl ? wdlBar(report.rootWdl, root.sideToMove, sides) : el('div', { class: 'muted' }, 'No W/D/L'),
-    el(
-      'div',
-      { class: 'muted' },
-      `${report.nodes.toLocaleString()} nodes · ${duration(report.timeMs)} · ${nps === null ? '–' : `${Math.round(nps).toLocaleString()} nodes/s`}`,
-    ),
-    el(
+  return {
+    table: el(
       'table',
       { class: 'top-moves' },
       el('thead', {}, el('tr', {}, el('th', {}, 'Move'), el('th', {}, 'Visits'), el('th', {}, 'Q'), el('th', {}, 'P'))),
       el('tbody', {}, ...rows),
     ),
-  ];
+    nodes: report.nodes,
+    nps: nodesPerSecond(report),
+  };
 }
 
-// From the first player's side, whoever is to move
-function wdlBar(wdl: Wdl, sideToMove: Side, sides: Readonly<Record<Side, string>>): HTMLElement {
-  const [first, second] = sideToMove === 'w' ? [wdl.w, wdl.l] : [wdl.l, wdl.w];
-  const bar = el('div', { class: 'wdl-bar' });
-  for (const [kind, value] of [['w', first], ['draw', wdl.d], ['b', second]] as const) {
-    const segment = el('span', { class: kind });
-    segment.style.width = `${value * 100}%`;
-    bar.append(segment);
-  }
-  return el('div', {}, bar, el('div', { class: 'muted' }, `${sides.w} ${percent(first)} · Draw ${percent(wdl.d)} · ${sides.b} ${percent(second)}`));
+// Arrows for whichever search currently applies to the board: the caller picks that search (running, waiting to be
+// played, or the last decision while it's still current) and passes null once none of those apply
+export function arrowMoves<P extends Position>(search: LastSearch<P> | null, count = 3): { from: string; to: string; best: boolean }[] {
+  if (!search) return [];
+  const total = search.report.children.reduce((sum, child) => sum + child.visits, 0);
+  return [...search.report.children]
+    .sort((a, b) => b.visits - a.visits || b.prior - a.prior)
+    .slice(0, count)
+    .filter(() => total > 0)
+    .map((child, i) => ({ from: child.move.slice(0, 2), to: child.move.slice(2, 4), best: i === 0 }));
 }
 
-function percent(value: number): string {
+export interface SideWdl {
+  readonly w: number;
+  readonly draw: number;
+  readonly b: number;
+}
+
+// Wdl is from the perspective of the side to move; this reorders it by the actual side identity, which stays fixed
+// regardless of whose move it is
+export function sideWdl(wdl: Wdl, sideToMove: Side): SideWdl {
+  const [w, b] = sideToMove === 'w' ? [wdl.w, wdl.l] : [wdl.l, wdl.w];
+  return { w, draw: wdl.d, b };
+}
+
+export function percent(value: number): string {
   return `${Math.round(value * 100)}%`;
 }
 
 function signed(value: number): string {
   return `${value >= 0 ? '+' : '−'}${Math.abs(value).toFixed(2)}`;
-}
-
-function duration(ms: number): string {
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
 }

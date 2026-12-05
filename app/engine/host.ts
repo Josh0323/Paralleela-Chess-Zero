@@ -27,6 +27,8 @@ export interface EngineHost {
   init(engine: EngineChoice): void;
   search(requestId: number, position: PositionRequest, params: SearchParams, mode: SearchMode): void;
   stop(requestId: number): void;
+  /** Terminates the worker and frees its model; init() spawns a fresh one */
+  dispose(): void;
 }
 
 export function errorMessage(error: unknown): string {

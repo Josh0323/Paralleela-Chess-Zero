@@ -1,7 +1,7 @@
 import type { ModelEntry } from '../src/engine/contract.js';
 
 /** Where the network runs: 'cpu' is ONNX Runtime's WebAssembly backend; 'gpu' our WebGPU kernels, else ONNX Runtime's WebGPU backend */
-export const DEVICES = { cpu: 'CPU (WebAssembly)', gpu: 'GPU (WebGPU)' } as const;
+export const DEVICES = { cpu: 'CPU', gpu: 'GPU' } as const;
 export type Device = keyof typeof DEVICES;
 
 /**

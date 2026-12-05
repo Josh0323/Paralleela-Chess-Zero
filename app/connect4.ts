@@ -3,7 +3,7 @@ import { COLUMNS, ROWS } from '../src/connect4/state.js';
 import type { Rules } from './controller';
 import { el } from './dom';
 import type { GameBoard, GameUi } from './game';
-import { boardSearch, topMoves } from './report';
+import { topMoves } from './report';
 
 const rules: Rules<Connect4State> = {
   initial: () => Connect4State.initial(),
@@ -44,7 +44,7 @@ function mountBoard(container: HTMLElement, onMove: (move: string) => void): Gam
   container.append(el('div', { class: 'c4' }, el('div', { class: 'c4-shares' }, ...shares), el('div', { class: 'c4-board' }, ...columns)));
 
   return {
-    draw(state, canMove) {
+    draw(state, canMove, _bottom, search) {
       const { position } = state;
       const legal = position.legalMoveIds();
       const history = position.history();
@@ -57,7 +57,6 @@ function mountBoard(container: HTMLElement, onMove: (move: string) => void): Gam
           cell.className = `c4-cell${disc === null ? '' : ` ${disc}`}${String(column + 1) === last && row === lastRow ? ' last' : ''}`;
         });
       });
-      const search = boardSearch(state);
       const top = search ? topMoves(rules, search, COLUMNS) : [];
       shares.forEach((share, column) => {
         const move = top.find((entry) => entry.move === String(column + 1));

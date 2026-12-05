@@ -1,16 +1,12 @@
-import { DEVICES, SEARCH_MODES, type Device, type Game, type SearchMode } from './models';
+import type { Side } from '../src/index.js';
+import type { PlayerKind } from './controller';
+import type { Device, Game, SearchMode } from './models';
 
-// 'engine' makes the engine play both sides, one move per click; 'analysis' lets the human move both sides while the engine evaluates
-// The page names 'w' and 'b' after the game's sides
-export const SIDES = { w: 'First', b: 'Second', random: 'Random', engine: 'Engine vs engine', analysis: 'Analysis (move both sides)' } as const;
-type SideChoice = keyof typeof SIDES;
-
-export interface GameSettings {
+export interface PlayerSettings {
+  readonly kind: PlayerKind;
   readonly engineId: string;
-  readonly side: SideChoice;
-  /** A hard cap, not a target: the search also stops early at timeLimitMs, whichever comes first */
-  readonly nodes: number;
-  /** Seconds; 0 means no time limit, just the node cap */
+  readonly device: Device;
+  /** Seconds the engine gets to think; the search's own node cap is an internal safety limit, not a user setting */
   readonly timeLimitSeconds: number;
   /**
    * Leaves gathered per network call in 'mcts' mode, each walked with virtual loss; 1 is serial PUCT. Ignored by 'pmcts'
@@ -19,29 +15,60 @@ export interface GameSettings {
    * from 1600; batch 8 cost about 8% more time per node on an M2 with the custom kernels
    */
   readonly batchSize: number;
-  readonly device: Device;
   readonly search: SearchMode;
+  /** Plays this side's move on the board as soon as the engine finds one; off leaves it to be played manually */
+  readonly autoPlay: boolean;
 }
 
-export const LIMITS = { nodes: { min: 1, max: 1_000_000 }, timeLimitSeconds: { min: 0, max: 600 }, batchSize: { min: 1, max: 256 } } as const;
-export type NumberSetting = keyof typeof LIMITS;
-// An empty engineId means the first model in models.json
-export const DEFAULT_SETTINGS: GameSettings = { engineId: '', side: 'w', nodes: 100, timeLimitSeconds: 0, batchSize: 1, device: 'cpu', search: 'mcts' };
+export type GameSettings = Readonly<Record<Side, PlayerSettings>>;
 
-// Chess keeps the key from before there were other games
-const storageKey = (game: Game) => (game === 'chess' ? 'pcz.settings.v1' : `pcz.settings.${game}.v1`);
+export const TIME_LIMIT_MIN = 1;
+export const TIME_LIMIT_MAX = 600;
+export const BATCH_SIZE_MIN = 1;
+export const BATCH_SIZE_MAX = 256;
+
+// An empty engineId means the first model in models.json
+const DEFAULT_PLAYER: PlayerSettings = {
+  kind: 'engine',
+  engineId: '',
+  device: 'cpu',
+  timeLimitSeconds: 5,
+  batchSize: 1,
+  search: 'mcts',
+  autoPlay: true,
+};
+export const DEFAULT_SETTINGS: GameSettings = {
+  w: { ...DEFAULT_PLAYER, kind: 'human' },
+  b: { ...DEFAULT_PLAYER, kind: 'engine' },
+};
+
+const storageKey = (game: Game) => `pcz.settings.${game}.v2`;
+
+function sanitizePlayer(value: unknown, fallback: PlayerSettings): PlayerSettings {
+  if (typeof value !== 'object' || value === null) return fallback;
+  const raw = value as Record<string, unknown>;
+  const kind = raw['kind'] === 'human' || raw['kind'] === 'engine' ? raw['kind'] : fallback.kind;
+  const engineId = typeof raw['engineId'] === 'string' ? raw['engineId'] : fallback.engineId;
+  const timeLimitSeconds =
+    typeof raw['timeLimitSeconds'] === 'number' && Number.isFinite(raw['timeLimitSeconds'])
+      ? Math.min(TIME_LIMIT_MAX, Math.max(TIME_LIMIT_MIN, Math.round(raw['timeLimitSeconds'])))
+      : fallback.timeLimitSeconds;
+  const batchSize =
+    typeof raw['batchSize'] === 'number' && Number.isFinite(raw['batchSize'])
+      ? Math.min(BATCH_SIZE_MAX, Math.max(BATCH_SIZE_MIN, Math.round(raw['batchSize'])))
+      : fallback.batchSize;
+  const device = raw['device'] === 'cpu' || raw['device'] === 'gpu' ? raw['device'] : fallback.device;
+  const search = raw['search'] === 'mcts' || raw['search'] === 'pmcts' ? raw['search'] : fallback.search;
+  const autoPlay = typeof raw['autoPlay'] === 'boolean' ? raw['autoPlay'] : fallback.autoPlay;
+  return { kind, engineId, device, timeLimitSeconds, batchSize, search, autoPlay };
+}
 
 export function sanitizeSettings(value: unknown): GameSettings {
   if (typeof value !== 'object' || value === null) return DEFAULT_SETTINGS;
   const raw = value as Record<string, unknown>;
   return {
-    engineId: typeof raw['engineId'] === 'string' ? raw['engineId'] : DEFAULT_SETTINGS.engineId,
-    side: oneOf(raw['side'], SIDES, DEFAULT_SETTINGS.side),
-    nodes: clamp(raw, 'nodes'),
-    timeLimitSeconds: clamp(raw, 'timeLimitSeconds'),
-    batchSize: clamp(raw, 'batchSize'),
-    device: oneOf(raw['device'], DEVICES, DEFAULT_SETTINGS.device),
-    search: oneOf(raw['search'], SEARCH_MODES, DEFAULT_SETTINGS.search),
+    w: sanitizePlayer(raw['w'], DEFAULT_SETTINGS.w),
+    b: sanitizePlayer(raw['b'], DEFAULT_SETTINGS.b),
   };
 }
 
@@ -60,15 +87,4 @@ export function saveSettings(game: Game, settings: GameSettings): void {
   } catch {
     // Storage can be blocked (private mode, site settings); settings just won't persist
   }
-}
-
-function oneOf<T extends string>(value: unknown, options: Readonly<Record<T, string>>, fallback: T): T {
-  return typeof value === 'string' && Object.hasOwn(options, value) ? (value as T) : fallback;
-}
-
-// Rounds into LIMITS; anything but a finite number gives the default
-function clamp(raw: Readonly<Record<string, unknown>>, name: NumberSetting): number {
-  const value = raw[name];
-  const { min, max } = LIMITS[name];
-  return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : DEFAULT_SETTINGS[name];
 }

@@ -95,5 +95,10 @@ export function createWorkerHost(onMessage: (message: HostMessage) => void): Eng
         restart();
       }, STOP_TIMEOUT_MS);
     },
+
+    dispose() {
+      engine = null;
+      shutdown();
+    },
   };
 }

@@ -43,14 +43,6 @@ export async function loadModelBytes(model: ModelEntry, onProgress: (loaded: num
   return { bytes, fromCache: false };
 }
 
-export async function isModelCached(url: string): Promise<boolean> {
-  return (await (await openCache())?.match(url)) !== undefined;
-}
-
-export async function clearModelCache(): Promise<void> {
-  if (typeof caches !== 'undefined') await caches.delete(MODEL_CACHE);
-}
-
 async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   if (!globalThis.crypto?.subtle) {
     throw new Error('Checking model files needs a secure context (https or localhost)');

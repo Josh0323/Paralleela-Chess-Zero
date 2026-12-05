@@ -1,10 +1,10 @@
 import { ChessState, type Side } from '../src/index.js';
 import { createBoard, drawArrows, drawBoard, openPromotionPicker } from './board';
-import type { GameState, Rules } from './controller';
+import type { GameState, LastSearch, Rules } from './controller';
 import { el } from './dom';
 import type { GameBoard, GameUi } from './game';
 import { parseGame } from './pgn';
-import { boardSearch, topMoves } from './report';
+import { arrowMoves } from './report';
 
 const rules: Rules<ChessState> = {
   initial: () => ChessState.initial(),
@@ -48,7 +48,7 @@ export function chessUi(start?: ChessState): GameUi<ChessState> {
 function mountBoard(container: HTMLElement, onMove: (move: string) => void): GameBoard<ChessState> {
   const element = el('div', { class: 'board' });
   container.append(element);
-  let drawn: { state: GameState<ChessState>; canMove: boolean; bottom: Side } | null = null;
+  let drawn: { state: GameState<ChessState>; canMove: boolean; bottom: Side; search: LastSearch<ChessState> | null } | null = null;
   let cancelPromotion: (() => void) | null = null;
 
   const board = createBoard(element, (from, to) => {
@@ -68,16 +68,14 @@ function mountBoard(container: HTMLElement, onMove: (move: string) => void): Gam
 
   function redraw(): void {
     if (!drawn) return;
-    const { state, canMove, bottom } = drawn;
-    drawBoard(board, state.position, state.human === 'both' ? 'both' : (state.human ?? 'w'), canMove, bottom);
-    const search = boardSearch(state);
-    const arrows = search ? topMoves(state.rules, search).filter((move) => move.share !== null && move.share > 0) : [];
-    drawArrows(board, arrows.map((move, i) => ({ from: move.move.slice(0, 2), to: move.move.slice(2, 4), best: i === 0 })));
+    const { state, canMove, bottom, search } = drawn;
+    drawBoard(board, state.position, 'both', canMove, bottom);
+    drawArrows(board, arrowMoves(search));
   }
 
   return {
-    draw(state, canMove, bottom) {
-      drawn = { state, canMove, bottom };
+    draw(state, canMove, bottom, search) {
+      drawn = { state, canMove, bottom, search };
       redraw();
     },
     cancel: () => cancelPromotion?.(),

@@ -1,15 +1,49 @@
 import { MUZERO_EXPLORATION, hash32, type Side } from '../src/index.js';
 import type { SearchParams } from '../src/engine/contract.js';
-import { createGame, currentAnalysis, other, pendingRequest, reduce, type GameEvent, type GameResult, type GameState, type Position, type Rules, type Sides } from './controller';
+import {
+  createGame,
+  currentProgress,
+  other,
+  pendingRequest,
+  reduce,
+  type EngineReport,
+  type GameEvent,
+  type GameResult,
+  type GameState,
+  type LastSearch,
+  type PlayerKind,
+  type Players,
+  type Position,
+  type Rules,
+} from './controller';
 import { el, log } from './dom';
 import { errorMessage, type EngineHost, type HostMessage, type PositionRequest } from './engine/host';
-import { clearModelCache, isModelCached } from './engine/model-cache';
 import { createWorkerHost } from './engine/worker-host';
-import { DEVICES, GAMES, SEARCH_MODES, absoluteModelUrl, loadManifest, resolveEngine, type AppModel, type Device, type EngineChoice, type Game } from './models';
-import { engineInfo } from './report';
-import { DEFAULT_SETTINGS, LIMITS, SIDES, loadSettings, sanitizeSettings, saveSettings, type GameSettings, type NumberSetting } from './settings';
+import { DEVICES, GAMES, SEARCH_MODES, loadManifest, resolveEngine, type AppModel, type Device, type EngineChoice, type Game } from './models';
+import { arrowMoves, percent, searchInfo, sideWdl, type SideWdl } from './report';
+import {
+  BATCH_SIZE_MAX,
+  BATCH_SIZE_MIN,
+  DEFAULT_SETTINGS,
+  TIME_LIMIT_MAX,
+  TIME_LIMIT_MIN,
+  loadSettings,
+  sanitizeSettings,
+  saveSettings,
+  type GameSettings,
+  type PlayerSettings,
+} from './settings';
+
+// Each search's own node cap is an internal safety limit, not a user-facing budget: time limit is what the UI
+// exposes. PMCTS pre-allocates its GPU tree to this capacity, so it needs a ceiling well under the default WebGPU
+// storage buffer limit (128 MiB); PUCT's tree lives in JS heap and just needs to outlast any realistic time limit
+const PMCTS_NODE_CAP = 20_000;
+const MCTS_NODE_CAP = 1_000_000;
 
 const HAS_WEBGPU = 'gpu' in navigator;
+const TOP_MOVES_SHOWN = 6;
+const SIDES: readonly Side[] = ['w', 'b'];
+const KINDS: Readonly<Record<PlayerKind, string>> = { human: 'Human', engine: 'Engine' };
 
 /** What the page needs from a game besides its rules: chess.ts and connect4.ts */
 export interface GameUi<P extends Position> {
@@ -35,41 +69,66 @@ export interface GameUi<P extends Position> {
 }
 
 export interface GameBoard<P extends Position> {
-  /** bottom is the side drawn nearest the player, for boards that flip */
-  draw(state: GameState<P>, canMove: boolean, bottom: Side): void;
+  /** bottom is the side drawn nearest the player, for boards that flip; search is whichever one currently applies to the board */
+  draw(state: GameState<P>, canMove: boolean, bottom: Side, search: LastSearch<P> | null): void;
   /** Closes anything the board has open, like the promotion picker */
   cancel(): void;
 }
 
-// One page: the board, the game controls and engine stats, and the settings, which apply without leaving the game
-// Nodes and the search mode apply from the engine's next move; engine and device reload the engine and keep the position
+// Tracks one side's worker: its loaded engine, the device it actually ended up on, and its model-download progress
+interface Runtime<P extends Position> {
+  readonly host: EngineHost;
+  engine: EngineChoice | null;
+  device: Device | null;
+  loadPercent: number | null;
+  /** A finished search not yet played, because this side's "Play Automatically" is off; cleared once played or superseded */
+  pendingMove: { readonly requestId: number; readonly search: { readonly root: P; readonly report: EngineReport } } | null;
+}
+
+interface Panel {
+  readonly card: HTMLElement;
+  readonly movesCard: HTMLElement;
+  readonly engineList: HTMLElement;
+  readonly batchSizeInput: HTMLInputElement;
+  readonly topMovesEl: HTMLElement;
+  readonly nodesValueEl: HTMLElement;
+  readonly npsValueEl: HTMLElement;
+  setKind(kind: PlayerKind): void;
+  syncInputs(config: PlayerSettings): void;
+  setLoading(percent: number | null): void;
+  setError(message: string | null): void;
+}
+
+const NEUTRAL_WDL: SideWdl = { w: 0.5, draw: 0, b: 0.5 };
+
+// One page: the board, the game controls, and each side's own settings (human or engine, and that engine's model/device/time
+// limit), which apply without leaving the game. The time limit and search mode apply from that side's next move; its engine
+// and device reload that side's engine and keep the position
 export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>): void {
   let settings = loadSettings(ui.game);
-  if (!HAS_WEBGPU) settings = { ...settings, device: 'cpu' };
+  if (!HAS_WEBGPU) settings = { w: { ...settings.w, device: 'cpu' }, b: { ...settings.b, device: 'cpu' } };
   let models: readonly AppModel[] = [];
   let manifestLoaded = false;
-  let cachedIds = new Set<string>();
-  let engine: EngineChoice | null = null;
-  let state = createGame(ui.rules, pickSide(settings), ui.start);
-  let orientation: Side = orientationFor(state.human, 'w');
+  let state = createGame(ui.rules, playersOf(settings), ui.start);
+  let orientation: Side = 'w';
   let gameSeed = randomSeed();
-  let loadPercent: number | null = null;
-  let device: Device | null = null;
+
+  const runtimes: Readonly<Record<Side, Runtime<P>>> = {
+    w: { host: createWorkerHost((message) => onHostMessage('w', message)), engine: null, device: null, loadPercent: null, pendingMove: null },
+    b: { host: createWorkerHost((message) => onHostMessage('b', message)), engine: null, device: null, loadPercent: null, pendingMove: null },
+  };
 
   const boardWrap = el('div', { class: 'board-wrap' });
-  const status = el('div', { class: 'status' });
+  const evalBar = el('div', { class: 'eval-bar' });
+  const boardRow = el('div', { class: 'board-row' }, evalBar, boardWrap);
   const moves = el('div', { class: 'moves' });
-  const retryButton = button('Retry', () => dispatch({ type: 'retry' }));
-  const nextButton = button('Next move', () => dispatch({ type: 'step' }));
-  nextButton.title = 'Right arrow';
   const flipButton = button('Flip board', () => {
     board.cancel();
     orientation = other(orientation);
     render();
   });
   flipButton.hidden = !ui.flippable;
-  const buttons = el('div', { class: 'buttons' }, nextButton, button('New game', newGame), flipButton);
-  const info = el('section', { class: 'engine-info' });
+  const buttons = el('div', { class: 'buttons' }, button('New game', newGame), flipButton);
 
   const gameText = el('textarea', { name: 'game', rows: '6', spellcheck: 'false', placeholder: ui.loader.placeholder });
   const loadError = el('div', { class: 'error' });
@@ -79,70 +138,48 @@ export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>)
     el('summary', {}, ui.loader.summary),
     gameText,
     el('div', { class: 'row' }, button('Load', loadGame), loadError),
-    el('p', { class: 'muted' }, 'Opens in Analysis at the final position. Click a move or use ← and → to go to a position.'),
+    el('p', { class: 'muted' }, 'Opens for two human players at the final position. Click a move or use ← and → to go to a position.'),
   );
 
-  const engineList = el('div', { class: 'choices' });
   const modelStatus = el('div', { class: 'muted' });
-  const clearCacheButton = el('button', { type: 'button', hidden: true }, 'Clear cached models');
-  clearCacheButton.addEventListener('click', () => {
-    void clearModelCache().then(() => {
-      log('Cleared cached models');
-      return refreshCached();
-    });
-  });
-  const numberInput = (name: NumberSetting) =>
-    el('input', { id: name, name, type: 'number', min: String(LIMITS[name].min), max: String(LIMITS[name].max), step: '1', value: String(settings[name]) });
-  const nodesInput = numberInput('nodes');
-  const timeLimitInput = numberInput('timeLimitSeconds');
-  const batchSizeInput = numberInput('batchSize');
-  const radios = <T extends string>(name: string, options: Readonly<Record<T, string>>, checked: T) =>
-    Object.entries<string>(options).map(([value, label]) => el('label', {}, el('input', { type: 'radio', name, value, checked: checked === value }), label));
-  const deviceRadios = radios('device', DEVICES, settings.device);
-  if (!HAS_WEBGPU) deviceRadios[1]!.querySelector('input')!.disabled = true;
-  const searchRadios = radios('search', SEARCH_MODES, settings.search);
-  const sideNames = { ...SIDES, w: ui.sides.w, b: ui.sides.b };
+
+  const panels: Readonly<Record<Side, Panel>> = {
+    w: createPanel('w', settings.w),
+    b: createPanel('b', settings.b),
+  };
+
+  // Order follows the board: whichever side is drawn at the top gets the top row, so flipping the board flips these too.
+  // Each row pairs a side's controls with its top moves so the two stay on the same vertical
+  const rowTop = el('div', { class: 'side-row' }, panels.w.card, panels.w.movesCard);
+  const rowBottom = el('div', { class: 'side-row' }, panels.b.card, panels.b.movesCard);
+  const playersColumn = el('div', { class: 'players' }, rowTop, rowBottom);
   const settingsForm = el(
     'form',
     { class: 'settings' },
-    el('fieldset', {}, el('legend', {}, 'Engine'), engineList, modelStatus, clearCacheButton),
-    el('fieldset', {}, el('legend', {}, 'Network runs on'), el('div', { class: 'choices' }, ...deviceRadios), HAS_WEBGPU ? '' : el('p', { class: 'muted' }, 'WebGPU is not available in this browser')),
-    el('fieldset', {}, el('legend', {}, 'Move choice'), el('div', { class: 'choices' }, ...searchRadios)),
-    el(
-      'fieldset',
-      {},
-      el('legend', {}, 'Search budget'),
-      el(
-        'div',
-        { class: 'choices' },
-        el('label', {}, 'Nodes ', nodesInput),
-        el('label', {}, 'Time limit ', timeLimitInput),
-        el('label', {}, 'Batch size ', batchSizeInput),
-      ),
-    ),
-    el('fieldset', {}, el('legend', {}, 'Play as'), el('div', { class: 'choices' }, ...radios('side', sideNames, settings.side))),
+    el('div', { class: 'row' }, modelStatus),
+    playersColumn,
   );
   settingsForm.addEventListener('submit', (event) => event.preventDefault());
   settingsForm.addEventListener('change', () => {
     const prev = settings;
     settings = readSettings();
-    nodesInput.value = String(settings.nodes);
-    timeLimitInput.value = String(settings.timeLimitSeconds);
-    batchSizeInput.value = String(settings.batchSize);
+    panels.w.syncInputs(settings.w);
+    panels.b.syncInputs(settings.b);
     saveSettings(ui.game, settings);
-    if (settings.engineId !== prev.engineId || settings.device !== prev.device) loadEngine();
-    if (settings.side !== prev.side) changeSide();
-    if (settings.search !== prev.search) {
-      log(`Move choice: ${SEARCH_MODES[settings.search]}, from the next engine move`);
+    let playersChanged = false;
+    for (const side of SIDES) {
+      const next = settings[side];
+      const before = prev[side];
+      if (next.kind !== before.kind) playersChanged = true;
+      if (next.kind === 'engine' && (before.kind !== 'engine' || next.engineId !== before.engineId || next.device !== before.device)) {
+        loadEngine(side);
+      } else if (next.kind === 'human' && before.kind === 'engine') {
+        teardownEngine(side);
+      }
     }
-    if (
-      settings.nodes !== prev.nodes ||
-      settings.timeLimitSeconds !== prev.timeLimitSeconds ||
-      settings.batchSize !== prev.batchSize ||
-      settings.search !== prev.search
-    ) {
-      dispatch({ type: 'reanalyse' });
-    }
+    if (playersChanged) changePlayers();
+    // Turning "Play Automatically" on while a finished move is waiting plays it right away, instead of waiting for the next dispatch
+    for (const side of SIDES) if (settings[side].autoPlay) playPending(side);
     render();
   });
 
@@ -150,34 +187,30 @@ export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>)
     el(
       'div',
       { class: `game ${ui.game}` },
-      boardWrap,
       el(
-        'aside',
-        { class: 'panel' },
-        el('a', { class: 'back', href: location.pathname }, '← Games'),
-        el('div', { class: 'row' }, status, retryButton),
+        'div',
+        { class: 'board-column' },
+        boardRow,
         buttons,
-        loadBox,
-        info,
         moves,
+        loadBox,
       ),
       settingsForm,
     ),
   );
 
-  // Left takes back a move; right replays a take-back, or else plays the engine's next move; except while typing in a field
+  // Left takes back a move; right replays a take-back, if any; except while typing in a field
   document.addEventListener('keydown', (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
     if (event.key === 'ArrowLeft') takeBack();
-    else if (event.key === 'ArrowRight') dispatch({ type: state.redo.length > 0 ? 'redo' : 'step' });
+    else if (event.key === 'ArrowRight' && state.redo.length > 0) dispatch({ type: 'redo' });
     else return;
     event.preventDefault();
   });
 
   const board = ui.mountBoard(boardWrap, (move) => dispatch({ type: 'humanMove', move }));
-  const host: EngineHost = createWorkerHost(onHostMessage);
-  log(`Game started: ${sidesText(state.human)}, seed ${gameSeed}`);
-  renderEngines();
+  log(`Game started: ${sidesText(playersOf(settings))}, seed ${gameSeed}`);
+  renderEngineChoices();
   render();
   void refreshModels();
 
@@ -191,83 +224,114 @@ export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>)
   function runEffects(prev: GameState<P>, next: GameState<P>): void {
     const prevId = pendingRequest(prev.turn);
     const nextId = pendingRequest(next.turn);
-    if (prevId !== null && prevId !== nextId) host.stop(prevId);
-    if (nextId !== null && nextId !== prevId) host.search(nextId, ui.request(next.position), searchParams(next), settings.search);
-    if (prev.engine.kind === 'error' && next.engine.kind === 'loading') {
-      if (engine) host.init(engine);
-      else void refreshModels();
+    if (prevId !== null && prevId !== nextId) runtimes[prev.position.sideToMove].host.stop(prevId);
+    if (nextId !== null && nextId !== prevId) {
+      const side = next.position.sideToMove;
+      runtimes[side].host.search(nextId, ui.request(next.position), searchParams(side, next), settings[side].search);
+    }
+    for (const side of SIDES) {
+      if (prev.engines[side].kind === 'error' && next.engines[side].kind === 'loading') {
+        const runtime = runtimes[side];
+        if (runtime.engine) runtime.host.init(runtime.engine);
+        else void refreshModels();
+      }
     }
   }
 
-  function searchParams(next: GameState<P>): SearchParams {
+  function searchParams(side: Side, next: GameState<P>): SearchParams {
+    const cfg = settings[side];
     return {
-      nodes: settings.nodes,
-      // 0 means no time limit; exactOptionalPropertyTypes requires omitting the key rather than passing undefined
-      ...(settings.timeLimitSeconds > 0 ? { timeLimitMs: settings.timeLimitSeconds * 1000 } : {}),
+      nodes: cfg.search === 'pmcts' ? PMCTS_NODE_CAP : MCTS_NODE_CAP,
+      timeLimitMs: cfg.timeLimitSeconds * 1000,
       // TODO(Ethan): confirm these PUCT defaults (exploration schedule, unvisited Q)
       exploration: MUZERO_EXPLORATION,
       unvisitedValue: 0,
       seed: hash32(gameSeed + next.position.ply),
-      batchSize: settings.batchSize,
+      batchSize: cfg.batchSize,
     };
   }
 
-  // Loads the model the settings name, once models.json has loaded; falls back to the first model if it is gone
-  function loadEngine(): void {
+  // Loads the model a side's settings name, once models.json has loaded; falls back to the first model if it is gone
+  function loadEngine(side: Side): void {
     if (!manifestLoaded) return;
+    const cfg = settings[side];
+    if (cfg.kind !== 'engine') return;
     const first = models[0];
     if (!first) {
-      dispatch({ type: 'engineError', message: `No ${GAMES[ui.game]} models in models.json; see the README` });
+      dispatch({ type: 'engineError', side, message: `No ${GAMES[ui.game]} models in models.json; see the README` });
       return;
     }
-    let next = resolveEngine(settings.engineId, models, settings.device);
+    let next = resolveEngine(cfg.engineId, models, cfg.device);
     if (!next) {
-      if (settings.engineId !== DEFAULT_SETTINGS.engineId) log(`Model ${settings.engineId} is not in models.json; using ${first.name}`, 'error');
-      settings = { ...settings, engineId: first.id };
-      next = resolveEngine(first.id, models, settings.device)!;
+      if (cfg.engineId !== DEFAULT_SETTINGS[side].engineId) {
+        log(`${ui.sides[side]}: model ${cfg.engineId} is not in models.json; using ${first.name}`, 'error');
+      }
+      settings = { ...settings, [side]: { ...cfg, engineId: first.id } };
+      renderEngineChoices();
+      next = resolveEngine(first.id, models, cfg.device)!;
     }
-    if (engine && engineKey(engine) === engineKey(next)) return;
-    engine = next;
-    log(`Engine: ${engine.model.name} on the ${engine.device.toUpperCase()}`);
-    host.init(engine);
+    const runtime = runtimes[side];
+    if (runtime.engine && engineKey(runtime.engine) === engineKey(next)) return;
+    runtime.engine = next;
+    log(`${ui.sides[side]} engine: ${next.model.name} on the ${next.device.toUpperCase()}`);
+    runtime.host.init(next);
   }
 
-  function changeSide(): void {
+  // Frees a side's worker and model once it no longer needs one
+  function teardownEngine(side: Side): void {
+    const runtime = runtimes[side];
+    runtime.engine = null;
+    runtime.device = null;
+    runtime.loadPercent = null;
+    runtime.pendingMove = null;
+    runtime.host.dispose();
+  }
+
+  // Plays a side's waiting move, if it still has one for the request the turn is currently waiting on
+  function playPending(side: Side): void {
+    const pending = pendingMoveFor(side);
+    if (!pending) return;
+    runtimes[side].pendingMove = null;
+    dispatch({ type: 'engineMove', requestId: pending.requestId, report: pending.search.report });
+  }
+
+  function changePlayers(): void {
     board.cancel();
-    const human = pickSide(settings);
-    orientation = orientationFor(human, orientation);
-    log(`Now ${sidesText(human)}`);
-    dispatch({ type: 'setHuman', human });
+    const players = playersOf(settings);
+    log(`Now ${sidesText(players)}`);
+    dispatch({ type: 'setPlayers', players });
   }
 
-  // sanitizeSettings clamps typed numbers into range; an empty or invalid entry keeps the previous value
+  // sanitizeSettings clamps a typed time limit into range and keeps the previous one for an empty or invalid entry
   function readSettings(): GameSettings {
     const data = new FormData(settingsForm);
-    const number = (name: NumberSetting) => {
-      const value = data.get(name);
-      return value === null || value === '' ? settings[name] : Number(value);
-    };
-    return sanitizeSettings({
-      engineId: String(data.get('engine') ?? settings.engineId),
-      side: data.get('side') ?? settings.side,
-      nodes: number('nodes'),
-      timeLimitSeconds: number('timeLimitSeconds'),
-      batchSize: number('batchSize'),
-      device: data.get('device') ?? settings.device,
-      search: data.get('search') ?? settings.search,
-    });
+    return sanitizeSettings({ w: readPlayer(data, 'w'), b: readPlayer(data, 'b') });
   }
 
-  function renderEngines(): void {
-    const options = models.map((model): [string, string] => [
-      model.id,
-      `${model.name} · ${formatMegabytes(model.bytes)}${cachedIds.has(model.id) ? ' · cached' : ''}`,
-    ]);
-    clearCacheButton.hidden = models.length === 0;
-    const checked = options.some(([id]) => id === settings.engineId) ? settings.engineId : options[0]?.[0];
-    engineList.replaceChildren(
-      ...options.map(([id, label]) => el('label', {}, el('input', { type: 'radio', name: 'engine', value: id, checked: id === checked }), label)),
-    );
+  function readPlayer(data: FormData, side: Side): unknown {
+    const cfg = settings[side];
+    const timeLimitSeconds = data.get(`timeLimitSeconds-${side}`);
+    const batchSize = data.get(`batchSize-${side}`);
+    return {
+      kind: data.get(`kind-${side}`) ?? cfg.kind,
+      engineId: String(data.get(`engine-${side}`) ?? cfg.engineId),
+      timeLimitSeconds: timeLimitSeconds === null || timeLimitSeconds === '' ? cfg.timeLimitSeconds : Number(timeLimitSeconds),
+      batchSize: batchSize === null || batchSize === '' ? cfg.batchSize : Number(batchSize),
+      device: data.get(`device-${side}`) ?? cfg.device,
+      search: data.get(`search-${side}`) ?? cfg.search,
+      autoPlay: data.get(`autoPlay-${side}`) !== null,
+    };
+  }
+
+  function renderEngineChoices(): void {
+    const options = models.map((model): [string, string] => [model.id, model.name]);
+    for (const side of SIDES) {
+      const cfg = settings[side];
+      const checked = options.some(([id]) => id === cfg.engineId) ? cfg.engineId : options[0]?.[0];
+      panels[side].engineList.replaceChildren(
+        ...options.map(([id, label]) => el('label', {}, el('input', { type: 'radio', name: `engine-${side}`, value: id, checked: id === checked }), label)),
+      );
+    }
   }
 
   async function refreshModels(): Promise<void> {
@@ -279,55 +343,54 @@ export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>)
       models = [];
       const message = errorMessage(error);
       log(`Could not load models: ${message}`, 'error');
-      const retry = el('button', { type: 'button' }, 'Retry');
-      retry.addEventListener('click', () => void refreshModels());
-      modelStatus.replaceChildren(el('span', { class: 'error' }, `Could not load models: ${message} `), retry);
+      modelStatus.replaceChildren(el('span', { class: 'error' }, `Could not load models: ${message}`));
     }
     manifestLoaded = true;
-    renderEngines();
-    loadEngine();
+    renderEngineChoices();
+    loadEngine('w');
+    loadEngine('b');
     render();
-    await refreshCached();
   }
 
-  async function refreshCached(): Promise<void> {
-    const flags = await Promise.all(models.map((model) => isModelCached(absoluteModelUrl(model))));
-    cachedIds = new Set(models.filter((_, i) => flags[i]).map((model) => model.id));
-    renderEngines();
-  }
-
-  function onHostMessage(message: HostMessage): void {
+  function onHostMessage(side: Side, message: HostMessage): void {
+    const runtime = runtimes[side];
     switch (message.type) {
       case 'log':
-        log(message.message);
+        log(`${ui.sides[side]}: ${message.message}`);
         break;
       case 'loading':
-        loadPercent = null;
-        device = null;
-        dispatch({ type: 'engineLoading' });
+        runtime.loadPercent = null;
+        runtime.device = null;
+        dispatch({ type: 'engineLoading', side });
         break;
       case 'loadProgress':
-        loadPercent = message.total > 0 ? Math.min(100, Math.floor((100 * message.loaded) / message.total)) : null;
+        runtime.loadPercent = message.total > 0 ? Math.min(100, Math.floor((100 * message.loaded) / message.total)) : null;
         render();
         break;
       case 'ready':
-        loadPercent = null;
-        device = message.device;
-        log(device === null ? 'Engine ready' : `Engine ready, network on the ${device.toUpperCase()}`);
-        dispatch({ type: 'engineReady' });
+        runtime.loadPercent = null;
+        runtime.device = message.device;
+        log(`${ui.sides[side]} engine ready, network on the ${message.device.toUpperCase()}`);
+        dispatch({ type: 'engineReady', side });
         break;
       case 'error':
-        log(`Engine error: ${message.message}`, 'error');
+        log(`${ui.sides[side]} engine error: ${message.message}`, 'error');
         dispatch(
           message.requestId === undefined
-            ? { type: 'engineError', message: message.message }
-            : { type: 'engineError', message: message.message, requestId: message.requestId },
+            ? { type: 'engineError', side, message: message.message }
+            : { type: 'engineError', side, message: message.message, requestId: message.requestId },
         );
         break;
       case 'result': {
         const { move, nodes, timeMs } = message.report;
-        log(`${state.turn.kind === 'analysis' ? 'Engine prefers' : 'Engine plays'} ${move} (${nodes} nodes, ${timeMs.toFixed(0)} ms)`);
-        dispatch({ type: 'engineMove', requestId: message.requestId, report: message.report });
+        if (settings[side].autoPlay) {
+          log(`${ui.sides[side]} plays ${move} (${nodes} nodes, ${timeMs.toFixed(0)} ms)`);
+          dispatch({ type: 'engineMove', requestId: message.requestId, report: message.report });
+        } else {
+          log(`${ui.sides[side]} ready to play ${move} (${nodes} nodes, ${timeMs.toFixed(0)} ms)`);
+          runtime.pendingMove = { requestId: message.requestId, search: { root: state.position, report: message.report } };
+          render();
+        }
         break;
       }
       case 'progress':
@@ -344,10 +407,9 @@ export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>)
   function newGame(): void {
     board.cancel();
     gameSeed = randomSeed();
-    const human = pickSide(settings);
-    orientation = orientationFor(human, 'w');
-    log(`New game: ${sidesText(human)}, seed ${gameSeed}`);
-    dispatch(ui.start ? { type: 'newGame', human, start: ui.start } : { type: 'newGame', human });
+    const players = playersOf(settings);
+    log(`New game: ${sidesText(players)}, seed ${gameSeed}`);
+    dispatch(ui.start ? { type: 'newGame', players, start: ui.start } : { type: 'newGame', players });
   }
 
   function loadGame(): void {
@@ -361,27 +423,41 @@ export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>)
     board.cancel();
     loadError.textContent = '';
     gameSeed = randomSeed();
-    if (settings.side !== 'analysis') {
-      settings = { ...settings, side: 'analysis' };
+    if (settings.w.kind !== 'human' || settings.b.kind !== 'human') {
+      const prev = settings;
+      settings = { w: { ...settings.w, kind: 'human' }, b: { ...settings.b, kind: 'human' } };
       saveSettings(ui.game, settings);
-      settingsForm.querySelector<HTMLInputElement>('input[name="side"][value="analysis"]')!.checked = true;
-      changeSide();
+      panels.w.setKind('human');
+      panels.b.setKind('human');
+      for (const side of SIDES) if (prev[side].kind === 'engine') teardownEngine(side);
+      changePlayers();
     }
     log(`Loaded ${loaded.labels.length} plies, now at ${loaded.position}`);
     dispatch({ type: 'loadGame', position: loaded.position, labels: loaded.labels });
   }
 
-  function render(): void {
-    board.draw(state, state.turn.kind === 'human' || state.turn.kind === 'analysis', orientation);
-    status.textContent = statusText(state, loadPercent);
-    retryButton.hidden = state.engine.kind !== 'error';
-    nextButton.hidden = state.human !== null;
-    nextButton.disabled = state.turn.kind !== 'paused';
-    const heading = engine ? `${engine.model.name}${device === null ? '' : ` · ${device.toUpperCase()}`}` : 'Engine';
-    info.replaceChildren(el('h3', {}, heading), ...engineInfo(state, ui.sides));
+  // The search currently relevant to the board: the side to move's unplayed result, its still-running search, or its
+  // last decision while that decision still applies to the position on the board
+  function currentBoardSearch(): LastSearch<P> | null {
+    const side = state.position.sideToMove;
+    const pending = state.turn.kind === 'engine' ? pendingMoveFor(side) : null;
+    const live = !pending && state.turn.kind === 'engine' ? currentProgress(state) : null;
+    const lastPly = state.lastSearch && state.position.ply === state.lastSearch.root.ply + 1 ? state.lastSearch : null;
+    return pending?.search ?? live ?? lastPly;
+  }
 
-    // Batch size only matters to MCTS
-    batchSizeInput.disabled = settings.search !== 'mcts';
+  function render(): void {
+    const boardSearch = currentBoardSearch();
+    board.draw(state, state.turn.kind !== 'over', orientation, boardSearch);
+    renderEvalBar(boardSearch ?? state.lastSearch);
+
+    const top = other(orientation);
+    if (rowTop.firstElementChild !== panels[top].card) {
+      rowTop.replaceChildren(panels[top].card, panels[top].movesCard);
+      rowBottom.replaceChildren(panels[orientation].card, panels[orientation].movesCard);
+    }
+
+    for (const side of SIDES) renderPanel(side);
 
     // A chess game started from a FEN may begin with Black to move and a later move number
     const start = ui.rules.rewind(state.position, 0);
@@ -406,52 +482,198 @@ export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>)
     moves.scrollTop = current ? current.offsetTop - moves.clientHeight / 2 : 0;
   }
 
-  function statusText(state: GameState<P>, loadPercent: number | null): string {
-    if (state.turn.kind === 'over') return describeResult(state.turn.result, state.human);
-    if (state.engine.kind === 'error') return `Engine error: ${state.engine.message}`;
-    const loading = loadPercent === null ? 'engine loading…' : `downloading model ${loadPercent}%`;
-    if (state.turn.kind === 'human') return state.engine.kind === 'loading' ? `Your move (${loading})` : 'Your move';
-    if (state.turn.kind === 'analysis') {
-      const toMove = `Analysis, ${ui.sides[state.position.sideToMove]} to move`;
-      if (state.engine.kind === 'loading') return `${toMove} (${loading})`;
-      return currentAnalysis(state) ? toMove : `${toMove}, analysing…`;
-    }
-    if (state.turn.kind === 'paused') {
-      const toMove = `${ui.sides[state.position.sideToMove]} to move, press Next move`;
-      return state.engine.kind === 'loading' ? `${toMove} (${loading})` : toMove;
-    }
-    return state.engine.kind === 'loading' ? `${loading[0]!.toUpperCase()}${loading.slice(1)}` : 'Engine thinking…';
+  // A single eval bar next to the board, like chess.com/lichess: filled from whichever side's engine searched
+  // most recently, so it always reflects the position currently on the board. Flips with the board's orientation.
+  function renderEvalBar(search: LastSearch<P> | null): void {
+    const wdl = search?.report.rootWdl ? sideWdl(search.report.rootWdl, search.root.sideToMove) : NEUTRAL_WDL;
+    const top = other(orientation);
+    const order = top === 'w' ? (['w', 'draw', 'b'] as const) : (['b', 'draw', 'w'] as const);
+    evalBar.replaceChildren(
+      ...order.map((kind) => {
+        const segment = el('span', { class: kind });
+        segment.style.height = `${wdl[kind] * 100}%`;
+        return segment;
+      }),
+    );
+    evalBar.title = search ? `${ui.sides.w} ${percent(wdl.w)} · Draw ${percent(wdl.draw)} · ${ui.sides.b} ${percent(wdl.b)}` : 'No evaluation yet';
   }
 
-  function describeResult(result: GameResult<P>, human: Sides): string {
-    return ui.describe(result, (side) => (human === null || human === 'both' ? `${ui.sides[side]} wins` : side === human ? 'you win' : 'engine wins'));
+  function renderPanel(side: Side): void {
+    const panel = panels[side];
+    const cfg = settings[side];
+    panel.batchSizeInput.disabled = cfg.search !== 'mcts';
+    panel.setLoading(cfg.kind === 'engine' && state.engines[side].kind === 'loading' ? runtimes[side].loadPercent : null);
+    const engineStatus = state.engines[side];
+    panel.setError(cfg.kind === 'engine' && engineStatus.kind === 'error' ? engineStatus.message : null);
+    if (cfg.kind !== 'engine') {
+      panel.topMovesEl.replaceChildren(el('p', { class: 'muted' }, 'No move yet.'));
+      panel.nodesValueEl.textContent = '–';
+      panel.npsValueEl.textContent = '–';
+      return;
+    }
+    const pending = state.turn.kind === 'engine' && state.position.sideToMove === side ? pendingMoveFor(side) : null;
+    const live = !pending && state.turn.kind === 'engine' && state.position.sideToMove === side ? currentProgress(state) : null;
+    const last = pending?.search ?? live ?? lastSearchFor(side);
+    if (!last) {
+      panel.topMovesEl.replaceChildren(el('p', { class: 'muted' }, 'No move yet.'));
+      panel.nodesValueEl.textContent = '–';
+      panel.npsValueEl.textContent = '–';
+      return;
+    }
+    const info = searchInfo(ui.rules, last, TOP_MOVES_SHOWN);
+    panel.topMovesEl.replaceChildren(info.table);
+    panel.nodesValueEl.textContent = info.nodes.toLocaleString();
+    panel.npsValueEl.textContent = info.nps === null ? '–' : Math.round(info.nps).toLocaleString();
   }
 
-  function sidesText(human: Sides): string {
-    if (human === 'both') return 'analysis, you move both sides';
-    return human === null ? 'engine plays both sides' : `you play ${ui.sides[human]}`;
+  // The most recent search behind a ply played by `side`, for comparing e.g. a CPU side against a GPU side
+  function lastSearchFor(side: Side): LastSearch<P> | null {
+    const startSide = ui.rules.rewind(state.position, 0).sideToMove;
+    for (let i = state.searches.length - 1; i >= 0; i--) {
+      const mover = i % 2 === 0 ? startSide : other(startSide);
+      if (mover === side && state.searches[i]) return state.searches[i]!;
+    }
+    return null;
   }
+
+  // A side's finished-but-unplayed search, if it still has one for the request the turn is currently waiting on
+  function pendingMoveFor(side: Side): Runtime<P>['pendingMove'] {
+    const pending = runtimes[side].pendingMove;
+    return pending && pendingRequest(state.turn) === pending.requestId ? pending : null;
+  }
+
+  function createPanel(side: Side, cfg: PlayerSettings): Panel {
+    const engineList = el('div', { class: 'choices' });
+    const timeLimitInput = el('input', {
+      id: `timeLimitSeconds-${side}`,
+      name: `timeLimitSeconds-${side}`,
+      type: 'number',
+      min: String(TIME_LIMIT_MIN),
+      max: String(TIME_LIMIT_MAX),
+      step: '1',
+      value: String(cfg.timeLimitSeconds),
+    });
+    const batchSizeInput = el('input', {
+      id: `batchSize-${side}`,
+      name: `batchSize-${side}`,
+      type: 'number',
+      min: String(BATCH_SIZE_MIN),
+      max: String(BATCH_SIZE_MAX),
+      step: '1',
+      value: String(cfg.batchSize),
+    });
+    const deviceRadios = radios(`device-${side}`, DEVICES, cfg.device);
+    if (!HAS_WEBGPU) deviceRadios[1]!.querySelector('input')!.disabled = true;
+    const searchRadios = radios(`search-${side}`, SEARCH_MODES, cfg.search);
+    const kindRadios = radios(`kind-${side}`, KINDS, cfg.kind);
+    const autoPlayInput = el('input', { id: `autoPlay-${side}`, name: `autoPlay-${side}`, type: 'checkbox', checked: cfg.autoPlay });
+    const topMovesEl = el('div', {});
+    const nodesValueEl = el('span', { class: 'nodes-value' }, '–');
+    const npsValueEl = el('span', { class: 'nps-value' }, '–');
+    const npsStat = el(
+      'div',
+      { class: 'nps-stat', title: 'Node count and search speed of the last move' },
+      nodesValueEl,
+      ' nodes · ',
+      npsValueEl,
+      ' nodes/s',
+    );
+    const loadingEl = el('span', { class: 'muted' }, '');
+
+    const configRow = el(
+      'div',
+      { class: 'config-row' },
+      el('div', { class: 'col' }, el('h4', {}, 'Engine'), el('div', { class: 'choices' }, ...kindRadios), engineList),
+      el(
+        'div',
+        { class: 'col' },
+        el('h4', {}, 'Search'),
+        el('div', { class: 'choices-row' }, el('div', { class: 'choices' }, ...deviceRadios), el('div', { class: 'choices' }, ...searchRadios)),
+        HAS_WEBGPU ? '' : el('p', { class: 'muted' }, 'WebGPU is not available in this browser'),
+        el('div', { class: 'field-row' }, el('label', { class: 'field' }, 'Batch size', batchSizeInput)),
+      ),
+      el(
+        'div',
+        { class: 'col' },
+        el('h4', {}, 'Time Limit'),
+        el('div', { class: 'field-row' }, el('label', { class: 'field' }, 'Seconds', timeLimitInput)),
+      ),
+    );
+
+    const errorEl = el('span', { class: 'error' }, '');
+    const errorRow = el('div', { class: 'row', hidden: true }, errorEl);
+
+    const header = el(
+      'div',
+      { class: 'player-header' },
+      el('h3', {}, ui.sides[side]),
+      loadingEl,
+      el(
+        'div',
+        { class: 'header-right' },
+        npsStat,
+        el(
+          'label',
+          { class: 'autoplay', title: 'Play this side’s move on the board as soon as the engine finds one; uncheck to review it first' },
+          autoPlayInput,
+          'Play Automatically',
+        ),
+      ),
+    );
+    const card = el('div', { class: 'player engine-card' }, header, configRow, errorRow);
+    const movesCard = el(
+      'div',
+      { class: 'player moves-card' },
+      el('div', { class: 'player-header' }, el('h3', {}, 'Top Moves')),
+      topMovesEl,
+    );
+
+    return {
+      card,
+      movesCard,
+      engineList,
+      batchSizeInput,
+      topMovesEl,
+      nodesValueEl,
+      npsValueEl,
+      setKind(kind) {
+        for (const label of kindRadios) {
+          const input = label.querySelector('input')!;
+          input.checked = input.value === kind;
+        }
+      },
+      syncInputs(config) {
+        timeLimitInput.value = String(config.timeLimitSeconds);
+        batchSizeInput.value = String(config.batchSize);
+        autoPlayInput.checked = config.autoPlay;
+      },
+      setLoading(pct) {
+        loadingEl.textContent = pct === null ? '' : `downloading model ${pct}%`;
+      },
+      setError(message) {
+        errorRow.hidden = message === null;
+        errorEl.textContent = message ?? '';
+      },
+    };
+  }
+}
+
+function playersOf(settings: GameSettings): Players {
+  return { w: settings.w.kind, b: settings.b.kind };
+}
+
+function radios<T extends string>(name: string, options: Readonly<Record<T, string>>, checked: T): HTMLLabelElement[] {
+  return Object.entries<string>(options).map(([value, label]) => el('label', {}, el('input', { type: 'radio', name, value, checked: checked === value }), label));
 }
 
 function engineKey(engine: EngineChoice): string {
   return `${engine.model.id}:${engine.device}`;
 }
 
-function formatMegabytes(bytes: number): string {
-  return `${(bytes / 1e6).toFixed(1)} MB`;
-}
-
-function pickSide(settings: GameSettings): Sides {
-  if (settings.side === 'engine') return null;
-  if (settings.side === 'analysis') return 'both';
-  if (settings.side !== 'random') return settings.side;
-  return Math.random() < 0.5 ? 'w' : 'b';
-}
-
-// Analysis keeps the board the way it was turned
-function orientationFor(human: Sides, current: Side): Side {
-  if (human === 'both') return current;
-  return human ?? 'w';
+function sidesText(players: Players): string {
+  if (players.w === 'human' && players.b === 'human') return 'two players';
+  if (players.w === 'engine' && players.b === 'engine') return 'engine plays both sides';
+  return players.w === 'human' ? 'you play the first side' : 'you play the second side';
 }
 
 function randomSeed(): number {

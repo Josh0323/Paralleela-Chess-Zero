@@ -1,37 +1,31 @@
 :root {
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
-  font-size: 15px;
+  font-size: 14px;
 }
 
 body {
   margin: 0 auto;
   max-width: 1500px;
-  padding: 16px;
-}
-
-fieldset {
-  border: 1px solid #8884;
-  border-radius: 6px;
-  margin: 0 0 12px;
+  padding: 12px;
 }
 
 button {
   font: inherit;
-  padding: 4px 12px;
+  padding: 3px 10px;
 }
 
 .choices {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .row {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 
 .muted {
@@ -43,46 +37,143 @@ button {
   color: #d33;
 }
 
-#log {
-  margin-top: 16px;
-  height: 120px;
-  overflow-y: auto;
-  font: 12px ui-monospace, monospace;
-  border-top: 1px solid #8884;
-  padding-top: 4px;
-  white-space: pre-wrap;
-}
-
 .game {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 24px;
+  gap: 16px;
 }
 
 .board {
-  width: min(640px, 92vw, 75vh);
+  width: min(560px, 92vw, 75vh);
   aspect-ratio: 1;
 }
 
-.panel {
-  flex: 1;
-  min-width: 260px;
+.board-column {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .settings {
-  width: 260px;
+  flex: 1 1 860px;
+  min-width: 760px;
 }
 
 .settings label:has(input:disabled) {
   opacity: 0.5;
 }
 
-.status {
-  font-weight: 600;
+.players {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.side-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.player {
+  min-width: 0;
+  border: 1px solid #8884;
+  border-radius: 8px;
+  padding: 14px 18px;
+}
+
+.engine-card {
+  flex: 2 1 480px;
+}
+
+.moves-card {
+  flex: 1 1 260px;
+}
+
+.player-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #8884;
+}
+
+.player-header h3 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.header-right {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.player-header .autoplay {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.nps-stat {
+  cursor: default;
+}
+
+.nps-stat .nodes-value,
+.nps-stat .nps-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.config-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.col {
+  flex: 1 1 120px;
+  padding-right: 16px;
+  border-right: 1px solid #8884;
+}
+
+.col:last-child {
+  border-right: none;
+}
+
+.col h4 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.choices-row {
+  display: flex;
+  gap: 16px;
+}
+
+.field-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.field-row .field {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.85em;
+}
+
+.field-row input {
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .buttons {
@@ -95,7 +186,7 @@ button {
   display: grid;
   grid-template-columns: 2.5em 5em 5em;
   row-gap: 2px;
-  max-height: 320px;
+  max-height: 180px;
   overflow-y: auto;
   font-variant-numeric: tabular-nums;
   position: relative;
@@ -139,41 +230,39 @@ button {
   height: 100%;
 }
 
-.engine-info h3 {
-  margin: 0 0 6px;
-  font-size: 1rem;
-}
-
-.engine-info > * + * {
-  margin-top: 6px;
-}
-
-.wdl-bar {
+.board-row {
   display: flex;
-  height: 10px;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.eval-bar {
+  display: flex;
+  flex-direction: column;
+  width: 18px;
   border: 1px solid #8886;
   border-radius: 3px;
   overflow: hidden;
 }
 
-.wdl-bar .w {
+.eval-bar .w {
   background: #f4f4f4;
 }
 
-.wdl-bar .draw {
+.eval-bar .draw {
   background: #999;
 }
 
-.wdl-bar .b {
+.eval-bar .b {
   background: #222;
 }
 
-.connect4 .wdl-bar .w,
+.connect4 .eval-bar .w,
 .c4-cell.w {
   background: #e23b3b;
 }
 
-.connect4 .wdl-bar .b,
+.connect4 .eval-bar .b,
 .c4-cell.b {
   background: #f5c93c;
 }
@@ -185,7 +274,7 @@ button {
 
 .top-moves th,
 .top-moves td {
-  padding: 2px 12px 2px 0;
+  padding: 1px 8px 1px 0;
   text-align: left;
 }
 
@@ -223,16 +312,6 @@ button {
 
 .moves .move.future {
   opacity: 0.5;
-}
-
-.back {
-  color: inherit;
-  opacity: 0.7;
-  text-decoration: none;
-}
-
-.back:hover {
-  opacity: 1;
 }
 
 .picker {

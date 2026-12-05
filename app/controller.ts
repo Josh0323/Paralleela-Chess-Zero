@@ -31,18 +31,14 @@ type EngineStatus =
   | { readonly kind: 'ready' }
   | { readonly kind: 'error'; readonly message: string };
 
-/** A side the human plays against the engine, 'both' for analysis (the human moves both sides), null for engine vs engine */
-export type Sides = Side | 'both' | null;
+/** Who controls a side: 'human' moves it from the board, 'engine' plays it itself */
+export type PlayerKind = 'human' | 'engine';
+export type Players = Readonly<Record<Side, PlayerKind>>;
 
 // requestId is null while it is the engine's turn but the engine cannot take a request yet
-// 'paused' is an engine-vs-engine turn waiting for a 'step' event before the engine searches
-// 'analysis' lets the human move either side while the engine searches the position without playing; requestId is
-// null until the engine can take a request, and also once the position's analysis has arrived
-type Turn<P extends Position> =
+export type Turn<P extends Position> =
   | { readonly kind: 'human' }
-  | { readonly kind: 'paused' }
   | { readonly kind: 'engine'; readonly requestId: number | null }
-  | { readonly kind: 'analysis'; readonly requestId: number | null }
   | { readonly kind: 'over'; readonly result: GameResult<P> };
 
 export interface LastSearch<P extends Position> {
@@ -63,78 +59,75 @@ export interface GameState<P extends Position> {
   readonly position: P;
   /** How the move list shows each move of position.history() */
   readonly labels: readonly string[];
-  readonly human: Sides;
+  readonly players: Players;
   readonly turn: Turn<P>;
-  readonly engine: EngineStatus;
-  /** The engine's last search and the position it searched from */
+  /** Each side's engine load status; meaningless, and left at its last value, while that side is human-controlled */
+  readonly engines: Readonly<Record<Side, EngineStatus>>;
+  /** The most recently finished search, from whichever side's engine searched last */
   readonly lastSearch: LastSearch<P> | null;
   /** The engine search behind each ply, null for a human move; parallel to labels */
   readonly searches: readonly (LastSearch<P> | null)[];
   /** Take-backs not yet replayed, most recent last; any new move clears them */
   readonly redo: readonly (readonly RedoPly<P>[])[];
-  /** The latest analysis search; it describes the current position only while its root is state.position */
-  readonly analysis: LastSearch<P> | null;
+  /** The side to move's search as it stands while still running; stale once requestId no longer matches the turn's, so read it through currentProgress */
+  readonly progress: { readonly requestId: number; readonly search: LastSearch<P> } | null;
   readonly nextRequestId: number;
 }
 
 export type GameEvent<P extends Position> =
-  | { readonly type: 'engineLoading' }
-  | { readonly type: 'engineReady' }
-  | { readonly type: 'engineError'; readonly message: string; readonly requestId?: number }
-  | { readonly type: 'retry' }
+  | { readonly type: 'engineLoading'; readonly side: Side }
+  | { readonly type: 'engineReady'; readonly side: Side }
+  | { readonly type: 'engineError'; readonly side: Side; readonly message: string; readonly requestId?: number }
+  | { readonly type: 'retry'; readonly side: Side }
   | { readonly type: 'humanMove'; readonly move: string }
-  | { readonly type: 'step' }
   | { readonly type: 'engineMove'; readonly requestId: number; readonly report: EngineReport }
-  /** The analysed position's search is still running; updates the live best move without ending the turn */
+  /** The side to move's search is still running; updates the live best move without ending the turn */
   | { readonly type: 'engineProgress'; readonly requestId: number; readonly report: EngineProgressReport }
   /** Takes back the last move; against the engine, back to the human's previous move so the engine does not replay at once */
   | { readonly type: 'undo' }
   /** Replays the most recent take-back */
   | { readonly type: 'redo' }
-  /** Changes who plays which side and keeps the position, e.g. to take over from the engine mid-game */
-  | { readonly type: 'setHuman'; readonly human: Sides }
-  | { readonly type: 'newGame'; readonly human: Sides; readonly start?: P }
+  /** Changes who controls which side and keeps the position, e.g. to take over from the engine mid-game */
+  | { readonly type: 'setPlayers'; readonly players: Players }
+  | { readonly type: 'newGame'; readonly players: Players; readonly start?: P }
   /** Moves to the position after `ply` moves of the game, counting the take-backs not yet replayed */
   | { readonly type: 'goto'; readonly ply: number }
-  /** Searches the analysed position again, e.g. after the node budget or search mode changed */
-  | { readonly type: 'reanalyse' }
-  /** Replaces the game with a loaded one, keeping who plays which side; labels has one entry per move of position.history() */
+  /** Replaces the game with a loaded one, keeping who controls which side; labels has one entry per move of position.history() */
   | { readonly type: 'loadGame'; readonly position: P; readonly labels: readonly string[] };
 
-export function createGame<P extends Position>(rules: Rules<P>, human: Sides, start: P = rules.initial()): GameState<P> {
+export function createGame<P extends Position>(rules: Rules<P>, players: Players, start: P = rules.initial()): GameState<P> {
   return advance({
     rules,
     position: start,
     labels: [],
-    human,
+    players,
     turn: { kind: 'human' },
-    engine: { kind: 'loading' },
+    engines: { w: { kind: 'loading' }, b: { kind: 'loading' } },
     lastSearch: null,
     searches: [],
     redo: [],
-    analysis: null,
+    progress: null,
     nextRequestId: 1,
   });
 }
 
 export function reduce<P extends Position>(state: GameState<P>, event: GameEvent<P>): GameState<P> {
   switch (event.type) {
-    // A new network gives a new analysis
     case 'engineLoading':
-      return withEngine({ ...state, analysis: null }, { kind: 'loading' });
+      return withEngine(state, event.side, { kind: 'loading' });
 
     case 'engineReady':
-      return withEngine(state, { kind: 'ready' });
+      return withEngine(state, event.side, { kind: 'ready' });
 
     case 'engineError':
       if (event.requestId !== undefined && !awaiting(state, event.requestId)) return state;
-      return withEngine(state, { kind: 'error', message: event.message });
+      return withEngine(state, event.side, { kind: 'error', message: event.message });
 
     case 'retry':
-      return state.engine.kind === 'error' ? withEngine(state, { kind: 'loading' }) : state;
+      return state.engines[event.side].kind === 'error' ? withEngine(state, event.side, { kind: 'loading' }) : state;
 
     case 'humanMove': {
-      if (state.turn.kind !== 'human' && state.turn.kind !== 'analysis') return state;
+      if (state.turn.kind === 'over') return state;
       const legal = state.rules.legalMove(state.position, event.move);
       if (!legal) return state;
       // Playing the game's next move follows the game instead of discarding the rest of it
@@ -148,16 +141,11 @@ export function reduce<P extends Position>(state: GameState<P>, event: GameEvent
       });
     }
 
-    case 'step':
-      if (state.turn.kind !== 'paused') return state;
-      return withEngine({ ...state, turn: { kind: 'engine', requestId: null } }, state.engine);
-
     case 'engineMove': {
       if (!awaiting(state, event.requestId)) return state;
-      if (state.turn.kind === 'analysis') return { ...state, turn: { kind: 'analysis', requestId: null }, analysis: { root: state.position, report: event.report } };
       const legal = state.rules.legalMove(state.position, event.report.move);
       if (!legal) {
-        return withEngine(state, { kind: 'error', message: `Engine played an illegal move: ${event.report.move}` });
+        return withEngine(state, state.position.sideToMove, { kind: 'error', message: `Engine played an illegal move: ${event.report.move}` });
       }
       const search = { root: state.position, report: event.report };
       return advance({
@@ -170,18 +158,20 @@ export function reduce<P extends Position>(state: GameState<P>, event: GameEvent
       });
     }
 
-    // Only while analysing: the request stays in flight, and only its live best-move report changes
     case 'engineProgress':
-      if (!awaiting(state, event.requestId) || state.turn.kind !== 'analysis') return state;
-      return { ...state, analysis: { root: state.position, report: event.report } };
+      if (!awaiting(state, event.requestId)) return state;
+      return { ...state, progress: { requestId: event.requestId, search: { root: state.position, report: event.report } } };
 
     case 'undo': {
       const moves = state.position.history();
       if (moves.length === 0) return state;
       const startSide = state.rules.rewind(state.position, 0).sideToMove;
       const sideAfter = (plies: number): Side => (plies % 2 === 0 ? startSide : other(startSide));
+      // Only skip back past engine replies when exactly one side is human; two humans or two engines just take back one ply
+      const soloHuman: Side | null =
+        state.players.w === 'human' && state.players.b === 'engine' ? 'w' : state.players.b === 'human' && state.players.w === 'engine' ? 'b' : null;
       let keep = moves.length - 1;
-      while (keep > 0 && isSide(state.human) && sideAfter(keep) !== state.human) keep--;
+      while (keep > 0 && soloHuman !== null && sideAfter(keep) !== soloHuman) keep--;
       const searches = state.searches.slice(0, keep);
       const taken = moves.slice(keep).map((move, i) => ({ move, label: state.labels[keep + i]!, search: state.searches[keep + i] ?? null }));
       return advance({
@@ -210,12 +200,12 @@ export function reduce<P extends Position>(state: GameState<P>, event: GameEvent
       });
     }
 
-    case 'setHuman': {
-      if (state.human === event.human) return state;
-      if (state.turn.kind === 'over') return { ...state, human: event.human };
-      // Still the engine's move: keep its search running instead of restarting or pausing it
-      if (state.turn.kind === 'engine' && event.human !== 'both' && event.human !== state.position.sideToMove) return { ...state, human: event.human };
-      return advance({ ...state, human: event.human });
+    case 'setPlayers': {
+      if (state.players.w === event.players.w && state.players.b === event.players.b) return state;
+      if (state.turn.kind === 'over') return { ...state, players: event.players };
+      // Still the engine's move for the side to move: keep its search running instead of restarting it
+      if (state.turn.kind === 'engine' && event.players[state.position.sideToMove] === 'engine') return { ...state, players: event.players };
+      return advance({ ...state, players: event.players });
     }
 
     case 'newGame':
@@ -223,11 +213,10 @@ export function reduce<P extends Position>(state: GameState<P>, event: GameEvent
         ...state,
         position: event.start ?? state.rules.initial(),
         labels: [],
-        human: event.human,
+        players: event.players,
         lastSearch: null,
         searches: [],
         redo: [],
-        analysis: null,
       });
 
     case 'goto': {
@@ -250,10 +239,6 @@ export function reduce<P extends Position>(state: GameState<P>, event: GameEvent
       });
     }
 
-    case 'reanalyse':
-      if (state.turn.kind !== 'analysis') return state;
-      return withEngine({ ...state, turn: { kind: 'analysis', requestId: null }, analysis: null }, state.engine);
-
     case 'loadGame':
       if (event.labels.length !== event.position.history().length) return state;
       return advance({
@@ -263,23 +248,18 @@ export function reduce<P extends Position>(state: GameState<P>, event: GameEvent
         lastSearch: null,
         searches: event.labels.map(() => null),
         redo: [],
-        analysis: null,
       });
   }
 }
 
-/** The search the host should be running, if any */
+/** The search the host should be running for the side to move, if any */
 export function pendingRequest<P extends Position>(turn: Turn<P>): number | null {
-  return turn.kind === 'engine' || turn.kind === 'analysis' ? turn.requestId : null;
+  return turn.kind === 'engine' ? turn.requestId : null;
 }
 
-/** The analysis of the current position, once it has arrived */
-export function currentAnalysis<P extends Position>(state: GameState<P>): LastSearch<P> | null {
-  return state.analysis?.root === state.position ? state.analysis : null;
-}
-
-function isSide(human: Sides): human is Side {
-  return human === 'w' || human === 'b';
+/** The side to move's search as it stands right now, once it has sent at least one progress tick for the current turn */
+export function currentProgress<P extends Position>(state: GameState<P>): LastSearch<P> | null {
+  return state.progress && awaiting(state, state.progress.requestId) ? state.progress.search : null;
 }
 
 export function other(side: Side): Side {
@@ -290,14 +270,19 @@ function awaiting<P extends Position>(state: GameState<P>, requestId: number): b
   return pendingRequest(state.turn) === requestId;
 }
 
-// A ready engine gets a fresh request id, unless the position is already analysed; any other status drops the pending request
-function withEngine<P extends Position>(state: GameState<P>, engine: EngineStatus): GameState<P> {
-  const next = { ...state, engine };
+function startEngineTurn<P extends Position>(state: GameState<P>): GameState<P> {
+  const side = state.position.sideToMove;
+  return withEngine({ ...state, turn: { kind: 'engine', requestId: null } }, side, state.engines[side]);
+}
+
+// Updates one side's engine status; if that side is the one currently searching (or about to), reflects the change in the turn too
+function withEngine<P extends Position>(state: GameState<P>, side: Side, status: EngineStatus): GameState<P> {
+  const next = { ...state, engines: { ...state.engines, [side]: status } };
   const { turn } = state;
-  if (turn.kind !== 'engine' && turn.kind !== 'analysis') return next;
-  if (engine.kind !== 'ready') return { ...next, turn: { kind: turn.kind, requestId: null } };
-  if (turn.requestId !== null || (turn.kind === 'analysis' && currentAnalysis(state))) return next;
-  return { ...next, turn: { kind: turn.kind, requestId: state.nextRequestId }, nextRequestId: state.nextRequestId + 1 };
+  if (turn.kind !== 'engine' || state.position.sideToMove !== side) return next;
+  if (status.kind !== 'ready') return { ...next, turn: { kind: 'engine', requestId: null } };
+  if (turn.requestId !== null) return next;
+  return { ...next, turn: { kind: 'engine', requestId: state.nextRequestId }, nextRequestId: state.nextRequestId + 1 };
 }
 
 function latestSearch<P extends Position>(searches: readonly (LastSearch<P> | null)[]): LastSearch<P> | null {
@@ -308,8 +293,7 @@ function latestSearch<P extends Position>(searches: readonly (LastSearch<P> | nu
 function advance<P extends Position>(state: GameState<P>): GameState<P> {
   const status = state.position.status() as GameResult<P>;
   if (status.kind !== 'ongoing') return { ...state, turn: { kind: 'over', result: status } };
-  if (state.human === null) return { ...state, turn: { kind: 'paused' } };
-  if (state.human === 'both') return withEngine({ ...state, turn: { kind: 'analysis', requestId: null } }, state.engine);
-  if (state.position.sideToMove === state.human) return { ...state, turn: { kind: 'human' } };
-  return withEngine({ ...state, turn: { kind: 'engine', requestId: null } }, state.engine);
+  const side = state.position.sideToMove;
+  if (state.players[side] === 'human') return { ...state, turn: { kind: 'human' } };
+  return startEngineTurn(state);
 }
