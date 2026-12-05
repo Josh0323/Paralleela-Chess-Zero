@@ -1,45 +1,31 @@
-import type { ChessState, Color } from '../src/index.js';
+import type { Side } from '../src/index.js';
 import type { Wdl } from '../src/engine/contract.js';
-import { currentAnalysis, type EngineProgressReport, type EngineReport, type GameState, type LastSearch } from './controller';
+import { currentAnalysis, type EngineProgressReport, type EngineReport, type GameState, type LastSearch, type Position, type Rules } from './controller';
 import { el } from './dom';
 
 const TOP_MOVES_SHOWN = 16;
 
-interface WhiteWdl {
-  readonly white: number;
-  readonly draw: number;
-  readonly black: number;
-}
-
-interface TopMove {
+export interface TopMove {
   readonly move: string;
-  readonly san: string;
+  readonly label: string;
   /** Share of root visits, or null when the search reported no visits */
   readonly share: number | null;
   readonly q: number;
   readonly prior: number;
 }
 
-function wdlForWhite(wdl: Wdl, sideToMove: Color): WhiteWdl {
-  return sideToMove === 'w' ? { white: wdl.w, draw: wdl.d, black: wdl.l } : { white: wdl.l, draw: wdl.d, black: wdl.w };
+function labelOf<P extends Position>(rules: Rules<P>, position: P, move: string): string {
+  return rules.legalMove(position, move)?.label ?? move;
 }
 
-function sanOf(position: ChessState, move: string): string {
-  try {
-    return position.findLegalMove(move)?.san ?? move;
-  } catch {
-    return move;
-  }
-}
-
-function topMoves(root: ChessState, report: EngineReport | EngineProgressReport, count = 3): TopMove[] {
+export function topMoves<P extends Position>(rules: Rules<P>, { root, report }: LastSearch<P>, count = 3): TopMove[] {
   const total = report.children.reduce((sum, child) => sum + child.visits, 0);
   return [...report.children]
     .sort((a, b) => b.visits - a.visits || b.prior - a.prior)
     .slice(0, count)
     .map((child) => ({
       move: child.move,
-      san: sanOf(root, child.move),
+      label: labelOf(rules, root, child.move),
       share: total > 0 ? child.visits / total : null,
       q: child.q,
       prior: child.prior,
@@ -50,41 +36,40 @@ function nodesPerSecond(report: EngineReport | EngineProgressReport): number | n
   return report.timeMs > 0 ? report.nodes / (report.timeMs / 1000) : null;
 }
 
-// In analysis, arrows show the engine's view of the current position
-// Otherwise they describe the engine's last decision, so they show only until the human replies
-export function arrowMoves(state: GameState): { from: string; to: string; best: boolean }[] {
+// The search the board shows: in analysis the engine's view of the current position, otherwise its last decision until the
+// human replies
+export function boardSearch<P extends Position>(state: GameState<P>): LastSearch<P> | null {
   const search = state.human === 'both' ? currentAnalysis(state) : state.lastSearch;
-  if (!search || (state.human !== 'both' && state.position.ply !== search.root.ply + 1)) return [];
-  return topMoves(search.root, search.report)
-    .filter((move) => move.share !== null && move.share > 0)
-    .map((move, i) => ({ from: move.move.slice(0, 2), to: move.move.slice(2, 4), best: i === 0 }));
+  if (!search || (state.human !== 'both' && state.position.ply !== search.root.ply + 1)) return null;
+  return search;
 }
 
-export function engineInfo(state: GameState): HTMLElement[] {
+export function engineInfo<P extends Position>(state: GameState<P>, sides: Readonly<Record<Side, string>>): HTMLElement[] {
   if (state.human === 'both') {
     const analysis = currentAnalysis(state);
     if (!analysis) return [el('p', { class: 'muted' }, state.turn.kind === 'over' ? 'The game is over in this position.' : 'Analysing…')];
-    return searchInfo(analysis, 'Best');
+    return searchInfo(state.rules, analysis, 'Best', sides);
   }
   if (!state.lastSearch) return [el('p', { class: 'muted' }, 'No engine move yet.')];
-  return searchInfo(state.lastSearch, 'Played');
+  return searchInfo(state.rules, state.lastSearch, 'Played', sides);
 }
 
-function searchInfo({ root, report }: LastSearch, label: string): HTMLElement[] {
+function searchInfo<P extends Position>(rules: Rules<P>, search: LastSearch<P>, label: string, sides: Readonly<Record<Side, string>>): HTMLElement[] {
+  const { root, report } = search;
   const nps = nodesPerSecond(report);
-  const rows = topMoves(root, report, TOP_MOVES_SHOWN).map((move) =>
+  const rows = topMoves(rules, search, TOP_MOVES_SHOWN).map((move) =>
     el(
       'tr',
       {},
-      el('td', {}, move.san),
+      el('td', {}, move.label),
       el('td', {}, move.share === null ? '–' : percent(move.share)),
       el('td', {}, signed(move.q)),
       el('td', {}, percent(move.prior)),
     ),
   );
   return [
-    el('div', {}, `${label} `, el('strong', {}, sanOf(root, report.move))),
-    report.rootWdl ? wdlBar(wdlForWhite(report.rootWdl, root.sideToMove)) : el('div', { class: 'muted' }, 'No W/D/L'),
+    el('div', {}, `${label} `, el('strong', {}, labelOf(rules, root, report.move))),
+    report.rootWdl ? wdlBar(report.rootWdl, root.sideToMove, sides) : el('div', { class: 'muted' }, 'No W/D/L'),
     el(
       'div',
       { class: 'muted' },
@@ -99,14 +84,16 @@ function searchInfo({ root, report }: LastSearch, label: string): HTMLElement[] 
   ];
 }
 
-function wdlBar({ white, draw, black }: WhiteWdl): HTMLElement {
+// From the first player's side, whoever is to move
+function wdlBar(wdl: Wdl, sideToMove: Side, sides: Readonly<Record<Side, string>>): HTMLElement {
+  const [first, second] = sideToMove === 'w' ? [wdl.w, wdl.l] : [wdl.l, wdl.w];
   const bar = el('div', { class: 'wdl-bar' });
-  for (const [kind, value] of [['white', white], ['draw', draw], ['black', black]] as const) {
+  for (const [kind, value] of [['w', first], ['draw', wdl.d], ['b', second]] as const) {
     const segment = el('span', { class: kind });
     segment.style.width = `${value * 100}%`;
     bar.append(segment);
   }
-  return el('div', {}, bar, el('div', { class: 'muted' }, `White ${percent(white)} · Draw ${percent(draw)} · Black ${percent(black)}`));
+  return el('div', {}, bar, el('div', { class: 'muted' }, `${sides.w} ${percent(first)} · Draw ${percent(wdl.d)} · ${sides.b} ${percent(second)}`));
 }
 
 function percent(value: number): string {

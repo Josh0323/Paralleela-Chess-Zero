@@ -77,13 +77,13 @@ export function createWorkerHost(onMessage: (message: HostMessage) => void): Eng
       post({ type: 'init', engine });
     },
 
-    search(requestId, start, params, mode) {
+    search(requestId, position, params, mode) {
       if (!worker) {
         emit({ type: 'error', requestId, message: 'Engine is not running' });
         return;
       }
       inFlight.add(requestId);
-      post({ type: 'search', requestId, start, params, mode });
+      post({ type: 'search', requestId, position, params, mode });
     },
 
     stop(requestId) {

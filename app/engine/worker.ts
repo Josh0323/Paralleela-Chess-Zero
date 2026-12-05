@@ -1,9 +1,13 @@
-import { ChessState, puctSearch, type Evaluator, type ModelEntry, type Search, type SearchProgress } from '../../src/index.js';
+import { ChessState, Connect4State, puctSearch, type Search, type SearchOptions, type SearchParams, type SearchProgress, type SearchResult } from '../../src/index.js';
+import type { GameState } from '../../src/engine/game.js';
+import { CHESS_PMCTS } from '../../src/gpu/chess/pmcts.js';
+import { CONNECT4_PMCTS } from '../../src/gpu/connect4/pmcts.js';
+import type { GpuPmctsGame } from '../../src/gpu/pmcts/kernels.js';
 import { createGpuPmctsSearch } from '../../src/gpu/pmcts-search.js';
 import { createCpuPmctsSearch } from '../../src/pmcts/search.js';
-import type { Device, EngineChoice, SearchMode } from '../models';
-import { createEvaluator, type EngineEvaluator } from './evaluator';
-import { errorMessage, type HostMessage, type WorkerRequest } from './host';
+import type { AppModel, Device, EngineChoice, SearchMode } from '../models';
+import { createEvaluator, type EngineEvaluator, type LoadedEvaluator } from './evaluator';
+import { errorMessage, type HostMessage, type PositionRequest, type WorkerRequest } from './host';
 import { loadModelBytes } from './model-cache';
 
 const scope = self as unknown as {
@@ -11,20 +15,33 @@ const scope = self as unknown as {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
 };
 
-// PMCTS runs entirely on the GPU when the custom kernels hold the network on a device it can share; otherwise on the CPU
+// PMCTS runs entirely on the GPU when the network is on a device it can share (chess's custom kernels, or ONNX Runtime's WebGPU
+// backend for Connect 4); otherwise on the CPU
 const cpuPmcts = createCpuPmctsSearch();
-const pmctsSearch: Search<ChessState> = (root, params, evaluator, options) => {
-  const resident = (evaluator as EngineEvaluator).resident;
-  return (resident ? createGpuPmctsSearch(resident) : cpuPmcts)(root, params, evaluator, options);
-};
+function pmctsSearch<S extends GameState>(game: GpuPmctsGame<S>): Search<S> {
+  return (root, params, evaluator, options) => {
+    const resident = (evaluator as EngineEvaluator<S>).resident;
+    return (resident ? createGpuPmctsSearch(game, resident) : cpuPmcts)(root, params, evaluator, options);
+  };
+}
 
-const modelSearches: Record<SearchMode, Search<ChessState>> = {
-  // params.batchSize picks serial PUCT (1, or omitted) vs batched with virtual loss
-  mcts: puctSearch,
-  pmcts: pmctsSearch,
-};
+// params.batchSize picks serial PUCT (1, or omitted) vs batched with virtual loss
+const chessSearches: Record<SearchMode, Search<ChessState>> = { mcts: puctSearch, pmcts: pmctsSearch(CHESS_PMCTS) };
+const connect4Searches: Record<SearchMode, Search<Connect4State>> = { mcts: puctSearch, pmcts: pmctsSearch(CONNECT4_PMCTS) };
 
-let evaluator: Evaluator<ChessState> | null = null;
+function search(position: PositionRequest, params: SearchParams, mode: SearchMode, options: SearchOptions): Promise<SearchResult> {
+  if (!loaded) throw new Error('Engine is not ready');
+  if (position.game !== loaded.game) throw new Error(`The loaded network plays ${loaded.game}, not ${position.game}`);
+  if (position.game === 'chess' && loaded.game === 'chess') {
+    return chessSearches[mode](ChessState.fromSnapshot(position.start), params, loaded.evaluator, options);
+  }
+  if (position.game === 'connect4' && loaded.game === 'connect4') {
+    return connect4Searches[mode](Connect4State.fromMoves(position.moves), params, loaded.evaluator, options);
+  }
+  throw new Error(`Unknown game ${position.game}`);
+}
+
+let loaded: LoadedEvaluator | null = null;
 let current: { requestId: number; flag: { aborted: boolean } } | null = null;
 
 // The network runs one inference at a time (ORT's WebGPU session rejects an overlapping run with "Session already started"),
@@ -58,18 +75,18 @@ async function init(engine: EngineChoice): Promise<void> {
   if (current) current.flag.aborted = true;
   await exclusive(async () => {
     try {
-      await evaluator?.dispose();
-      evaluator = null;
-      const loaded = await loadModel(engine.model, engine.device);
-      evaluator = loaded.evaluator;
-      scope.postMessage({ type: 'ready', device: loaded.device });
+      await loaded?.evaluator.dispose();
+      loaded = null;
+      const next = await loadModel(engine.model, engine.device);
+      loaded = next.loaded;
+      scope.postMessage({ type: 'ready', device: next.device });
     } catch (error) {
       scope.postMessage({ type: 'error', message: errorMessage(error) });
     }
   });
 }
 
-async function loadModel(model: ModelEntry, device: Device): Promise<{ evaluator: Evaluator<ChessState>; device: Device }> {
+async function loadModel(model: AppModel, device: Device): Promise<{ loaded: LoadedEvaluator; device: Device }> {
   let lastPost = 0;
   const { bytes, fromCache } = await loadModelBytes(model, (loaded, total) => {
     const now = performance.now();
@@ -82,30 +99,29 @@ async function loadModel(model: ModelEntry, device: Device): Promise<{ evaluator
   if (device === 'gpu') {
     try {
       const log = (message: string) => scope.postMessage({ type: 'log', message });
-      return { evaluator: await createEvaluator(model, bytes, 'gpu', log), device: 'gpu' };
+      return { loaded: await createEvaluator(model, bytes, 'gpu', log), device: 'gpu' };
     } catch (error) {
       scope.postMessage({ type: 'log', message: `WebGPU failed (${errorMessage(error)}), running on the CPU instead` });
     }
   }
-  return { evaluator: await createEvaluator(model, bytes, 'cpu'), device: 'cpu' };
+  return { loaded: await createEvaluator(model, bytes, 'cpu'), device: 'cpu' };
 }
 
 // Every search gets a reply, even one stopped before it started, because the host restarts a worker that leaves a stop unanswered
 async function runSearch(request: Extract<WorkerRequest, { type: 'search' }>): Promise<void> {
-  const { requestId, start, params, mode } = request;
+  const { requestId, position, params, mode } = request;
   if (current) current.flag.aborted = true;
   const flag = { aborted: false };
   current = { requestId, flag };
   await exclusive(async () => {
     try {
       if (flag.aborted) throw new Error('Search was stopped before it started');
-      if (!evaluator) throw new Error('Engine is not ready');
       const begin = performance.now();
       const onProgress = (progress: SearchProgress) => {
         if (flag.aborted) return;
         scope.postMessage({ type: 'progress', requestId, report: { ...progress, timeMs: performance.now() - begin } });
       };
-      const result = await modelSearches[mode](ChessState.fromSnapshot(start), params, evaluator, { signal: flag, yieldNow, onProgress });
+      const result = await search(position, params, mode, { signal: flag, yieldNow, onProgress });
       scope.postMessage({ type: 'result', requestId, report: { ...result, timeMs: performance.now() - begin } });
     } catch (error) {
       scope.postMessage({ type: 'error', requestId, message: errorMessage(error) });

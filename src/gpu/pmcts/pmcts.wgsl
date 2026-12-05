@@ -1,10 +1,19 @@
 // PMCTS v4 Algorithm 2 on the GPU, kernel by kernel, mirroring src/pmcts/particle.ts in float32 where the CPU uses float64
-// Appended to the chess and lc0 kernels, whose functions expansion and evaluation use; same single-exit style (see
-// chess/rules.wgsl)
+// Appended to a game's kernels (chess/pmcts.wgsl, connect4/pmcts.wgsl), which provide WORKGROUP_SIZE, RECORD, MOVE_LIST,
+// Params, the positions, moves, children, planes, logits and targets bindings, hash32, load_position, make_child,
+// expand_node, policy_index and the encode_planes entry point; same single-exit style (see chess/rules.wgsl)
 // The batch buffer carries the counts between kernels, so the host never reads them back during a search
 
 const KIND_EXPANDED: u32 = 0u;
 const KIND_TERMINAL: u32 = 1u;
+
+// expand_node(node, out_base) writes the node's legal move keys at moves[out_base + 2 …] in legalMoveIds() order; value is
+// the exact value of a terminal node for the side to move
+struct Expansion {
+  legal: u32,
+  terminal: bool,
+  value: f32,
+}
 
 // Set by the host (kernels.ts) from src/pmcts/config.ts and layout.ts
 override PARTICLE_LIMIT: u32;
@@ -341,14 +350,10 @@ fn finish_expansion(@builtin(local_invocation_id) lid: vec3<u32>) {
   var terminal = false;
   var terminal_value = 0.0;
   if (live) {
-    load_position(node * RECORD);
-    let generated = generate(r * MOVE_LIST);
-    let legal = min(generated.count, MAX_MOVES);
-    sort_move_keys(r * MOVE_LIST, legal);
-    let check = is_attacked(find_king(turn), turn ^ BLACK, NO_TRIAL);
-    terminal = legal == 0u || insufficient_material() || threefold(node) || halfmoves >= 100u;
-    terminal_value = select(0.0, -1.0, legal == 0u && check);
-    edges = select(legal, 0u, terminal);
+    let expansion = expand_node(node, r * MOVE_LIST);
+    terminal = expansion.terminal;
+    terminal_value = expansion.value;
+    edges = select(expansion.legal, 0u, terminal);
   }
   wg_edges[r] = edges;
   wg_eval[r] = select(0u, 1u, live && !terminal);
@@ -421,7 +426,7 @@ fn fake_network(@builtin(global_invocation_id) gid: vec3<u32>) {
   fake_wdl[b * 3u + 2u] = l;
 }
 
-// One invocation per evaluation: priors as Lc0Evaluator's softmax over the legal moves, and v_φ = w − l (#append)
+// One invocation per evaluation: priors as the evaluator's softmax over the legal moves, and v_φ = w − l (#append)
 // params.pad holds the policy temperature as float32 bits
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn apply_evaluations(@builtin(global_invocation_id) gid: vec3<u32>) {

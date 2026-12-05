@@ -1,64 +1,83 @@
-import { ChessState, opponent, type Color, type DrawReason, type LegalMove } from '../src/index.js';
+import type { Side } from '../src/index.js';
 import type { SearchProgress, SearchResult } from '../src/engine/contract.js';
 
 export type EngineReport = SearchResult & { readonly timeMs: number };
 /** The root as it stands while a search is still running */
 export type EngineProgressReport = SearchProgress & { readonly timeMs: number };
 
-export type GameResult =
-  | { readonly kind: 'checkmate'; readonly winner: Color }
-  | { readonly kind: 'draw'; readonly reasons: readonly DrawReason[] };
+/** What the controller needs from a game's positions; ChessState and Connect4State have it */
+export interface Position {
+  readonly sideToMove: Side;
+  readonly ply: number;
+  history(): readonly string[];
+  play(move: string): this;
+  status(): { readonly kind: string };
+}
+
+/** A finished position's status: checkmate or a draw in chess, four in a row or a full board in Connect 4 */
+export type GameResult<P extends Position> = ReturnType<P['status']>;
+
+/** The rest of what the controller needs from a game */
+export interface Rules<P extends Position> {
+  initial(): P;
+  /** The position after the first plies moves of position's game */
+  rewind(position: P, plies: number): P;
+  /** A legal move's id and how the move list shows it (SAN in chess), or undefined for an illegal move */
+  legalMove(position: P, move: string): { readonly id: string; readonly label: string } | undefined;
+}
 
 type EngineStatus =
   | { readonly kind: 'loading' }
   | { readonly kind: 'ready' }
   | { readonly kind: 'error'; readonly message: string };
 
-/** A color the human plays against the engine, 'both' for analysis (the human moves both sides), null for engine vs engine */
-export type Sides = Color | 'both' | null;
+/** A side the human plays against the engine, 'both' for analysis (the human moves both sides), null for engine vs engine */
+export type Sides = Side | 'both' | null;
 
 // requestId is null while it is the engine's turn but the engine cannot take a request yet
 // 'paused' is an engine-vs-engine turn waiting for a 'step' event before the engine searches
 // 'analysis' lets the human move either side while the engine searches the position without playing; requestId is
 // null until the engine can take a request, and also once the position's analysis has arrived
-type Turn =
+type Turn<P extends Position> =
   | { readonly kind: 'human' }
   | { readonly kind: 'paused' }
   | { readonly kind: 'engine'; readonly requestId: number | null }
   | { readonly kind: 'analysis'; readonly requestId: number | null }
-  | { readonly kind: 'over'; readonly result: GameResult };
+  | { readonly kind: 'over'; readonly result: GameResult<P> };
 
-export interface LastSearch {
-  readonly root: ChessState;
+export interface LastSearch<P extends Position> {
+  readonly root: P;
   /** A finished search's report, or a live one while it is still running */
   readonly report: EngineReport | EngineProgressReport;
 }
 
 /** One ply taken back, with what is needed to replay it exactly */
-interface RedoPly {
+interface RedoPly<P extends Position> {
   readonly move: string;
-  readonly san: string;
-  readonly search: LastSearch | null;
+  readonly label: string;
+  readonly search: LastSearch<P> | null;
 }
 
-export interface GameState {
-  readonly position: ChessState;
-  readonly sans: readonly string[];
+export interface GameState<P extends Position> {
+  readonly rules: Rules<P>;
+  readonly position: P;
+  /** How the move list shows each move of position.history() */
+  readonly labels: readonly string[];
   readonly human: Sides;
-  readonly turn: Turn;
+  readonly turn: Turn<P>;
   readonly engine: EngineStatus;
   /** The engine's last search and the position it searched from */
-  readonly lastSearch: LastSearch | null;
-  /** The engine search behind each ply, null for a human move; parallel to sans */
-  readonly searches: readonly (LastSearch | null)[];
+  readonly lastSearch: LastSearch<P> | null;
+  /** The engine search behind each ply, null for a human move; parallel to labels */
+  readonly searches: readonly (LastSearch<P> | null)[];
   /** Take-backs not yet replayed, most recent last; any new move clears them */
-  readonly redo: readonly (readonly RedoPly[])[];
+  readonly redo: readonly (readonly RedoPly<P>[])[];
   /** The latest analysis search; it describes the current position only while its root is state.position */
-  readonly analysis: LastSearch | null;
+  readonly analysis: LastSearch<P> | null;
   readonly nextRequestId: number;
 }
 
-export type GameEvent =
+export type GameEvent<P extends Position> =
   | { readonly type: 'engineLoading' }
   | { readonly type: 'engineReady' }
   | { readonly type: 'engineError'; readonly message: string; readonly requestId?: number }
@@ -74,18 +93,19 @@ export type GameEvent =
   | { readonly type: 'redo' }
   /** Changes who plays which side and keeps the position, e.g. to take over from the engine mid-game */
   | { readonly type: 'setHuman'; readonly human: Sides }
-  | { readonly type: 'newGame'; readonly human: Sides; readonly start?: ChessState }
+  | { readonly type: 'newGame'; readonly human: Sides; readonly start?: P }
   /** Moves to the position after `ply` moves of the game, counting the take-backs not yet replayed */
   | { readonly type: 'goto'; readonly ply: number }
   /** Searches the analysed position again, e.g. after the node budget or search mode changed */
   | { readonly type: 'reanalyse' }
-  /** Replaces the game with a loaded one, keeping who plays which side; sans has one entry per move of position.history() */
-  | { readonly type: 'loadGame'; readonly position: ChessState; readonly sans: readonly string[] };
+  /** Replaces the game with a loaded one, keeping who plays which side; labels has one entry per move of position.history() */
+  | { readonly type: 'loadGame'; readonly position: P; readonly labels: readonly string[] };
 
-export function createGame(human: Sides, start: ChessState = ChessState.initial()): GameState {
+export function createGame<P extends Position>(rules: Rules<P>, human: Sides, start: P = rules.initial()): GameState<P> {
   return advance({
+    rules,
     position: start,
-    sans: [],
+    labels: [],
     human,
     turn: { kind: 'human' },
     engine: { kind: 'loading' },
@@ -97,7 +117,7 @@ export function createGame(human: Sides, start: ChessState = ChessState.initial(
   });
 }
 
-export function reduce(state: GameState, event: GameEvent): GameState {
+export function reduce<P extends Position>(state: GameState<P>, event: GameEvent<P>): GameState<P> {
   switch (event.type) {
     // A new network gives a new analysis
     case 'engineLoading':
@@ -115,14 +135,14 @@ export function reduce(state: GameState, event: GameEvent): GameState {
 
     case 'humanMove': {
       if (state.turn.kind !== 'human' && state.turn.kind !== 'analysis') return state;
-      const legal = findLegal(state.position, event.move);
+      const legal = state.rules.legalMove(state.position, event.move);
       if (!legal) return state;
       // Playing the game's next move follows the game instead of discarding the rest of it
-      if (state.redo.at(-1)?.[0]?.move === legal.id) return reduce(state, { type: 'goto', ply: state.sans.length + 1 });
+      if (state.redo.at(-1)?.[0]?.move === legal.id) return reduce(state, { type: 'goto', ply: state.labels.length + 1 });
       return advance({
         ...state,
         position: state.position.play(legal.id),
-        sans: [...state.sans, legal.san],
+        labels: [...state.labels, legal.label],
         searches: [...state.searches, null],
         redo: [],
       });
@@ -135,7 +155,7 @@ export function reduce(state: GameState, event: GameEvent): GameState {
     case 'engineMove': {
       if (!awaiting(state, event.requestId)) return state;
       if (state.turn.kind === 'analysis') return { ...state, turn: { kind: 'analysis', requestId: null }, analysis: { root: state.position, report: event.report } };
-      const legal = findLegal(state.position, event.report.move);
+      const legal = state.rules.legalMove(state.position, event.report.move);
       if (!legal) {
         return withEngine(state, { kind: 'error', message: `Engine played an illegal move: ${event.report.move}` });
       }
@@ -143,7 +163,7 @@ export function reduce(state: GameState, event: GameEvent): GameState {
       return advance({
         ...state,
         position: state.position.play(legal.id),
-        sans: [...state.sans, legal.san],
+        labels: [...state.labels, legal.label],
         lastSearch: search,
         searches: [...state.searches, search],
         redo: [],
@@ -156,18 +176,18 @@ export function reduce(state: GameState, event: GameEvent): GameState {
       return { ...state, analysis: { root: state.position, report: event.report } };
 
     case 'undo': {
-      const { startFen, moves } = state.position.snapshot();
+      const moves = state.position.history();
       if (moves.length === 0) return state;
-      const startSide = ChessState.fromFen(startFen).sideToMove;
-      const sideAfter = (plies: number): Color => (plies % 2 === 0 ? startSide : opponent(startSide));
+      const startSide = state.rules.rewind(state.position, 0).sideToMove;
+      const sideAfter = (plies: number): Side => (plies % 2 === 0 ? startSide : other(startSide));
       let keep = moves.length - 1;
-      while (keep > 0 && isColor(state.human) && sideAfter(keep) !== state.human) keep--;
+      while (keep > 0 && isSide(state.human) && sideAfter(keep) !== state.human) keep--;
       const searches = state.searches.slice(0, keep);
-      const taken = moves.slice(keep).map((move, i) => ({ move, san: state.sans[keep + i]!, search: state.searches[keep + i] ?? null }));
+      const taken = moves.slice(keep).map((move, i) => ({ move, label: state.labels[keep + i]!, search: state.searches[keep + i] ?? null }));
       return advance({
         ...state,
-        position: ChessState.fromSnapshot({ startFen, moves: moves.slice(0, keep) }),
-        sans: state.sans.slice(0, keep),
+        position: state.rules.rewind(state.position, keep),
+        labels: state.labels.slice(0, keep),
         lastSearch: latestSearch(searches),
         searches,
         redo: [...state.redo, taken],
@@ -183,7 +203,7 @@ export function reduce(state: GameState, event: GameEvent): GameState {
       return advance({
         ...state,
         position,
-        sans: [...state.sans, ...taken.map((ply) => ply.san)],
+        labels: [...state.labels, ...taken.map((ply) => ply.label)],
         lastSearch: latestSearch(searches),
         searches,
         redo: state.redo.slice(0, -1),
@@ -201,8 +221,8 @@ export function reduce(state: GameState, event: GameEvent): GameState {
     case 'newGame':
       return advance({
         ...state,
-        position: event.start ?? ChessState.initial(),
-        sans: [],
+        position: event.start ?? state.rules.initial(),
+        labels: [],
         human: event.human,
         lastSearch: null,
         searches: [],
@@ -211,16 +231,18 @@ export function reduce(state: GameState, event: GameEvent): GameState {
       });
 
     case 'goto': {
-      const { startFen, moves } = state.position.snapshot();
-      const played: RedoPly[] = moves.map((move, i) => ({ move, san: state.sans[i]!, search: state.searches[i] ?? null }));
+      const moves = state.position.history();
+      const played: RedoPly<P>[] = moves.map((move, i) => ({ move, label: state.labels[i]!, search: state.searches[i] ?? null }));
       const all = [...played, ...[...state.redo].reverse().flat()];
       if (!Number.isInteger(event.ply) || event.ply < 0 || event.ply > all.length || event.ply === moves.length) return state;
       const kept = all.slice(0, event.ply);
       const searches = kept.map((ply) => ply.search);
+      let position = state.rules.rewind(state.position, Math.min(event.ply, moves.length));
+      for (const ply of kept.slice(moves.length)) position = position.play(ply.move);
       return advance({
         ...state,
-        position: ChessState.fromSnapshot({ startFen, moves: kept.map((ply) => ply.move) }),
-        sans: kept.map((ply) => ply.san),
+        position,
+        labels: kept.map((ply) => ply.label),
         lastSearch: latestSearch(searches),
         searches,
         // One ply per take-back, so the right arrow steps through the rest of the game a move at a time
@@ -233,52 +255,43 @@ export function reduce(state: GameState, event: GameEvent): GameState {
       return withEngine({ ...state, turn: { kind: 'analysis', requestId: null }, analysis: null }, state.engine);
 
     case 'loadGame':
-      if (event.sans.length !== event.position.history().length) return state;
+      if (event.labels.length !== event.position.history().length) return state;
       return advance({
         ...state,
         position: event.position,
-        sans: event.sans,
+        labels: event.labels,
         lastSearch: null,
-        searches: event.sans.map(() => null),
+        searches: event.labels.map(() => null),
         redo: [],
         analysis: null,
       });
   }
 }
 
-export function resultScore(result: GameResult): '1-0' | '0-1' | '1/2-1/2' {
-  if (result.kind === 'draw') return '1/2-1/2';
-  return result.winner === 'w' ? '1-0' : '0-1';
-}
-
-function findLegal(position: ChessState, move: string): LegalMove | undefined {
-  try {
-    return position.findLegalMove(move);
-  } catch {
-    return undefined;
-  }
-}
-
 /** The search the host should be running, if any */
-export function pendingRequest(turn: Turn): number | null {
+export function pendingRequest<P extends Position>(turn: Turn<P>): number | null {
   return turn.kind === 'engine' || turn.kind === 'analysis' ? turn.requestId : null;
 }
 
 /** The analysis of the current position, once it has arrived */
-export function currentAnalysis(state: GameState): LastSearch | null {
+export function currentAnalysis<P extends Position>(state: GameState<P>): LastSearch<P> | null {
   return state.analysis?.root === state.position ? state.analysis : null;
 }
 
-function isColor(human: Sides): human is Color {
+function isSide(human: Sides): human is Side {
   return human === 'w' || human === 'b';
 }
 
-function awaiting(state: GameState, requestId: number): boolean {
+export function other(side: Side): Side {
+  return side === 'w' ? 'b' : 'w';
+}
+
+function awaiting<P extends Position>(state: GameState<P>, requestId: number): boolean {
   return pendingRequest(state.turn) === requestId;
 }
 
 // A ready engine gets a fresh request id, unless the position is already analysed; any other status drops the pending request
-function withEngine(state: GameState, engine: EngineStatus): GameState {
+function withEngine<P extends Position>(state: GameState<P>, engine: EngineStatus): GameState<P> {
   const next = { ...state, engine };
   const { turn } = state;
   if (turn.kind !== 'engine' && turn.kind !== 'analysis') return next;
@@ -287,15 +300,14 @@ function withEngine(state: GameState, engine: EngineStatus): GameState {
   return { ...next, turn: { kind: turn.kind, requestId: state.nextRequestId }, nextRequestId: state.nextRequestId + 1 };
 }
 
-function latestSearch(searches: readonly (LastSearch | null)[]): LastSearch | null {
+function latestSearch<P extends Position>(searches: readonly (LastSearch<P> | null)[]): LastSearch<P> | null {
   for (let i = searches.length - 1; i >= 0; i--) if (searches[i]) return searches[i]!;
   return null;
 }
 
-function advance(state: GameState): GameState {
-  const status = state.position.status();
-  if (status.kind === 'checkmate') return { ...state, turn: { kind: 'over', result: status } };
-  if (status.kind === 'draw') return { ...state, turn: { kind: 'over', result: status } };
+function advance<P extends Position>(state: GameState<P>): GameState<P> {
+  const status = state.position.status() as GameResult<P>;
+  if (status.kind !== 'ongoing') return { ...state, turn: { kind: 'over', result: status } };
   if (state.human === null) return { ...state, turn: { kind: 'paused' } };
   if (state.human === 'both') return withEngine({ ...state, turn: { kind: 'analysis', requestId: null } }, state.engine);
   if (state.position.sideToMove === state.human) return { ...state, turn: { kind: 'human' } };

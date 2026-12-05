@@ -1,60 +1,82 @@
-import { MUZERO_EXPLORATION, hash32, opponent, type ChessState, type Color } from '../src/index.js';
-import type { ModelEntry, SearchParams } from '../src/engine/contract.js';
-import { createBoard, drawArrows, drawBoard, openPromotionPicker, type Key } from './board';
-import { createGame, currentAnalysis, pendingRequest, reduce, resultScore, type GameEvent, type GameResult, type GameState, type Sides } from './controller';
+import { MUZERO_EXPLORATION, hash32, type Side } from '../src/index.js';
+import type { SearchParams } from '../src/engine/contract.js';
+import { createGame, currentAnalysis, other, pendingRequest, reduce, type GameEvent, type GameResult, type GameState, type Position, type Rules, type Sides } from './controller';
 import { el, log } from './dom';
-import { errorMessage, type EngineHost, type HostMessage } from './engine/host';
+import { errorMessage, type EngineHost, type HostMessage, type PositionRequest } from './engine/host';
 import { clearModelCache, isModelCached } from './engine/model-cache';
 import { createWorkerHost } from './engine/worker-host';
-import { DEVICES, SEARCH_MODES, absoluteModelUrl, loadManifest, resolveEngine, type Device, type EngineChoice } from './models';
-import { parseGame } from './pgn';
-import { arrowMoves, engineInfo } from './report';
+import { DEVICES, GAMES, SEARCH_MODES, absoluteModelUrl, loadManifest, resolveEngine, type AppModel, type Device, type EngineChoice, type Game } from './models';
+import { engineInfo } from './report';
 import { DEFAULT_SETTINGS, LIMITS, SIDES, loadSettings, sanitizeSettings, saveSettings, type GameSettings, type NumberSetting } from './settings';
 
 const HAS_WEBGPU = 'gpu' in navigator;
 
+/** What the page needs from a game besides its rules: chess.ts and connect4.ts */
+export interface GameUi<P extends Position> {
+  readonly game: Game;
+  readonly rules: Rules<P>;
+  /** Names of the side that moves first ('w') and second ('b') */
+  readonly sides: Readonly<Record<Side, string>>;
+  /** Where every new game starts, when not the initial position */
+  readonly start?: P;
+  readonly flippable: boolean;
+  request(position: P): PositionRequest;
+  mountBoard(container: HTMLElement, onMove: (move: string) => void): GameBoard<P>;
+  /** The game-over line; wins(side) is 'White wins', 'you win' or 'engine wins' */
+  describe(result: GameResult<P>, wins: (side: Side) => string): string;
+  /** The number of the game's first move */
+  firstMoveNumber(position: P): number;
+  readonly loader: {
+    readonly summary: string;
+    readonly placeholder: string;
+    /** Throws with a readable message when text is not a game */
+    parse(text: string): { readonly position: P; readonly labels: readonly string[] };
+  };
+}
+
+export interface GameBoard<P extends Position> {
+  /** bottom is the side drawn nearest the player, for boards that flip */
+  draw(state: GameState<P>, canMove: boolean, bottom: Side): void;
+  /** Closes anything the board has open, like the promotion picker */
+  cancel(): void;
+}
+
 // One page: the board, the game controls and engine stats, and the settings, which apply without leaving the game
 // Nodes and the search mode apply from the engine's next move; engine and device reload the engine and keep the position
-export function renderGame(root: HTMLElement, start?: ChessState): void {
-  let settings = loadSettings();
+export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>): void {
+  let settings = loadSettings(ui.game);
   if (!HAS_WEBGPU) settings = { ...settings, device: 'cpu' };
-  let models: readonly ModelEntry[] = [];
+  let models: readonly AppModel[] = [];
   let manifestLoaded = false;
   let cachedIds = new Set<string>();
   let engine: EngineChoice | null = null;
-  let state = createGame(pickSide(settings), start);
-  let orientation: Color = orientationFor(state.human, 'w');
+  let state = createGame(ui.rules, pickSide(settings), ui.start);
+  let orientation: Side = orientationFor(state.human, 'w');
   let gameSeed = randomSeed();
-  let cancelPromotion: (() => void) | null = null;
   let loadPercent: number | null = null;
   let device: Device | null = null;
 
-  const boardEl = el('div', { class: 'board' });
-  const boardWrap = el('div', { class: 'board-wrap' }, boardEl);
+  const boardWrap = el('div', { class: 'board-wrap' });
   const status = el('div', { class: 'status' });
   const moves = el('div', { class: 'moves' });
   const retryButton = button('Retry', () => dispatch({ type: 'retry' }));
   const nextButton = button('Next move', () => dispatch({ type: 'step' }));
   nextButton.title = 'Right arrow';
-  const buttons = el(
-    'div',
-    { class: 'buttons' },
-    nextButton,
-    button('New game', newGame),
-    button('Flip board', () => {
-      closePicker();
-      orientation = opponent(orientation);
-      render();
-    }),
-  );
+  const flipButton = button('Flip board', () => {
+    board.cancel();
+    orientation = other(orientation);
+    render();
+  });
+  flipButton.hidden = !ui.flippable;
+  const buttons = el('div', { class: 'buttons' }, nextButton, button('New game', newGame), flipButton);
   const info = el('section', { class: 'engine-info' });
 
-  const gameText = el('textarea', { name: 'game', rows: '6', spellcheck: 'false', placeholder: 'Paste a PGN or a FEN' });
+  const gameText = el('textarea', { name: 'game', rows: '6', spellcheck: 'false', placeholder: ui.loader.placeholder });
   const loadError = el('div', { class: 'error' });
   const loadBox = el(
     'details',
     { class: 'load' },
-    el('summary', {}, 'Load PGN / FEN'),
+    el('summary', {}, ui.loader.summary),
     gameText,
     el('div', { class: 'row' }, button('Load', loadGame), loadError),
     el('p', { class: 'muted' }, 'Opens in Analysis at the final position. Click a move or use ← and → to go to a position.'),
@@ -79,6 +101,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
   const deviceRadios = radios('device', DEVICES, settings.device);
   if (!HAS_WEBGPU) deviceRadios[1]!.querySelector('input')!.disabled = true;
   const searchRadios = radios('search', SEARCH_MODES, settings.search);
+  const sideNames = { ...SIDES, w: ui.sides.w, b: ui.sides.b };
   const settingsForm = el(
     'form',
     { class: 'settings' },
@@ -97,7 +120,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
         el('label', {}, 'Batch size ', batchSizeInput),
       ),
     ),
-    el('fieldset', {}, el('legend', {}, 'Play as'), el('div', { class: 'choices' }, ...radios('side', SIDES, settings.side))),
+    el('fieldset', {}, el('legend', {}, 'Play as'), el('div', { class: 'choices' }, ...radios('side', sideNames, settings.side))),
   );
   settingsForm.addEventListener('submit', (event) => event.preventDefault());
   settingsForm.addEventListener('change', () => {
@@ -106,7 +129,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     nodesInput.value = String(settings.nodes);
     timeLimitInput.value = String(settings.timeLimitSeconds);
     batchSizeInput.value = String(settings.batchSize);
-    saveSettings(settings);
+    saveSettings(ui.game, settings);
     if (settings.engineId !== prev.engineId || settings.device !== prev.device) loadEngine();
     if (settings.side !== prev.side) changeSide();
     if (settings.search !== prev.search) {
@@ -126,9 +149,18 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
   root.replaceChildren(
     el(
       'div',
-      { class: 'game' },
+      { class: `game ${ui.game}` },
       boardWrap,
-      el('aside', { class: 'panel' }, el('div', { class: 'row' }, status, retryButton), buttons, loadBox, info, moves),
+      el(
+        'aside',
+        { class: 'panel' },
+        el('a', { class: 'back', href: location.pathname }, '← Games'),
+        el('div', { class: 'row' }, status, retryButton),
+        buttons,
+        loadBox,
+        info,
+        moves,
+      ),
       settingsForm,
     ),
   );
@@ -142,32 +174,32 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     event.preventDefault();
   });
 
-  const board = createBoard(boardEl, onBoardMove);
+  const board = ui.mountBoard(boardWrap, (move) => dispatch({ type: 'humanMove', move }));
   const host: EngineHost = createWorkerHost(onHostMessage);
   log(`Game started: ${sidesText(state.human)}, seed ${gameSeed}`);
   renderEngines();
   render();
   void refreshModels();
 
-  function dispatch(event: GameEvent): void {
+  function dispatch(event: GameEvent<P>): void {
     const prev = state;
     state = reduce(state, event);
     if (state !== prev) runEffects(prev, state);
     render();
   }
 
-  function runEffects(prev: GameState, next: GameState): void {
+  function runEffects(prev: GameState<P>, next: GameState<P>): void {
     const prevId = pendingRequest(prev.turn);
     const nextId = pendingRequest(next.turn);
     if (prevId !== null && prevId !== nextId) host.stop(prevId);
-    if (nextId !== null && nextId !== prevId) host.search(nextId, next.position.snapshot(), searchParams(next), settings.search);
+    if (nextId !== null && nextId !== prevId) host.search(nextId, ui.request(next.position), searchParams(next), settings.search);
     if (prev.engine.kind === 'error' && next.engine.kind === 'loading') {
       if (engine) host.init(engine);
       else void refreshModels();
     }
   }
 
-  function searchParams(next: GameState): SearchParams {
+  function searchParams(next: GameState<P>): SearchParams {
     return {
       nodes: settings.nodes,
       // 0 means no time limit; exactOptionalPropertyTypes requires omitting the key rather than passing undefined
@@ -185,7 +217,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     if (!manifestLoaded) return;
     const first = models[0];
     if (!first) {
-      dispatch({ type: 'engineError', message: 'No models in models.json; see Quick start in the README' });
+      dispatch({ type: 'engineError', message: `No ${GAMES[ui.game]} models in models.json; see the README` });
       return;
     }
     let next = resolveEngine(settings.engineId, models, settings.device);
@@ -201,7 +233,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
   }
 
   function changeSide(): void {
-    closePicker();
+    board.cancel();
     const human = pickSide(settings);
     orientation = orientationFor(human, orientation);
     log(`Now ${sidesText(human)}`);
@@ -241,8 +273,8 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
   async function refreshModels(): Promise<void> {
     modelStatus.replaceChildren('Loading models.json…');
     try {
-      models = await loadManifest();
-      modelStatus.replaceChildren(models.length === 0 ? 'No models listed in models.json yet.' : '');
+      models = (await loadManifest()).filter((model) => model.game === ui.game);
+      modelStatus.replaceChildren(models.length === 0 ? `No ${GAMES[ui.game]} models listed in models.json yet.` : '');
     } catch (error) {
       models = [];
       const message = errorMessage(error);
@@ -304,91 +336,67 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     }
   }
 
-  function onBoardMove(from: Key, to: Key): void {
-    const candidates = state.position.legalMoves().filter((move) => move.from === from && move.to === to);
-    const [first] = candidates;
-    if (!first) {
-      render();
-      return;
-    }
-    if (candidates.length === 1) {
-      dispatch({ type: 'humanMove', move: first.id });
-      return;
-    }
-    cancelPromotion = openPromotionPicker(boardWrap, first.to, state.position.sideToMove, orientation, (piece) => {
-      cancelPromotion = null;
-      const chosen = candidates.find((move) => move.promotion === piece);
-      if (chosen) dispatch({ type: 'humanMove', move: chosen.id });
-      else render();
-    });
-  }
-
-  function closePicker(): void {
-    cancelPromotion?.();
-  }
-
   function takeBack(): void {
-    closePicker();
+    board.cancel();
     dispatch({ type: 'undo' });
   }
 
   function newGame(): void {
-    closePicker();
+    board.cancel();
     gameSeed = randomSeed();
     const human = pickSide(settings);
     orientation = orientationFor(human, 'w');
     log(`New game: ${sidesText(human)}, seed ${gameSeed}`);
-    dispatch(start ? { type: 'newGame', human, start } : { type: 'newGame', human });
+    dispatch(ui.start ? { type: 'newGame', human, start: ui.start } : { type: 'newGame', human });
   }
 
   function loadGame(): void {
     let loaded;
     try {
-      loaded = parseGame(gameText.value);
+      loaded = ui.loader.parse(gameText.value);
     } catch (error) {
       loadError.textContent = errorMessage(error);
       return;
     }
-    closePicker();
+    board.cancel();
     loadError.textContent = '';
     gameSeed = randomSeed();
     if (settings.side !== 'analysis') {
       settings = { ...settings, side: 'analysis' };
-      saveSettings(settings);
+      saveSettings(ui.game, settings);
       settingsForm.querySelector<HTMLInputElement>('input[name="side"][value="analysis"]')!.checked = true;
       changeSide();
     }
-    log(`Loaded ${loaded.sans.length} plies from ${loaded.position.startFen}, now at ${loaded.position.fen()}`);
-    dispatch({ type: 'loadGame', position: loaded.position, sans: loaded.sans });
+    log(`Loaded ${loaded.labels.length} plies, now at ${loaded.position}`);
+    dispatch({ type: 'loadGame', position: loaded.position, labels: loaded.labels });
   }
 
   function render(): void {
-    drawBoard(board, state.position, state.human === 'both' ? 'both' : (state.human ?? 'w'), state.turn.kind === 'human' || state.turn.kind === 'analysis', orientation);
-    drawArrows(board, arrowMoves(state));
+    board.draw(state, state.turn.kind === 'human' || state.turn.kind === 'analysis', orientation);
     status.textContent = statusText(state, loadPercent);
     retryButton.hidden = state.engine.kind !== 'error';
     nextButton.hidden = state.human !== null;
     nextButton.disabled = state.turn.kind !== 'paused';
     const heading = engine ? `${engine.model.name}${device === null ? '' : ` · ${device.toUpperCase()}`}` : 'Engine';
-    info.replaceChildren(el('h3', {}, heading), ...engineInfo(state));
+    info.replaceChildren(el('h3', {}, heading), ...engineInfo(state, ui.sides));
 
     // Batch size only matters to MCTS
     batchSizeInput.disabled = settings.search !== 'mcts';
 
-    // A game started from a FEN may begin with Black to move and a later move number
-    const [, side, , , , fullmove] = state.position.startFen.split(' ');
-    const offset = side === 'b' ? 1 : 0;
-    const firstNumber = Number(fullmove) || 1;
+    // A chess game started from a FEN may begin with Black to move and a later move number
+    const start = ui.rules.rewind(state.position, 0);
+    const offset = start.sideToMove === 'b' ? 1 : 0;
+    const firstNumber = ui.firstMoveNumber(start);
     // Moves taken back but not replayed stay listed after the current one; clicking a move goes to the position after it
-    const all = [...state.sans, ...[...state.redo].reverse().flat().map((ply) => ply.san)];
+    const all = [...state.labels, ...[...state.redo].reverse().flat().map((ply) => ply.label)];
     const cells: HTMLElement[] = [];
     if (offset && all.length > 0) cells.push(el('span', { class: 'num' }, `${firstNumber}.`), el('span', {}, '…'));
-    all.forEach((san, ply) => {
+    all.forEach((label, ply) => {
       const index = ply + offset;
       if (index % 2 === 0) cells.push(el('span', { class: 'num' }, `${firstNumber + index / 2}.`));
-      const cell = el('button', { type: 'button', class: ply === state.sans.length - 1 ? 'move current' : ply >= state.sans.length ? 'move future' : 'move' }, san);
+      const cell = el('button', { type: 'button', class: ply === state.labels.length - 1 ? 'move current' : ply >= state.labels.length ? 'move future' : 'move' }, label);
       cell.addEventListener('click', () => {
-        closePicker();
+        board.cancel();
         dispatch({ type: 'goto', ply: ply + 1 });
       });
       cells.push(cell);
@@ -396,6 +404,32 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     moves.replaceChildren(...cells);
     const current = moves.querySelector<HTMLElement>('.current');
     moves.scrollTop = current ? current.offsetTop - moves.clientHeight / 2 : 0;
+  }
+
+  function statusText(state: GameState<P>, loadPercent: number | null): string {
+    if (state.turn.kind === 'over') return describeResult(state.turn.result, state.human);
+    if (state.engine.kind === 'error') return `Engine error: ${state.engine.message}`;
+    const loading = loadPercent === null ? 'engine loading…' : `downloading model ${loadPercent}%`;
+    if (state.turn.kind === 'human') return state.engine.kind === 'loading' ? `Your move (${loading})` : 'Your move';
+    if (state.turn.kind === 'analysis') {
+      const toMove = `Analysis, ${ui.sides[state.position.sideToMove]} to move`;
+      if (state.engine.kind === 'loading') return `${toMove} (${loading})`;
+      return currentAnalysis(state) ? toMove : `${toMove}, analysing…`;
+    }
+    if (state.turn.kind === 'paused') {
+      const toMove = `${ui.sides[state.position.sideToMove]} to move, press Next move`;
+      return state.engine.kind === 'loading' ? `${toMove} (${loading})` : toMove;
+    }
+    return state.engine.kind === 'loading' ? `${loading[0]!.toUpperCase()}${loading.slice(1)}` : 'Engine thinking…';
+  }
+
+  function describeResult(result: GameResult<P>, human: Sides): string {
+    return ui.describe(result, (side) => (human === null || human === 'both' ? `${ui.sides[side]} wins` : side === human ? 'you win' : 'engine wins'));
+  }
+
+  function sidesText(human: Sides): string {
+    if (human === 'both') return 'analysis, you move both sides';
+    return human === null ? 'engine plays both sides' : `you play ${ui.sides[human]}`;
   }
 }
 
@@ -407,34 +441,6 @@ function formatMegabytes(bytes: number): string {
   return `${(bytes / 1e6).toFixed(1)} MB`;
 }
 
-function statusText(state: GameState, loadPercent: number | null): string {
-  if (state.turn.kind === 'over') return describeResult(state.turn.result, state.human);
-  if (state.engine.kind === 'error') return `Engine error: ${state.engine.message}`;
-  const loading = loadPercent === null ? 'engine loading…' : `downloading model ${loadPercent}%`;
-  if (state.turn.kind === 'human') return state.engine.kind === 'loading' ? `Your move (${loading})` : 'Your move';
-  if (state.turn.kind === 'analysis') {
-    const toMove = `Analysis, ${colorName(state.position.sideToMove)} to move`;
-    if (state.engine.kind === 'loading') return `${toMove} (${loading})`;
-    return currentAnalysis(state) ? toMove : `${toMove}, analysing…`;
-  }
-  if (state.turn.kind === 'paused') {
-    const toMove = `${colorName(state.position.sideToMove)} to move, press Next move`;
-    return state.engine.kind === 'loading' ? `${toMove} (${loading})` : toMove;
-  }
-  return state.engine.kind === 'loading' ? `${loading[0]!.toUpperCase()}${loading.slice(1)}` : 'Engine thinking…';
-}
-
-function describeResult(result: GameResult, human: Sides): string {
-  const score = resultScore(result);
-  switch (result.kind) {
-    case 'checkmate':
-      if (human === null || human === 'both') return `Checkmate, ${colorName(result.winner)} wins (${score})`;
-      return `Checkmate, ${result.winner === human ? 'you win' : 'engine wins'} (${score})`;
-    case 'draw':
-      return `Draw: ${result.reasons.join(', ')} (${score})`;
-  }
-}
-
 function pickSide(settings: GameSettings): Sides {
   if (settings.side === 'engine') return null;
   if (settings.side === 'analysis') return 'both';
@@ -442,23 +448,14 @@ function pickSide(settings: GameSettings): Sides {
   return Math.random() < 0.5 ? 'w' : 'b';
 }
 
-function sidesText(human: Sides): string {
-  if (human === 'both') return 'analysis, you move both sides';
-  return human === null ? 'engine plays both sides' : `you play ${colorName(human)}`;
-}
-
 // Analysis keeps the board the way it was turned
-function orientationFor(human: Sides, current: Color): Color {
+function orientationFor(human: Sides, current: Side): Side {
   if (human === 'both') return current;
   return human ?? 'w';
 }
 
 function randomSeed(): number {
   return crypto.getRandomValues(new Uint32Array(1))[0]!;
-}
-
-function colorName(color: Color): string {
-  return color === 'w' ? 'White' : 'Black';
 }
 
 function button(label: string, onClick: () => void): HTMLButtonElement {
