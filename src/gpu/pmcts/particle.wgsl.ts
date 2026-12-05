@@ -1,5 +1,5 @@
 // Particle selection (Ethan's Phase B kernel): one invocation per particle walks from the root on its own, using only integer
-// comparisons, so it matches src/pmcts/select-cpu.ts exactly
+// comparisons, so it draws the same paths as ParticleMcts (src/pmcts/particle.ts)
 
 export const PARTICLE_WORKGROUP_SIZE = 64;
 export const PARTICLE_PARAMS_BYTES = 32;

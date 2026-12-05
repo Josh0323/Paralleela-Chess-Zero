@@ -78,7 +78,7 @@ async function main(): Promise<boolean> {
 
       let start = performance.now();
       const cpu = await ParticleMcts.create(root(), evaluator, options);
-      await cpu.run();
+      for (let i = 0; i < ITERATIONS; i++) await cpu.runIteration();
       const cpuMs = performance.now() - start;
 
       start = performance.now();

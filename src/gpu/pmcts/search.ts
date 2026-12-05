@@ -11,7 +11,6 @@ import { LC0_INPUT_SIZE } from '../../engine/lc0/encoding.js';
 import { LC0_POLICY_SIZE } from '../../engine/lc0/policy.js';
 import { hash32 } from '../../engine/rng.js';
 import { DEFAULT_MAX_DEPTH, KIND_EXPANDED, MAX_EDGES_PER_NODE, PMCTS_ETA } from '../../pmcts/config.js';
-import { PmctsError } from '../../pmcts/errors.js';
 import type { PmctsNodeView, PmctsRootOutput } from '../../pmcts/particle.js';
 import { nodePolicy } from '../../pmcts/policy.js';
 import { assertCounterRange } from '../../pmcts/thresholds.js';
@@ -94,14 +93,14 @@ export class GpuPmcts {
     };
     const { particles, iterations, maxDepth, seed } = resolved;
     if (!Number.isSafeInteger(particles) || particles < 1 || particles > PMCTS_PARTICLE_LIMIT) {
-      throw new PmctsError('invalid-options', `particles must be 1 to ${PMCTS_PARTICLE_LIMIT}, received ${String(particles)}`);
+      throw new Error(`particles must be 1 to ${PMCTS_PARTICLE_LIMIT}, received ${String(particles)}`);
     }
     for (const [name, value] of [['iterations', iterations], ['maxDepth', maxDepth]] as const) {
-      if (!Number.isSafeInteger(value) || value < 1) throw new PmctsError('invalid-options', `${name} must be a safe integer ≥ 1, received ${String(value)}`);
+      if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a safe integer ≥ 1, received ${String(value)}`);
     }
-    if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffff_ffff) throw new PmctsError('invalid-options', `seed must be a u32, received ${String(seed)}`);
+    if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffff_ffff) throw new Error(`seed must be a u32, received ${String(seed)}`);
     assertCounterRange(iterations - 1, particles, maxDepth);
-    if (root.status().kind !== 'ongoing') throw new PmctsError('terminal-root', `Cannot search a finished game (${root.fen()})`);
+    if (root.status().kind !== 'ongoing') throw new Error(`Cannot search a finished game (${root.fen()})`);
 
     const rules = kernels.rules;
     const nodeCapacity = particles * iterations + 1;
@@ -168,7 +167,7 @@ export class GpuPmcts {
 
   async runIteration(): Promise<void> {
     if (this.#iteration >= this.iterationBudget) {
-      throw new PmctsError('budget-exhausted', `All ${this.iterationBudget} iterations of the tree's capacity have run`);
+      throw new Error(`All ${this.iterationBudget} iterations of the tree's capacity have run`);
     }
     const k = this.#kernels;
     const b = this.#buffers;
@@ -205,7 +204,7 @@ export class GpuPmcts {
     if (header[BATCH.errors] !== 0) {
       const errors = header[BATCH.errors]!;
       const names = Object.entries(BATCH_ERROR).filter(([, bit]) => (errors & bit) !== 0).map(([name]) => name);
-      throw new PmctsError('invariant-violation', `The GPU search stopped with errors: ${names.join(', ')}`);
+      throw new Error(`The GPU search stopped with errors: ${names.join(', ')}`);
     }
     const nodeCount = header[BATCH.nodeCount]!;
     const edgeCount = header[BATCH.edgeCount]!;

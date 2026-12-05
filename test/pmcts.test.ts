@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ChessState, type Evaluator } from '../src/index.js';
-import { ParticleMcts } from '../src/pmcts/index.js';
+import { ParticleMcts } from '../src/pmcts/particle.js';
 import { FOOLS_MATE, MATE_IN_ONE_FEN, START, hashEvaluator, playAll } from './helpers.js';
 
 async function run(root: ChessState, evaluator: Evaluator, seed: number, iterations: number) {

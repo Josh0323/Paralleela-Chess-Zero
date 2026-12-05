@@ -1,7 +1,7 @@
 // The PMCTS tree when it lives only on the GPU
-// Node headers, child slots and thresholds use FlatTree's layout (src/pmcts/tree.ts), so the particle kernel reads it unchanged
 
-export { NODE_WORDS } from '../../pmcts/tree.js';
+/** u32 words per node header: edgeStart, edgeCount, kind, reserved */
+export const NODE_WORDS = 4;
 
 /** Per node, float32: v_φ(s) or the exact terminal value, the running mean v (Eq. 9), and M (Eq. 9) */
 export const STAT_WORDS = 4;
