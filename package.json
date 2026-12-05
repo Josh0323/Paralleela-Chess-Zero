@@ -2,7 +2,7 @@
   "name": "paralleela-chess-zero",
   "version": "0.0.0",
   "private": true,
-  "description": "CPU PUCT baseline and chess-state adapter for Paralleela Chess Zero (CIS 565 final project)",
+  "description": "Browser chess engine: lc0-guided PUCT and PMCTS search on WebGPU (CIS 565 final project)",
   "type": "module",
   "engines": {
     "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
