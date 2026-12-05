@@ -1,7 +1,6 @@
-import { compareMoveIds, type MoveId } from '../chess/move.js';
-import type { ChessState } from '../chess/state.js';
 import type { Evaluator, Search, Wdl } from '../engine/contract.js';
 import { readEvaluations, terminalValue, type LeafEvaluation } from '../engine/evaluation.js';
+import { compareMoves, type GameState } from '../engine/game.js';
 import { treeSearch, type RootSummary, type SearchTree } from '../engine/search.js';
 import { assertExploration, explorationCoefficient, type ExplorationSchedule } from './exploration.js';
 
@@ -15,7 +14,7 @@ interface PuctOptions {
 
 // visits and totalValue count completed backups, from the perspective of the player choosing the edge
 interface Edge {
-  readonly move: MoveId;
+  readonly move: string;
   readonly prior: number;
   visits: number;
   totalValue: number;
@@ -25,7 +24,7 @@ interface Edge {
 // A node exists once it is expanded or known to be terminal; transpositions stay separate nodes
 interface Expanded {
   readonly kind: 'expanded';
-  readonly state: ChessState;
+  readonly state: GameState;
   readonly wdl: Wdl;
   /** In legalMoveIds() order */
   readonly edges: readonly Edge[];
@@ -33,7 +32,7 @@ interface Expanded {
 
 interface Terminal {
   readonly kind: 'terminal';
-  readonly state: ChessState;
+  readonly state: GameState;
   readonly value: number;
 }
 
@@ -64,7 +63,7 @@ class PuctTree implements SearchTree {
     this.#options = options;
   }
 
-  static async create(root: ChessState, evaluator: Evaluator, options: PuctOptions): Promise<PuctTree> {
+  static async create(root: GameState, evaluator: Evaluator, options: PuctOptions): Promise<PuctTree> {
     assertExploration(options.exploration);
     if (!(Math.abs(options.unvisitedValue) <= 1)) throw new Error(`unvisitedValue must lie in [-1, 1], received ${options.unvisitedValue}`);
     const [evaluation] = await readEvaluations([root], evaluator);
@@ -84,7 +83,7 @@ class PuctTree implements SearchTree {
   async step(): Promise<void> {
     const size = Math.min(this.#options.batchSize, this.#options.nodes - this.#simulations);
     const virtual = new Map<Edge, number>();
-    const pending: { walk: Walk; state: ChessState }[] = [];
+    const pending: { walk: Walk; state: GameState }[] = [];
     let terminals = 0;
     while (pending.length + terminals < size) {
       const walk = this.#walk(virtual);
@@ -135,7 +134,7 @@ class PuctTree implements SearchTree {
   }
 
   // score = Q + C(n) · P · √n / (1 + N), with n = Σ N; each pending walk through an edge counts as a visit worth −1
-  // Ties go to the larger prior, then the smaller MoveId
+  // Ties go to the larger prior, then the smaller move
   #select(node: Expanded, virtual: ReadonlyMap<Edge, number>): Edge {
     let parentVisits = 0;
     for (const edge of node.edges) parentVisits += edge.visits + (virtual.get(edge) ?? 0);
@@ -148,7 +147,7 @@ class PuctTree implements SearchTree {
       const visits = edge.visits + losses;
       const q = visits === 0 ? this.#options.unvisitedValue : (edge.totalValue - losses) / visits;
       const score = q + coefficient * ((edge.prior * sqrtParent) / (1 + visits));
-      const better = score !== bestScore ? score > bestScore : edge.prior !== best.prior ? edge.prior > best.prior : compareMoveIds(edge.move, best.move) < 0;
+      const better = score !== bestScore ? score > bestScore : edge.prior !== best.prior ? edge.prior > best.prior : compareMoves(edge.move, best.move) < 0;
       if (better) {
         best = edge;
         bestScore = score;
@@ -158,7 +157,7 @@ class PuctTree implements SearchTree {
   }
 
   // value is for the leaf's side to move, so the edge just above the leaf gets −value; a draw adds +0, never −0
-  #backup(walk: Walk, leaf: ChessState, value: number): void {
+  #backup(walk: Walk, leaf: GameState, value: number): void {
     walk.edges.forEach((edge, t) => {
       edge.visits += 1;
       edge.totalValue += value === 0 ? 0 : walk.nodes[t]!.state.sideToMove === leaf.sideToMove ? value : -value;
@@ -167,7 +166,7 @@ class PuctTree implements SearchTree {
   }
 }
 
-function expand(state: ChessState, evaluation: LeafEvaluation): Expanded {
+function expand(state: GameState, evaluation: LeafEvaluation): Expanded {
   const edges = state.legalMoveIds().map((move, i): Edge => ({ move, prior: evaluation.priors[i]!, visits: 0, totalValue: 0, child: null }));
   return { kind: 'expanded', state, wdl: evaluation.wdl, edges };
 }

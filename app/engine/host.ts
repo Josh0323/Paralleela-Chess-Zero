@@ -14,15 +14,18 @@ export type HostMessage =
   | { readonly type: 'progress'; readonly requestId: number; readonly report: EngineProgressReport }
   | { readonly type: 'log'; readonly message: string };
 
+/** What the worker rebuilds the position to search from */
+export type PositionRequest = { readonly game: 'chess'; readonly start: ChessStateSnapshot } | { readonly game: 'connect4'; readonly moves: string };
+
 export type WorkerRequest =
   | { readonly type: 'init'; readonly engine: EngineChoice }
   /** mode picks the model's search per move, so it can change mid-game without reloading the network */
-  | { readonly type: 'search'; readonly requestId: number; readonly start: ChessStateSnapshot; readonly params: SearchParams; readonly mode: SearchMode }
+  | { readonly type: 'search'; readonly requestId: number; readonly position: PositionRequest; readonly params: SearchParams; readonly mode: SearchMode }
   | { readonly type: 'stop'; readonly requestId: number };
 
 export interface EngineHost {
   init(engine: EngineChoice): void;
-  search(requestId: number, start: ChessStateSnapshot, params: SearchParams, mode: SearchMode): void;
+  search(requestId: number, position: PositionRequest, params: SearchParams, mode: SearchMode): void;
   stop(requestId: number): void;
 }
 

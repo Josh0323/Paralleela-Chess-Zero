@@ -1,61 +1,50 @@
 // PMCTS v4 Algorithm 2 on the GPU, kernel by kernel, mirroring src/pmcts/particle.ts in float32 where the CPU uses float64
-// Appended to the chess and lc0 kernels, whose functions expansion and evaluation use; same single-exit style (see rules.wgsl.ts)
+// Appended to a game's kernels (chess/pmcts.wgsl, connect4/pmcts.wgsl), which provide WORKGROUP_SIZE, RECORD, MOVE_LIST,
+// Params, the positions, moves, children, planes, logits and targets bindings, hash32, load_position, make_child,
+// expand_node, policy_index and the encode_planes entry point; same single-exit style (see chess/rules.wgsl)
 // The batch buffer carries the counts between kernels, so the host never reads them back during a search
 
-import { PMCTS_C_SCALE, PMCTS_C_VISIT, RESCALE_EPSILON, THRESHOLD_RESOLUTION } from '../../pmcts/config.js';
-import { LC0_INPUT_SIZE } from '../../engine/lc0/encoding.js';
-import { LC0_POLICY_SIZE } from '../../engine/lc0/policy.js';
-import { LC0_WGSL } from '../chess/lc0.wgsl.js';
-import { MAX_MOVES, MOVE_LIST_WORDS, NONE, POSITION_WORDS } from '../chess/layout.js';
-import { RULES_WORKGROUP_SIZE } from '../chess/rules.wgsl.js';
-import { BATCH, EDGE_DATA, EDGE_WORDS, LOG_ZERO, NODE_WORDS, PARTICLE_WORDS, STAT, STAT_WORDS } from './layout.js';
-
-export const PMCTS_BINDINGS = Object.freeze({
-  treeNodes: 12,
-  treeChild: 13,
-  treeThresh: 14,
-  stats: 15,
-  edgeData: 16,
-  nodeList: 17,
-  batch: 18,
-  selPaths: 19,
-  selEnds: 20,
-  wdl: 21,
-  fakeLogits: 22,
-  fakeWdl: 23,
-});
-
-/** Kernels that run as one workgroup, one invocation per particle */
-export const PMCTS_PARTICLE_LIMIT = 256;
-
-export const PMCTS_WGSL =
-  LC0_WGSL +
-  /* wgsl */ `
-const NODE_WORDS: u32 = ${NODE_WORDS}u;
-const STAT_WORDS: u32 = ${STAT_WORDS}u;
-const EDGE_WORDS: u32 = ${EDGE_WORDS}u;
-const PARTICLE_WORDS: u32 = ${PARTICLE_WORDS}u;
-const NO_CHILD: u32 = ${NONE}u;
-const R: u32 = ${THRESHOLD_RESOLUTION}u;
-const LOG_ZERO: f32 = ${LOG_ZERO};
-const C_VISIT: f32 = ${PMCTS_C_VISIT};
-const C_SCALE: f32 = ${PMCTS_C_SCALE};
-const RESCALE_EPSILON: f32 = ${RESCALE_EPSILON};
-const INPUT_SIZE: u32 = ${LC0_INPUT_SIZE}u;
-const POLICY_SIZE: u32 = ${LC0_POLICY_SIZE}u;
 const KIND_EXPANDED: u32 = 0u;
 const KIND_TERMINAL: u32 = 1u;
-const LIMIT: u32 = ${PMCTS_PARTICLE_LIMIT}u;
 
-const B_NODES: u32 = ${BATCH.nodeCount}u;
-const B_EDGES: u32 = ${BATCH.edgeCount}u;
-const B_NEW: u32 = ${BATCH.newCount}u;
-const B_ERRORS: u32 = ${BATCH.errors}u;
-const B_NODE_CAPACITY: u32 = ${BATCH.nodeCapacity}u;
-const B_EDGE_CAPACITY: u32 = ${BATCH.edgeCapacity}u;
-const B_DEPTH: u32 = ${BATCH.maxDepth}u;
-const B_FIRST_NEW: u32 = ${BATCH.firstNew}u;
-const B_EXPAND: u32 = ${BATCH.expand}u;
+// expand_node(node, out_base) writes the node's legal move keys at moves[out_base + 2 …] in legalMoveIds() order; value is
+// the exact value of a terminal node for the side to move
+struct Expansion {
+  legal: u32,
+  terminal: bool,
+  value: f32,
+}
+
+// Set by the host (kernels.ts) from src/pmcts/config.ts and layout.ts
+override PARTICLE_LIMIT: u32;
+override NODE_WORDS: u32;
+override STAT_WORDS: u32;
+override EDGE_WORDS: u32;
+override PARTICLE_WORDS: u32;
+override NO_CHILD: u32;
+override R: u32;
+override LOG_ZERO: f32;
+override C_VISIT: f32;
+override C_SCALE: f32;
+override RESCALE_EPSILON: f32;
+override INPUT_SIZE: u32;
+override POLICY_SIZE: u32;
+override EDGE_KEY: u32;
+override EDGE_PRIOR: u32;
+override EDGE_LOG_TARGET: u32;
+override EDGE_LOG_QUANTIZED: u32;
+override STAT_RAW: u32;
+override STAT_V: u32;
+override STAT_M: u32;
+override B_NODES: u32;
+override B_EDGES: u32;
+override B_NEW: u32;
+override B_ERRORS: u32;
+override B_NODE_CAPACITY: u32;
+override B_EDGE_CAPACITY: u32;
+override B_DEPTH: u32;
+override B_FIRST_NEW: u32;
+override B_EXPAND: u32;
 
 @group(0) @binding(12) var<storage, read_write> tree_nodes: array<u32>;
 @group(0) @binding(13) var<storage, read_write> tree_child: array<u32>;
@@ -71,27 +60,27 @@ const B_EXPAND: u32 = ${BATCH.expand}u;
 @group(0) @binding(23) var<storage, read_write> fake_wdl: array<f32>;
 
 fn edge_prior(slot: u32) -> f32 {
-  return bitcast<f32>(edge_data[slot * EDGE_WORDS + ${EDGE_DATA.prior}u]);
+  return bitcast<f32>(edge_data[slot * EDGE_WORDS + EDGE_PRIOR]);
 }
 
 fn edge_log_target(slot: u32) -> f32 {
-  return bitcast<f32>(edge_data[slot * EDGE_WORDS + ${EDGE_DATA.logTarget}u]);
+  return bitcast<f32>(edge_data[slot * EDGE_WORDS + EDGE_LOG_TARGET]);
 }
 
 fn edge_log_quantized(slot: u32) -> f32 {
-  return bitcast<f32>(edge_data[slot * EDGE_WORDS + ${EDGE_DATA.logQuantized}u]);
+  return bitcast<f32>(edge_data[slot * EDGE_WORDS + EDGE_LOG_QUANTIZED]);
 }
 
 fn node_raw(node: u32) -> f32 {
-  return stats[node * STAT_WORDS + ${STAT.rawValue}u];
+  return stats[node * STAT_WORDS + STAT_RAW];
 }
 
 fn node_v(node: u32) -> f32 {
-  return stats[node * STAT_WORDS + ${STAT.v}u];
+  return stats[node * STAT_WORDS + STAT_V];
 }
 
 fn node_m(node: u32) -> f32 {
-  return stats[node * STAT_WORDS + ${STAT.M}u];
+  return stats[node * STAT_WORDS + STAT_M];
 }
 
 // q(s, a) = −v(child): a child is always one ply on, so the other side is to move there (B1)
@@ -222,21 +211,21 @@ fn refresh_node(node: u32, eta: f32) {
     }
     let mass = t - previous;
     tree_thresh[slot] = t;
-    edge_data[slot * EDGE_WORDS + ${EDGE_DATA.logTarget}u] = bitcast<u32>(log_t);
-    edge_data[slot * EDGE_WORDS + ${EDGE_DATA.logQuantized}u] = bitcast<u32>(select(LOG_ZERO, log(f32(mass) / f32(R)), mass != 0u));
+    edge_data[slot * EDGE_WORDS + EDGE_LOG_TARGET] = bitcast<u32>(log_t);
+    edge_data[slot * EDGE_WORDS + EDGE_LOG_QUANTIZED] = bitcast<u32>(select(LOG_ZERO, log(f32(mass) / f32(R)), mass != 0u));
     previous = t;
   }
 }
 
 // One invocation per listed node; params.pad holds η as float32 bits
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn refresh_policies(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= params.count) { return; }
   refresh_node(node_list[gid.x], bitcast<f32>(params.pad));
 }
 
 // One invocation per node of the capacity: refreshes and clears the nodes that backup or expansion flagged
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn refresh_flagged(@builtin(global_invocation_id) gid: vec3<u32>) {
   let node = gid.x;
   if (node >= batch[B_NODES]) { return; }
@@ -251,13 +240,13 @@ fn particle_base(n: u32) -> u32 {
   return B_EXPAND + 2u * params.count + n * PARTICLE_WORDS;
 }
 
-var<workgroup> wg_slot: array<u32, ${PMCTS_PARTICLE_LIMIT}>;
-var<workgroup> wg_flag: array<u32, ${PMCTS_PARTICLE_LIMIT}>;
-var<workgroup> wg_value: array<f32, ${PMCTS_PARTICLE_LIMIT}>;
+var<workgroup> wg_slot: array<u32, PARTICLE_LIMIT>;
+var<workgroup> wg_flag: array<u32, PARTICLE_LIMIT>;
+var<workgroup> wg_value: array<f32, PARTICLE_LIMIT>;
 
 // Steps 4–6 and 8's bookkeeping (#readSelection, leafSlots): each particle's final slot and Eq. 7 log-weight, then the
 // distinct leaf slots in ascending order, which become the new nodes firstNew, firstNew + 1, … in that order
-@compute @workgroup_size(${PMCTS_PARTICLE_LIMIT})
+@compute @workgroup_size(PARTICLE_LIMIT)
 fn prepare_batch(@builtin(local_invocation_id) lid: vec3<u32>) {
   let n = lid.x;
   let live = n < params.count;
@@ -323,18 +312,18 @@ fn prepare_batch(@builtin(local_invocation_id) lid: vec3<u32>) {
 }
 
 // One invocation per new node: its position, written to the staging buffer bound as children
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn make_children(@builtin(global_invocation_id) gid: vec3<u32>) {
   let r = gid.x;
   if (r >= batch[B_NEW] || r >= params.count) { return; }
   let parent = batch[B_EXPAND + 2u * r];
   let slot = batch[B_EXPAND + 2u * r + 1u];
   load_position(parent * RECORD);
-  make_child(r * RECORD, parent, edge_data[slot * EDGE_WORDS + ${EDGE_DATA.key}u]);
+  make_child(r * RECORD, parent, edge_data[slot * EDGE_WORDS + EDGE_KEY]);
 }
 
 // Copies the staged positions (bound as positions) into the tree's position buffer (bound as children)
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn place_children(@builtin(global_invocation_id) gid: vec3<u32>) {
   let r = gid.x;
   if (r >= batch[B_NEW] || r >= params.count) { return; }
@@ -344,12 +333,12 @@ fn place_children(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 }
 
-var<workgroup> wg_edges: array<u32, ${PMCTS_PARTICLE_LIMIT}>;
-var<workgroup> wg_eval: array<u32, ${PMCTS_PARTICLE_LIMIT}>;
+var<workgroup> wg_edges: array<u32, PARTICLE_LIMIT>;
+var<workgroup> wg_eval: array<u32, PARTICLE_LIMIT>;
 
 // #append for every new node, in creation order: legal moves, status, edges after the tree's last one, and the evaluation
 // targets (non-terminal new nodes in creation order, then padding with the root up to params.count; targets[count] = how many)
-@compute @workgroup_size(${PMCTS_PARTICLE_LIMIT})
+@compute @workgroup_size(PARTICLE_LIMIT)
 fn finish_expansion(@builtin(local_invocation_id) lid: vec3<u32>) {
   let r = lid.x;
   let new_count = batch[B_NEW];
@@ -361,14 +350,10 @@ fn finish_expansion(@builtin(local_invocation_id) lid: vec3<u32>) {
   var terminal = false;
   var terminal_value = 0.0;
   if (live) {
-    load_position(node * RECORD);
-    let generated = generate(r * MOVE_LIST);
-    let legal = min(generated.count, MAX_MOVES);
-    sort_move_keys(r * MOVE_LIST, legal);
-    let check = is_attacked(find_king(turn), turn ^ BLACK, NO_TRIAL);
-    terminal = legal == 0u || insufficient_material() || threefold(node) || halfmoves >= 100u;
-    terminal_value = select(0.0, -1.0, legal == 0u && check);
-    edges = select(legal, 0u, terminal);
+    let expansion = expand_node(node, r * MOVE_LIST);
+    terminal = expansion.terminal;
+    terminal_value = expansion.value;
+    edges = select(expansion.legal, 0u, terminal);
   }
   wg_edges[r] = edges;
   wg_eval[r] = select(0u, 1u, live && !terminal);
@@ -400,9 +385,9 @@ fn finish_expansion(@builtin(local_invocation_id) lid: vec3<u32>) {
       edge_data[slot * EDGE_WORDS + 2u] = 0u;
       edge_data[slot * EDGE_WORDS + 3u] = 0u;
     }
-    stats[node * STAT_WORDS + ${STAT.rawValue}u] = terminal_value;
-    stats[node * STAT_WORDS + ${STAT.v}u] = terminal_value;
-    stats[node * STAT_WORDS + ${STAT.M}u] = 1.0;
+    stats[node * STAT_WORDS + STAT_RAW] = terminal_value;
+    stats[node * STAT_WORDS + STAT_V] = terminal_value;
+    stats[node * STAT_WORDS + STAT_M] = 1.0;
     tree_child[batch[B_EXPAND + 2u * r + 1u]] = node;
     if (!terminal) { targets[eval_index] = node; }
   }
@@ -422,7 +407,7 @@ fn finish_expansion(@builtin(local_invocation_id) lid: vec3<u32>) {
 
 // A deterministic stand-in for the network, read from the encoded planes so the CPU can compute the same outputs:
 // logits in [−2, 2) and win, draw and loss probabilities, all exact in float32
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn fake_network(@builtin(global_invocation_id) gid: vec3<u32>) {
   let b = gid.x;
   if (b >= params.count) { return; }
@@ -441,9 +426,9 @@ fn fake_network(@builtin(global_invocation_id) gid: vec3<u32>) {
   fake_wdl[b * 3u + 2u] = l;
 }
 
-// One invocation per evaluation: priors as Lc0Evaluator's softmax over the legal moves, and v_φ = w − l (#append)
+// One invocation per evaluation: priors as the evaluator's softmax over the legal moves, and v_φ = w − l (#append)
 // params.pad holds the policy temperature as float32 bits
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn apply_evaluations(@builtin(global_invocation_id) gid: vec3<u32>) {
   let b = gid.x;
   if (b >= targets[params.count]) { return; }
@@ -469,14 +454,14 @@ fn apply_evaluations(@builtin(global_invocation_id) gid: vec3<u32>) {
     edge_data[slot] = bitcast<u32>(bitcast<f32>(edge_data[slot]) / sum);
   }
   let value = wdl[b * 3u] - wdl[b * 3u + 2u];
-  stats[node * STAT_WORDS + ${STAT.rawValue}u] = value;
-  stats[node * STAT_WORDS + ${STAT.v}u] = value;
-  stats[node * STAT_WORDS + ${STAT.M}u] = 1.0;
+  stats[node * STAT_WORDS + STAT_RAW] = value;
+  stats[node * STAT_WORDS + STAT_V] = value;
+  stats[node * STAT_WORDS + STAT_M] = 1.0;
 }
 
 // Steps 9–11: retrospective reweighting of particles that ended at a new leaf, with the parent's policy after expansion and
 // before backup, then one survivor per final slot (the smallest particle) carrying log Σ w of its group, in particle order
-@compute @workgroup_size(${PMCTS_PARTICLE_LIMIT})
+@compute @workgroup_size(PARTICLE_LIMIT)
 fn reweight_dedup(@builtin(local_invocation_id) lid: vec3<u32>) {
   let n = lid.x;
   let live = n < params.count;
@@ -543,7 +528,7 @@ fn through(node: u32, s: u32, depth: u32) -> Through {
 
 // Steps 12–14: one invocation per node, summing the survivors through it in particle order (nodeBackups, updatedStatistics);
 // every node it changes, and every new expanded node, is flagged for refresh_flagged
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn backup(@builtin(global_invocation_id) gid: vec3<u32>) {
   let node = gid.x;
   if (node >= batch[B_NODES]) { return; }
@@ -579,12 +564,11 @@ fn backup(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ess = 1.0 / squares;
     let m = node_m(node);
     let total = m + ess;
-    stats[node * STAT_WORDS + ${STAT.M}u] = total;
+    stats[node * STAT_WORDS + STAT_M] = total;
     if (tree_nodes[node * NODE_WORDS + 2u] == KIND_EXPANDED) {
       let v = node_v(node);
-      stats[node * STAT_WORDS + ${STAT.v}u] = v + ((nu - v) * ess) / total;
+      stats[node * STAT_WORDS + STAT_V] = v + ((nu - v) * ess) / total;
       tree_nodes[node * NODE_WORDS + 3u] = 1u;
     }
   }
 }
-`;

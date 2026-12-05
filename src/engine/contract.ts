@@ -1,9 +1,8 @@
 // Interfaces shared by the UI, the search, and the evaluator
 // Every value and WDL is from the perspective of the side to move in the position it describes
 
-import type { MoveId } from '../chess/move.js';
-import type { ChessState, ChessStateSnapshot } from '../chess/state.js';
 import type { ExplorationSchedule } from '../puct/exploration.js';
+import type { GameState } from './game.js';
 
 export interface Wdl {
   readonly w: number;
@@ -13,12 +12,12 @@ export interface Wdl {
 
 export interface Evaluation {
   /** Legal moves only, summing to 1 */
-  readonly priors: ReadonlyMap<MoveId, number>;
+  readonly priors: ReadonlyMap<string, number>;
   readonly wdl: Wdl;
 }
 
-export interface Evaluator {
-  evaluate(states: readonly ChessState[]): Promise<readonly Evaluation[]>;
+export interface Evaluator<S extends GameState = GameState> {
+  evaluate(states: readonly S[]): Promise<readonly Evaluation[]>;
   dispose(): Promise<void>;
 }
 
@@ -46,7 +45,7 @@ export interface SearchParams {
 }
 
 export interface RootChild {
-  readonly move: MoveId;
+  readonly move: string;
   readonly visits: number;
   readonly q: number;
   readonly prior: number;
@@ -54,10 +53,10 @@ export interface RootChild {
 
 // The root as it stands at some point during the search, before it necessarily stops
 export interface SearchProgress {
-  readonly move: MoveId;
+  readonly move: string;
   readonly rootWdl: Wdl | null;
   readonly nodes: number;
-  /** Most visits first, then larger prior, then smaller MoveId */
+  /** Most visits first, then larger prior, then smaller move */
   readonly children: readonly RootChild[];
 }
 
@@ -78,9 +77,9 @@ export interface SearchOptions {
   readonly onProgress?: (progress: SearchProgress) => void;
 }
 
-export type Search = (
-  start: ChessStateSnapshot,
+export type Search<S extends GameState = GameState> = (
+  root: S,
   params: SearchParams,
-  evaluator: Evaluator,
+  evaluator: Evaluator<S>,
   options?: SearchOptions,
 ) => Promise<SearchResult>;

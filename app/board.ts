@@ -8,8 +8,6 @@ import '@lichess-org/chessground/assets/chessground.cburnett.css';
 import type { ChessState, Color, PromotionPiece, Square } from '../src/index.js';
 import { el } from './dom';
 
-export type { Key };
-
 function cgColor(color: Color): CgColor {
   return color === 'w' ? 'white' : 'black';
 }

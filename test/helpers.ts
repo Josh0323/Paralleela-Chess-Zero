@@ -11,7 +11,7 @@ function hashString(text: string, seed: number): number {
 }
 
 // Deterministic, non-uniform priors and WDL hashed from the move path; w and l are multiples of 1/256, exact in f32
-export function hashEvaluator(seed: number): Evaluator {
+export function hashEvaluator(seed: number): Evaluator<ChessState> {
   return {
     async evaluate(states) {
       return states.map((state) => {

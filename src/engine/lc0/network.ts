@@ -28,9 +28,18 @@ export interface OrtSessionLike {
 
 export type OrtTensorConstructor = new (type: 'float32', data: Float32Array, dims: readonly number[]) => unknown;
 
-// For models converted with `lc0 leela2onnx`, whose outputs are /output/policy, /output/wdl and /output/mlh
+/** The input's dimensions after the batch, and the policy logits per position */
+export interface NetworkShape {
+  readonly input: readonly number[];
+  readonly policy: number;
+}
+
+const LC0_SHAPE: NetworkShape = Object.freeze({ input: [LC0_INPUT_PLANES, 8, 8], policy: LC0_POLICY_SIZE });
+
+// For models converted with `lc0 leela2onnx`, whose outputs are /output/policy, /output/wdl and /output/mlh, and for other
+// policy and WDL networks given their shape (the Connect 4 network)
 // Outputs are found by substring so renamed exports still work; a missing policy or WDL output fails at creation
-export function createOrtNetwork(session: OrtSessionLike, Tensor: OrtTensorConstructor): Lc0Network {
+export function createOrtNetwork(session: OrtSessionLike, Tensor: OrtTensorConstructor, shape: NetworkShape = LC0_SHAPE): Lc0Network {
   const input = session.inputNames[0];
   const find = (part: string): string | undefined => session.outputNames.find((name) => name.includes(part));
   const policyName = find('policy');
@@ -42,7 +51,7 @@ export function createOrtNetwork(session: OrtSessionLike, Tensor: OrtTensorConst
 
   return {
     async run(planes, batch) {
-      const results = await session.run({ [input]: new Tensor('float32', planes, [batch, LC0_INPUT_PLANES, 8, 8]) });
+      const results = await session.run({ [input]: new Tensor('float32', planes, [batch, ...shape.input]) });
       const tensor = (name: string, perPosition: number): Float32Array => {
         const data = results[name]?.data;
         if (!(data instanceof Float32Array) || data.length !== batch * perPosition) {
@@ -50,7 +59,7 @@ export function createOrtNetwork(session: OrtSessionLike, Tensor: OrtTensorConst
         }
         return data;
       };
-      const output = { policy: tensor(policyName, LC0_POLICY_SIZE), wdl: tensor(wdlName, 3) };
+      const output = { policy: tensor(policyName, shape.policy), wdl: tensor(wdlName, 3) };
       return mlhName === undefined ? output : { ...output, movesLeft: tensor(mlhName, 1) };
     },
     async dispose() {

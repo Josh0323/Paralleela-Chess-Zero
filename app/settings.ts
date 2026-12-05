@@ -1,7 +1,8 @@
-import { DEVICES, SEARCH_MODES, type Device, type SearchMode } from './models';
+import { DEVICES, SEARCH_MODES, type Device, type Game, type SearchMode } from './models';
 
 // 'engine' makes the engine play both sides, one move per click; 'analysis' lets the human move both sides while the engine evaluates
-export const SIDES = { w: 'White', b: 'Black', random: 'Random', engine: 'Engine vs engine', analysis: 'Analysis (move both sides)' } as const;
+// The page names 'w' and 'b' after the game's sides
+export const SIDES = { w: 'First', b: 'Second', random: 'Random', engine: 'Engine vs engine', analysis: 'Analysis (move both sides)' } as const;
 type SideChoice = keyof typeof SIDES;
 
 export interface GameSettings {
@@ -27,7 +28,8 @@ export type NumberSetting = keyof typeof LIMITS;
 // An empty engineId means the first model in models.json
 export const DEFAULT_SETTINGS: GameSettings = { engineId: '', side: 'w', nodes: 100, timeLimitSeconds: 0, batchSize: 1, device: 'cpu', search: 'mcts' };
 
-const STORAGE_KEY = 'pcz.settings.v1';
+// Chess keeps the key from before there were other games
+const storageKey = (game: Game) => (game === 'chess' ? 'pcz.settings.v1' : `pcz.settings.${game}.v1`);
 
 export function sanitizeSettings(value: unknown): GameSettings {
   if (typeof value !== 'object' || value === null) return DEFAULT_SETTINGS;
@@ -43,18 +45,18 @@ export function sanitizeSettings(value: unknown): GameSettings {
   };
 }
 
-export function loadSettings(): GameSettings {
+export function loadSettings(game: Game): GameSettings {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey(game));
     return raw === null ? DEFAULT_SETTINGS : sanitizeSettings(JSON.parse(raw));
   } catch {
     return DEFAULT_SETTINGS;
   }
 }
 
-export function saveSettings(settings: GameSettings): void {
+export function saveSettings(game: Game, settings: GameSettings): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(storageKey(game), JSON.stringify(settings));
   } catch {
     // Storage can be blocked (private mode, site settings); settings just won't persist
   }

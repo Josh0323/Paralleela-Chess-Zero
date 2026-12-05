@@ -8,8 +8,7 @@ import { positionFromFen } from '../../src/chess/mailbox/position.js';
 import { createBuffer, readBuffer, upload, type AcquiredDevice } from '../../src/gpu/device.js';
 import { MAX_MOVES, MOVE_LIST_WORDS, NONE, POSITION_WORDS, packPosition } from '../../src/gpu/chess/layout.js';
 import { GpuLc0Codec } from '../../src/gpu/chess/lc0.js';
-import { GpuChessRules } from '../../src/gpu/chess/rules.js';
-import { STATUS } from '../../src/gpu/chess/rules.wgsl.js';
+import { GpuChessRules, STATUS } from '../../src/gpu/chess/rules.js';
 import {
   ChessState,
   LC0_INPUT_SIZE,

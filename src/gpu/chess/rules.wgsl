@@ -1,23 +1,8 @@
-// Chess rules in WGSL, one invocation per position, mirroring src/chess/mailbox function by function
+// Chess rules, one invocation per position, mirroring src/chess/mailbox function by function
 // legal_moves writes sorted legal move keys; expand_all and make_moves write child positions
 // Functions have a single exit, with no break, continue or per-case return: on macOS 26.5 Apple's Metal compiler
 // (under Chrome 158 and dawn.node alike) miscompiled such early exits here and returned wrong moves
 
-import { CASTLING_KEY_BASE, EP_KEY_BASE, KEY_SALT, SIDE_KEY } from '../../chess/mailbox/position.js';
-import { MAX_MOVES, MOVE_LIST_WORDS, NONE, POSITION_WORDS } from './layout.js';
-
-export const RULES_WORKGROUP_SIZE = 64;
-
-const KNIGHT_STEPS = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]] as const;
-const KING_STEPS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
-
-const pack = (values: readonly number[], bits: number): number => values.reduce((packed, value, i) => packed + value * 2 ** (bits * i), 0);
-export const RULES_BINDINGS = Object.freeze({ positions: 0, moves: 1, params: 2, offsets: 3, children: 4, requests: 5, statuses: 6 });
-
-// Status word: bits 0–1 kind; for a draw, the reasons in the bits above
-export const STATUS = Object.freeze({ ongoing: 0, checkmate: 1, draw: 2, stalemate: 4, insufficientMaterial: 8, threefold: 16, fiftyMove: 32 });
-
-export const RULES_WGSL = /* wgsl */ `
 const PAWN: u32 = 1u;
 const KNIGHT: u32 = 2u;
 const BISHOP: u32 = 3u;
@@ -30,14 +15,29 @@ const WHITE_QUEENSIDE: u32 = 2u;
 const BLACK_KINGSIDE: u32 = 4u;
 const BLACK_QUEENSIDE: u32 = 8u;
 const NO_SQUARE: i32 = -1;
-const RECORD: u32 = ${POSITION_WORDS}u;
-const MAX_MOVES: u32 = ${MAX_MOVES}u;
-const MOVE_LIST: u32 = ${MOVE_LIST_WORDS}u;
-const NONE: u32 = ${NONE}u;
-const KEY_SALT: u32 = ${KEY_SALT}u;
-const CASTLING_KEY_BASE: u32 = ${CASTLING_KEY_BASE}u;
-const EP_KEY_BASE: u32 = ${EP_KEY_BASE}u;
-const SIDE_KEY: u32 = ${SIDE_KEY}u;
+
+// Set by the host (rules.ts)
+override WORKGROUP_SIZE: u32;
+override RECORD: u32;
+override MAX_MOVES: u32;
+override MOVE_LIST: u32;
+override NONE: u32;
+override KEY_SALT: u32;
+override CASTLING_KEY_BASE: u32;
+override EP_KEY_BASE: u32;
+override SIDE_KEY: u32;
+override KNIGHT_X: u32;
+override KNIGHT_Y: u32;
+override KING_X: u32;
+override KING_Y: u32;
+override PROMOTION_DIGITS: u32;
+override PROMOTION_KINDS: u32;
+override STATUS_CHECKMATE: u32;
+override STATUS_DRAW: u32;
+override STATUS_STALEMATE: u32;
+override STATUS_INSUFFICIENT_MATERIAL: u32;
+override STATUS_THREEFOLD: u32;
+override STATUS_FIFTY_MOVE: u32;
 
 // stride is the move-list words per position: MOVE_LIST with keys, 2 for count and flags only
 struct Params {
@@ -84,21 +84,21 @@ fn unpack(table: u32, bits: u32, index: u32) -> u32 {
 }
 
 fn knight_step(i: i32) -> vec2<i32> {
-  return vec2<i32>(i32(unpack(${pack(KNIGHT_STEPS.map(([x]) => x + 2), 3)}u, 3u, u32(i))) - 2, i32(unpack(${pack(KNIGHT_STEPS.map(([, y]) => y + 2), 3)}u, 3u, u32(i))) - 2);
+  return vec2<i32>(i32(unpack(KNIGHT_X, 3u, u32(i))) - 2, i32(unpack(KNIGHT_Y, 3u, u32(i))) - 2);
 }
 
 // Even directions are orthogonal, odd ones diagonal
 fn king_step(i: i32) -> vec2<i32> {
-  return vec2<i32>(i32(unpack(${pack(KING_STEPS.map(([x]) => x + 1), 2)}u, 2u, u32(i))) - 1, i32(unpack(${pack(KING_STEPS.map(([, y]) => y + 1), 2)}u, 2u, u32(i))) - 1);
+  return vec2<i32>(i32(unpack(KING_X, 2u, u32(i))) - 1, i32(unpack(KING_Y, 2u, u32(i))) - 1);
 }
 
 // Key digits: none 0, b 1, n 2, q 3, r 4
 fn promotion_digit(kind: u32) -> u32 {
-  return unpack(${pack([0, 0, 2, 1, 4, 3, 0], 3)}u, 3u, kind);
+  return unpack(PROMOTION_DIGITS, 3u, kind);
 }
 
 fn promotion_kind(digit: u32) -> u32 {
-  return unpack(${pack([0, 3, 2, 5, 4], 3)}u, 3u, digit);
+  return unpack(PROMOTION_KINDS, 3u, digit);
 }
 
 fn on_board(file: i32, rank: i32) -> bool {
@@ -431,7 +431,7 @@ fn sort_move_keys(out_base: u32, count: u32) {
   }
 }
 
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn legal_moves(@builtin(global_invocation_id) gid: vec3<u32>) {
   let p = gid.x;
   if (p >= params.count) { return; }
@@ -445,7 +445,7 @@ fn legal_moves(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 // One invocation per parent: every legal child, at offsets[p] onward, in key order
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn expand_all(@builtin(global_invocation_id) gid: vec3<u32>) {
   let p = gid.x;
   if (p >= params.count) { return; }
@@ -458,7 +458,7 @@ fn expand_all(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 // One invocation per request (parent index, move key): child i is the parent after the move
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn make_moves(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x;
   if (i >= params.count) { return; }
@@ -500,7 +500,7 @@ fn threefold(p: u32) -> bool {
 }
 
 // Needs the move lists legal_moves wrote for the same positions; parent links must index this positions buffer
-@compute @workgroup_size(${RULES_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn game_status(@builtin(global_invocation_id) gid: vec3<u32>) {
   let p = gid.x;
   if (p >= params.count) { return; }
@@ -509,15 +509,14 @@ fn game_status(@builtin(global_invocation_id) gid: vec3<u32>) {
   let check = (moves[p * params.stride + 1u] & 1u) != 0u;
   var word = 0u;
   if (legal == 0u && check) {
-    word = ${STATUS.checkmate}u;
+    word = STATUS_CHECKMATE;
   } else {
     var reasons = 0u;
-    if (legal == 0u) { reasons |= ${STATUS.stalemate}u; }
-    if (insufficient_material()) { reasons |= ${STATUS.insufficientMaterial}u; }
-    if (threefold(p)) { reasons |= ${STATUS.threefold}u; }
-    if (halfmoves >= 100u) { reasons |= ${STATUS.fiftyMove}u; }
-    word = select(0u, ${STATUS.draw}u | reasons, reasons != 0u);
+    if (legal == 0u) { reasons |= STATUS_STALEMATE; }
+    if (insufficient_material()) { reasons |= STATUS_INSUFFICIENT_MATERIAL; }
+    if (threefold(p)) { reasons |= STATUS_THREEFOLD; }
+    if (halfmoves >= 100u) { reasons |= STATUS_FIFTY_MOVE; }
+    word = select(0u, STATUS_DRAW | reasons, reasons != 0u);
   }
   statuses[p] = word;
 }
-`;

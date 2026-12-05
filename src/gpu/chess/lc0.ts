@@ -1,13 +1,33 @@
 // Host side of lc0's input encoder and policy decoder on the GPU
 // The policy table is built from LC0_POLICY_MOVES, which is copied from lc0 (GPL-3.0); see src/engine/lc0/policy-table.ts
 
-import { LC0_INPUT_SIZE } from '../../engine/lc0/encoding.js';
+import { positionFromFen } from '../../chess/mailbox/position.js';
+import { STANDARD_START_FEN } from '../../chess/state.js';
+import { LC0_INPUT_PLANES, LC0_INPUT_SIZE } from '../../engine/lc0/encoding.js';
 import { LC0_POLICY_MOVES } from '../../engine/lc0/policy-table.js';
+import { LC0_POLICY_SIZE } from '../../engine/lc0/policy.js';
 import { compileKernels, createBuffer, f32Bits, readBuffer, upload, type GpuBufferLike, type GpuComputePipelineLike } from '../device.js';
-import { MAX_MOVES, MOVE_LIST_WORDS, POSITION_WORDS } from './layout.js';
-import { LC0_BINDINGS, LC0_WGSL } from './lc0.wgsl.js';
-import { runKernel, type GpuChessRules } from './rules.js';
-import { RULES_BINDINGS } from './rules.wgsl.js';
+import { MAX_MOVES, MOVE_LIST_WORDS, POSITION_WORDS, packPosition } from './layout.js';
+import lc0Wgsl from './lc0.wgsl?raw';
+import { RULES_BINDINGS, RULES_CONSTANTS, RULES_WGSL, pack, runKernel, type GpuChessRules } from './rules.js';
+
+export const LC0_BINDINGS = Object.freeze({ planes: 7, logits: 8, policyTable: 9, priors: 10, targets: 11 });
+
+// The start board's eight words, prepended as a const because an override cannot be an array
+function startBoard(): string {
+  const words = new Uint32Array(POSITION_WORDS);
+  packPosition(positionFromFen(STANDARD_START_FEN), words, 0);
+  return `const START_BOARD = array<u32, 8>(${Array.from(words.subarray(0, 8), (word) => `${word}u`).join(', ')});\n`;
+}
+
+/** lc0.wgsl after the rules kernels, whose functions it uses */
+export const LC0_WGSL = startBoard() + RULES_WGSL + lc0Wgsl;
+export const LC0_CONSTANTS: Readonly<Record<string, number>> = Object.freeze({
+  ...RULES_CONSTANTS,
+  PLANES: LC0_INPUT_PLANES,
+  POLICY: LC0_POLICY_SIZE,
+  PROMOTION_CODES: pack([0, 3, 0, 1, 2], 2),
+});
 
 const squareIndex = (name: string): number => (name.charCodeAt(1) - 49) * 8 + (name.charCodeAt(0) - 97);
 
@@ -35,7 +55,7 @@ export class GpuLc0Codec {
   }
 
   static async create(rules: GpuChessRules): Promise<GpuLc0Codec> {
-    const pipelines = await compileKernels(rules.device, LC0_WGSL, 'pcz-lc0', ['encode_planes', 'policy_priors']);
+    const pipelines = await compileKernels(rules.device, LC0_WGSL, 'pcz-lc0', ['encode_planes', 'policy_priors'], LC0_CONSTANTS);
     const table = lc0PolicyTable();
     return new GpuLc0Codec(rules, pipelines, upload(rules.device, new Uint32Array(table.buffer), 'pcz-lc0-policy-table'));
   }

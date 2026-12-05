@@ -1,13 +1,92 @@
-// Host side of the GPU PMCTS kernels: compiled once, dispatched on caller-owned buffers
+// Host side of the GPU PMCTS kernels: compiled once per game, dispatched on caller-owned buffers
 
-import { PMCTS_ETA } from '../../pmcts/config.js';
+import type { GameState } from '../../engine/game.js';
+import { PMCTS_C_SCALE, PMCTS_C_VISIT, PMCTS_ETA, RESCALE_EPSILON, THRESHOLD_RESOLUTION } from '../../pmcts/config.js';
 import { BUFFER_USAGE, compileKernels, createBuffer, dispatch, f32Bits, type GpuBufferLike, type GpuComputePipelineLike, type GpuDeviceLike } from '../device.js';
-import { LC0_BINDINGS } from '../chess/lc0.wgsl.js';
-import { MOVE_LIST_WORDS } from '../chess/layout.js';
-import { runKernel } from '../chess/rules.js';
-import { RULES_BINDINGS } from '../chess/rules.wgsl.js';
-import { PARTICLE_BINDINGS, PARTICLE_WGSL, PARTICLE_WORKGROUP_SIZE } from './particle.wgsl.js';
-import { PMCTS_BINDINGS, PMCTS_WGSL } from './pmcts.wgsl.js';
+import { NONE } from '../chess/layout.js';
+import { LC0_BINDINGS } from '../chess/lc0.js';
+import { RULES_BINDINGS, runKernel } from '../chess/rules.js';
+import { BATCH, EDGE_DATA, EDGE_WORDS, LOG_ZERO, NODE_WORDS, PARTICLE_WORDS, STAT, STAT_WORDS } from './layout.js';
+import particleWgsl from './particle.wgsl?raw';
+import pmctsWgsl from './pmcts.wgsl?raw';
+
+export const PARTICLE_WORKGROUP_SIZE = 64;
+export const PARTICLE_BINDINGS = Object.freeze({ nodes: 0, child: 1, thresh: 2, paths: 3, ends: 4, params: 5 });
+
+export const PMCTS_BINDINGS = Object.freeze({
+  treeNodes: 12,
+  treeChild: 13,
+  treeThresh: 14,
+  stats: 15,
+  edgeData: 16,
+  nodeList: 17,
+  batch: 18,
+  selPaths: 19,
+  selEnds: 20,
+  wdl: 21,
+  fakeLogits: 22,
+  fakeWdl: 23,
+});
+
+/** Kernels that run as one workgroup, one invocation per particle */
+export const PMCTS_PARTICLE_LIMIT = 256;
+
+/** What the tree kernels need from a game: its kernels, with the bindings of RULES_BINDINGS and LC0_BINDINGS (see pmcts.wgsl's
+ * header), and how its positions and moves are packed */
+export interface GpuPmctsGame<S extends GameState> {
+  readonly name: string;
+  /** The game's kernels, which pmcts.wgsl is appended to, and their override constants */
+  readonly wgsl: string;
+  readonly constants: Readonly<Record<string, number>>;
+  /** u32 words per position, and the words holding its parent's index and the key of the move that led to it */
+  readonly record: number;
+  readonly parentWord: number;
+  readonly moveWord: number;
+  /** The most legal moves in a position, and the move-list words per position: [count, flags, keys…] */
+  readonly maxMoves: number;
+  readonly moveListWords: number;
+  /** Network input floats and policy logits per position */
+  readonly inputSize: number;
+  readonly policySize: number;
+  /** encode_planes invocations per position */
+  readonly encodeInvocations: number;
+  /** The table policy_index reads, for a game that has one */
+  policyTable?(): Uint32Array;
+  /** The positions buffer for a tree of nodeCapacity nodes, the root at 0 and anything it needs from nodeCapacity on, and the
+   * root's legal move keys in legalMoveIds() order */
+  packRoot(root: S, nodeCapacity: number): { readonly positions: Uint32Array; readonly legalKeys: readonly number[] };
+  moveId(key: number): string;
+}
+
+const PMCTS_CONSTANTS: Readonly<Record<string, number>> = Object.freeze({
+  PARTICLE_LIMIT: PMCTS_PARTICLE_LIMIT,
+  NODE_WORDS,
+  STAT_WORDS,
+  EDGE_WORDS,
+  PARTICLE_WORDS,
+  NO_CHILD: NONE,
+  R: THRESHOLD_RESOLUTION,
+  LOG_ZERO,
+  C_VISIT: PMCTS_C_VISIT,
+  C_SCALE: PMCTS_C_SCALE,
+  RESCALE_EPSILON,
+  EDGE_KEY: EDGE_DATA.key,
+  EDGE_PRIOR: EDGE_DATA.prior,
+  EDGE_LOG_TARGET: EDGE_DATA.logTarget,
+  EDGE_LOG_QUANTIZED: EDGE_DATA.logQuantized,
+  STAT_RAW: STAT.rawValue,
+  STAT_V: STAT.v,
+  STAT_M: STAT.M,
+  B_NODES: BATCH.nodeCount,
+  B_EDGES: BATCH.edgeCount,
+  B_NEW: BATCH.newCount,
+  B_ERRORS: BATCH.errors,
+  B_NODE_CAPACITY: BATCH.nodeCapacity,
+  B_EDGE_CAPACITY: BATCH.edgeCapacity,
+  B_DEPTH: BATCH.maxDepth,
+  B_FIRST_NEW: BATCH.firstNew,
+  B_EXPAND: BATCH.expand,
+});
 
 const ENTRY_POINTS = [
   'refresh_flagged',
@@ -41,25 +120,28 @@ export interface GpuPmctsBuffers {
   /** Particles + 1 words: evaluation targets, then how many are real */
   readonly targets: GpuBufferLike;
   readonly planes: GpuBufferLike;
-  readonly policyTable: GpuBufferLike;
+  readonly policyTable?: GpuBufferLike;
 }
 
-export class GpuPmctsKernels {
+export class GpuPmctsKernels<S extends GameState> {
   readonly device: GpuDeviceLike;
+  readonly game: GpuPmctsGame<S>;
   readonly #pipelines: Readonly<Record<EntryPoint, GpuComputePipelineLike>>;
   readonly #select: GpuComputePipelineLike;
 
-  private constructor(device: GpuDeviceLike, pipelines: Readonly<Record<EntryPoint, GpuComputePipelineLike>>, select: GpuComputePipelineLike) {
+  private constructor(device: GpuDeviceLike, game: GpuPmctsGame<S>, pipelines: Readonly<Record<EntryPoint, GpuComputePipelineLike>>, select: GpuComputePipelineLike) {
     this.device = device;
+    this.game = game;
     this.#pipelines = pipelines;
     this.#select = select;
   }
 
   // The device stays owned by the caller
-  static async create(device: GpuDeviceLike): Promise<GpuPmctsKernels> {
-    const pipelines = await compileKernels(device, PMCTS_WGSL, 'pcz-pmcts', ENTRY_POINTS);
-    const { main } = await compileKernels(device, PARTICLE_WGSL, 'pcz-particle', ['main']);
-    return new GpuPmctsKernels(device, pipelines, main);
+  static async create<S extends GameState>(device: GpuDeviceLike, game: GpuPmctsGame<S>): Promise<GpuPmctsKernels<S>> {
+    const constants = { ...game.constants, ...PMCTS_CONSTANTS, INPUT_SIZE: game.inputSize, POLICY_SIZE: game.policySize };
+    const pipelines = await compileKernels(device, game.wgsl + pmctsWgsl, `pcz-pmcts-${game.name}`, ENTRY_POINTS, constants);
+    const { main } = await compileKernels(device, particleWgsl, 'pcz-particle', ['main'], { WORKGROUP_SIZE: PARTICLE_WORKGROUP_SIZE });
+    return new GpuPmctsKernels(device, game, pipelines, main);
   }
 
   async refreshFlagged(b: GpuPmctsBuffers, nodeCapacity: number): Promise<void> {
@@ -107,7 +189,7 @@ export class GpuPmctsKernels {
       [RULES_BINDINGS.positions, b.staging],
       [RULES_BINDINGS.children, b.positions],
     ]);
-    await runKernel(this.device, this.#pipelines.finish_expansion, 1, [particles, 1, MOVE_LIST_WORDS, 0], [
+    await runKernel(this.device, this.#pipelines.finish_expansion, 1, [particles, 1, this.game.moveListWords, 0], [
       [PMCTS_BINDINGS.batch, b.batch],
       [RULES_BINDINGS.positions, b.positions],
       [RULES_BINDINGS.moves, b.moves],
@@ -121,7 +203,7 @@ export class GpuPmctsKernels {
 
   /** The network input for the particles evaluation slots: targets[0…particles) */
   async encode(b: GpuPmctsBuffers, particles: number): Promise<void> {
-    await runKernel(this.device, this.#pipelines.encode_planes, particles * 8, [particles, 0, 0, 0], [
+    await runKernel(this.device, this.#pipelines.encode_planes, particles * this.game.encodeInvocations, [particles, 0, 0, 0], [
       [RULES_BINDINGS.positions, b.positions],
       [LC0_BINDINGS.targets, b.targets],
       [LC0_BINDINGS.planes, b.planes],
@@ -143,7 +225,7 @@ export class GpuPmctsKernels {
       [PMCTS_BINDINGS.treeNodes, b.nodes],
       [PMCTS_BINDINGS.edgeData, b.edges],
       [LC0_BINDINGS.logits, logits],
-      [LC0_BINDINGS.policyTable, b.policyTable],
+      ...(b.policyTable ? [[LC0_BINDINGS.policyTable, b.policyTable] as const] : []),
       [PMCTS_BINDINGS.wdl, wdl],
       [PMCTS_BINDINGS.stats, b.stats],
     ]);

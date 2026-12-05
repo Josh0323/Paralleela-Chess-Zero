@@ -1,11 +1,9 @@
 // Particle selection (Ethan's Phase B kernel): one invocation per particle walks from the root on its own, using only integer
 // comparisons, so it draws the same paths as ParticleMcts (src/pmcts/particle.ts)
 
-export const PARTICLE_WORKGROUP_SIZE = 64;
+// Set by the host (kernels.ts)
+override WORKGROUP_SIZE: u32;
 
-export const PARTICLE_BINDINGS = Object.freeze({ nodes: 0, child: 1, thresh: 2, paths: 3, ends: 4, params: 5 });
-
-export const PARTICLE_WGSL = /* wgsl */ `
 const NONE: u32 = 0xffffffffu;
 const KIND_EXPANDED: u32 = 0u;
 const END_LEAF: u32 = 0u;
@@ -42,7 +40,7 @@ fn hash32(x0: u32) -> u32 {
   return x;
 }
 
-@compute @workgroup_size(${PARTICLE_WORKGROUP_SIZE})
+@compute @workgroup_size(WORKGROUP_SIZE)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let n = gid.x;
   if (n >= params.particles) { return; }
@@ -50,12 +48,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var node = 0u;
   var t = 0u;
   loop {
-    if (node >= params.nodeCount) { ends[n] = End(t, 0u, ${1}u, node); return; }
+    if (node >= params.nodeCount) { ends[n] = End(t, 0u, 1u, node); return; }
     let h = nodes[node];
-    if (h.kind != KIND_EXPANDED) { ends[n] = End(t, 0u, ${2}u, node); return; }
-    if (h.edgeCount == 0u) { ends[n] = End(t, 0u, ${3}u, node); return; }
-    if (t >= params.maxDepth) { ends[n] = End(t, 0u, ${4}u, node); return; }
-    if (h.edgeStart + h.edgeCount > params.edgeCount) { ends[n] = End(t, 0u, ${5}u, node); return; }
+    if (h.kind != KIND_EXPANDED) { ends[n] = End(t, 0u, 2u, node); return; }
+    if (h.edgeCount == 0u) { ends[n] = End(t, 0u, 3u, node); return; }
+    if (t >= params.maxDepth) { ends[n] = End(t, 0u, 4u, node); return; }
+    if (h.edgeStart + h.edgeCount > params.edgeCount) { ends[n] = End(t, 0u, 5u, node); return; }
 
     // (i·N + n)·D + t = ctrBase + n·D + t; the host guarantees (i + 1)·N·D ≤ 2^32
     let u = hash32(params.key ^ (params.ctrBase + base + t)) >> 8u;
@@ -70,9 +68,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let c = child[slot];
     if (c == NONE) { ends[n] = End(t, END_LEAF, 0u, node); return; }
-    if (c >= params.nodeCount) { ends[n] = End(t, 0u, ${1}u, c); return; }
+    if (c >= params.nodeCount) { ends[n] = End(t, 0u, 1u, c); return; }
     if (nodes[c].kind != KIND_EXPANDED) { ends[n] = End(t, END_TERMINAL, 0u, node); return; }
     node = c;
   }
 }
-`;

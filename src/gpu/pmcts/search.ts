@@ -2,24 +2,19 @@
 // the next thresholds. The host only queues work and reads nothing back until it asks for the tree or the move.
 // ParticleMcts (src/pmcts/particle.ts) is the float64 reference: same tree, node order and draws, values in float32
 
-import { legalMoveKeys, makeMove } from '../../chess/mailbox/movegen.js';
-import { positionFromFen, type Position } from '../../chess/mailbox/position.js';
-import { ChessState, moveIdOf, moveKeyOf } from '../../chess/state.js';
-import { LC0_INPUT_SIZE } from '../../engine/lc0/encoding.js';
-import { LC0_POLICY_SIZE } from '../../engine/lc0/policy.js';
+import type { GameState } from '../../engine/game.js';
 import { hash32 } from '../../engine/rng.js';
 import { PMCTS_MAX_DEPTH } from '../../pmcts/config.js';
 import { pmctsRootOutput, type PmctsNodeView, type PmctsRootOutput } from '../../pmcts/particle.js';
 import { assertCounterRange } from '../../pmcts/thresholds.js';
 import { createBuffer, readBuffer, type GpuBufferLike } from '../device.js';
-import { MAX_MOVES, MOVE_LIST_WORDS, NONE, POSITION_WORDS, packPosition } from '../chess/layout.js';
-import { lc0PolicyTable } from '../chess/lc0.js';
-import { GpuPmctsKernels, type GpuPmctsBuffers } from './kernels.js';
+import { NONE } from '../chess/layout.js';
+import { PMCTS_PARTICLE_LIMIT, type GpuPmctsBuffers, type GpuPmctsGame, type GpuPmctsKernels } from './kernels.js';
 import { BATCH, BATCH_ERROR, EDGE_DATA, EDGE_WORDS, KIND_EXPANDED, NODE_WORDS, STAT, STAT_WORDS, batchWords } from './layout.js';
-import { PMCTS_PARTICLE_LIMIT } from './pmcts.wgsl.js';
 
 export interface GpuPmctsNetwork {
-  /** Runs on batch × 112 × 8 × 8 planes already on the GPU; the policy logits and WDL stay on the GPU */
+  /** Runs on batch positions' planes, written by the game's encode_planes, already on the GPU; the policy logits and WDL stay on
+   * the GPU */
   run(planes: GpuBufferLike, batch: number): Promise<{ readonly policy: GpuBufferLike; readonly wdl: GpuBufferLike }>;
   dispose?(): void;
 }
@@ -31,13 +26,13 @@ export interface GpuPmctsOptions {
   readonly iterations: number;
   readonly seed: number;
   readonly maxDepth?: number;
-  /** Lc0Evaluator's policyTemperature */
+  /** The evaluator's policy temperature (Lc0Evaluator's policyTemperature, 1 for Connect4Evaluator) */
   readonly policyTemperature?: number;
 }
 
 /** The deterministic stand-in network of the fake_network kernel, for tests and for runs without ONNX Runtime */
-export function fakeGpuNetwork(kernels: GpuPmctsKernels, batch: number): GpuPmctsNetwork {
-  const policy = createBuffer(kernels.device, batch * LC0_POLICY_SIZE * 4, 'pcz-fake-logits');
+export function fakeGpuNetwork<S extends GameState>(kernels: GpuPmctsKernels<S>, batch: number): GpuPmctsNetwork {
+  const policy = createBuffer(kernels.device, batch * kernels.game.policySize * 4, 'pcz-fake-logits');
   const wdl = createBuffer(kernels.device, batch * 3 * 4, 'pcz-fake-wdl');
   return {
     async run(planes, size) {
@@ -58,14 +53,16 @@ export class GpuPmcts {
   readonly policyTemperature: number;
   readonly nodeCapacity: number;
   readonly edgeCapacity: number;
-  readonly #kernels: GpuPmctsKernels;
+  readonly #kernels: GpuPmctsKernels<GameState>;
+  readonly #game: GpuPmctsGame<GameState>;
   readonly #network: GpuPmctsNetwork;
   readonly #buffers: GpuPmctsBuffers;
   readonly #key: number;
   #iteration = 0;
 
-  private constructor(kernels: GpuPmctsKernels, network: GpuPmctsNetwork, buffers: GpuPmctsBuffers, options: Required<GpuPmctsOptions>) {
+  private constructor(kernels: GpuPmctsKernels<GameState>, network: GpuPmctsNetwork, buffers: GpuPmctsBuffers, options: Required<GpuPmctsOptions>) {
     this.#kernels = kernels;
+    this.#game = kernels.game;
     this.#network = network;
     this.#buffers = buffers;
     this.particles = options.particles;
@@ -73,12 +70,12 @@ export class GpuPmcts {
     this.maxDepth = options.maxDepth;
     this.policyTemperature = options.policyTemperature;
     this.nodeCapacity = options.particles * options.iterations + 1;
-    this.edgeCapacity = this.nodeCapacity * MAX_MOVES;
+    this.edgeCapacity = this.nodeCapacity * kernels.game.maxMoves;
     this.#key = hash32(options.seed >>> 0);
   }
 
-  // Uploads the root, its game history (for repetitions and the network's history planes) and evaluates it (Alg. 2 step 2)
-  static async create(kernels: GpuPmctsKernels, root: ChessState, network: GpuPmctsNetwork, options: GpuPmctsOptions): Promise<GpuPmcts> {
+  // Uploads the root, with whatever the game packs alongside it (chess: its history), and evaluates it (Alg. 2 step 2)
+  static async create<S extends GameState>(kernels: GpuPmctsKernels<S>, root: S, network: GpuPmctsNetwork, options: GpuPmctsOptions): Promise<GpuPmcts> {
     const resolved: Required<GpuPmctsOptions> = {
       maxDepth: PMCTS_MAX_DEPTH,
       policyTemperature: 1,
@@ -93,25 +90,13 @@ export class GpuPmcts {
     }
     if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffff_ffff) throw new Error(`seed must be a u32, received ${String(seed)}`);
     assertCounterRange(iterations - 1, particles, maxDepth);
-    if (root.status().kind !== 'ongoing') throw new Error(`Cannot search a finished game (${root.fen()})`);
+    if (root.status().kind !== 'ongoing') throw new Error(`Cannot search a finished game (${root})`);
 
     const device = kernels.device;
+    const game = kernels.game;
     const nodeCapacity = particles * iterations + 1;
-    const edgeCapacity = nodeCapacity * MAX_MOVES;
-
-    const chain: Position[] = [positionFromFen(root.startFen)];
-    const keys: number[] = [NONE];
-    for (const id of root.history()) {
-      keys.push(moveKeyOf(id));
-      chain.push(makeMove(chain.at(-1)!, keys.at(-1)!));
-    }
-    const positions = new Uint32Array((nodeCapacity + chain.length - 1) * POSITION_WORDS);
-    packPosition(chain.at(-1)!, positions, 0, chain.length > 1 ? nodeCapacity + chain.length - 2 : NONE, keys.at(-1)!);
-    for (let k = 0; k < chain.length - 1; k++) {
-      packPosition(chain[k]!, positions, (nodeCapacity + k) * POSITION_WORDS, k === 0 ? NONE : nodeCapacity + k - 1, keys[k]!);
-    }
-
-    const rootKeys = legalMoveKeys(chain.at(-1)!);
+    const edgeCapacity = nodeCapacity * game.maxMoves;
+    const { positions, legalKeys: rootKeys } = game.packRoot(root, nodeCapacity);
     const nodes = new Uint32Array(NODE_WORDS);
     nodes.set([0, rootKeys.length, KIND_EXPANDED, 1]);
     const edges = new Uint32Array(rootKeys.length * EDGE_WORDS);
@@ -130,7 +115,7 @@ export class GpuPmcts {
       if (initial !== undefined) device.queue.writeBuffer(buffer, 0, new Uint8Array(initial.buffer, initial.byteOffset, initial.byteLength));
       return buffer;
     };
-    const table = lc0PolicyTable();
+    const table = game.policyTable?.();
     const buffers: GpuPmctsBuffers = {
       nodes: sized(nodeCapacity * NODE_WORDS, 'pcz-pmcts-nodes', nodes),
       child: sized(edgeCapacity, 'pcz-pmcts-child', new Uint32Array(rootKeys.length).fill(NONE)),
@@ -142,11 +127,11 @@ export class GpuPmcts {
       paths: sized(particles * maxDepth, 'pcz-pmcts-paths'),
       ends: sized(particles * 4, 'pcz-pmcts-ends'),
       selectParams: kernels.createSelectParams(),
-      staging: sized(particles * POSITION_WORDS, 'pcz-pmcts-staging'),
-      moves: sized(particles * MOVE_LIST_WORDS, 'pcz-pmcts-moves'),
+      staging: sized(particles * game.record, 'pcz-pmcts-staging'),
+      moves: sized(particles * game.moveListWords, 'pcz-pmcts-moves'),
       targets: sized(particles + 1, 'pcz-pmcts-targets', targets),
-      planes: sized(particles * LC0_INPUT_SIZE, 'pcz-pmcts-planes'),
-      policyTable: sized(table.length, 'pcz-pmcts-policy-table', new Uint32Array(table.buffer)),
+      planes: sized(particles * game.inputSize, 'pcz-pmcts-planes'),
+      ...(table ? { policyTable: sized(table.length, 'pcz-pmcts-policy-table', table) } : {}),
     };
     const search = new GpuPmcts(kernels, network, buffers, resolved);
     await search.#evaluate();
@@ -195,7 +180,8 @@ export class GpuPmcts {
     const edgeCount = header[BATCH.edgeCount]!;
     const nodes = await readBuffer(device, b.nodes, nodeCount * NODE_WORDS);
     const stats = new Float32Array((await readBuffer(device, b.stats, nodeCount * STAT_WORDS)).buffer);
-    const positions = await readBuffer(device, b.positions, nodeCount * POSITION_WORDS);
+    const { record, parentWord, moveWord } = this.#game;
+    const positions = await readBuffer(device, b.positions, nodeCount * record);
     const child = await readBuffer(device, b.child, edgeCount);
     return Array.from({ length: nodeCount }, (_, i): PmctsNodeView => {
       const start = nodes[i * NODE_WORDS]!;
@@ -203,8 +189,8 @@ export class GpuPmcts {
       const children = Array.from(child.subarray(start, start + count), (c) => (c === NONE ? -1 : c));
       return Object.freeze({
         index: i,
-        parent: i === 0 ? -1 : positions[i * POSITION_WORDS + 12]!,
-        action: i === 0 ? null : moveIdOf(positions[i * POSITION_WORDS + 13]!),
+        parent: i === 0 ? -1 : positions[i * record + parentWord]!,
+        action: i === 0 ? null : this.#game.moveId(positions[i * record + moveWord]!),
         kind: nodes[i * NODE_WORDS + 2] === KIND_EXPANDED ? 'expanded' : 'terminal',
         rawValue: stats[i * STAT_WORDS + STAT.rawValue]!,
         v: stats[i * STAT_WORDS + STAT.v]!,
@@ -220,13 +206,13 @@ export class GpuPmcts {
     const root = view[0]!;
     const edges = new Float32Array((await readBuffer(this.#kernels.device, this.#buffers.edges, root.children.length * EDGE_WORDS)).buffer);
     const keys = new Uint32Array(edges.buffer);
-    const moves = root.children.map((_, a) => moveIdOf(keys[a * EDGE_WORDS + EDGE_DATA.key]!));
+    const moves = root.children.map((_, a) => this.#game.moveId(keys[a * EDGE_WORDS + EDGE_DATA.key]!));
     const priors = root.children.map((_, a) => edges[a * EDGE_WORDS + EDGE_DATA.prior]!);
     const children = root.children.map((c) => (c === -1 ? null : { q: -view[c]!.v, visits: view[c]!.M }));
     return pmctsRootOutput(moves, priors, root.rawValue, root.v, children);
   }
 
   dispose(): void {
-    for (const buffer of Object.values(this.#buffers)) buffer.destroy();
+    for (const buffer of Object.values(this.#buffers)) buffer?.destroy();
   }
 }

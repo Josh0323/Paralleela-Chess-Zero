@@ -6,3 +6,4 @@ dist-app/
 app/public/models/
 artifacts/
 *.pb.gz
+training/
