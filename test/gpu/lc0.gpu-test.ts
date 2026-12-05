@@ -1,5 +1,5 @@
 // Gordon's WebGPU lc0 network against ONNX Runtime's CPU output for the same model, on identical float32 planes
-// Needs app/public/models/t1-256x10.onnx (npm run fetch-models); fails rather than skips without it
+// Needs app/public/models/t1-256x10.onnx (see the README); fails rather than skips without it
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -49,7 +49,7 @@ beforeAll(async () => {
     const { existsSync, readFileSync } = (await import('node:' + 'fs')) as NodeModules;
     const { fileURLToPath } = (await import('node:' + 'url')) as NodeModules;
     const modelPath = fileURLToPath(new URL('../../app/public/models/t1-256x10.onnx', import.meta.url));
-    if (!existsSync(modelPath)) throw new Error(`Model ${modelPath} is missing; run npm run fetch-models`);
+    if (!existsSync(modelPath)) throw new Error(`Model ${modelPath} is missing; see Quick start in the README`);
     const ort = (await import('onnxruntime-' + 'node')) as OrtNode;
     reference = createOrtNetwork(await ort.InferenceSession.create(modelPath), ort.Tensor);
     const dawn = await loadDawn();

@@ -2,20 +2,8 @@
 // comparisons, so it draws the same paths as ParticleMcts (src/pmcts/particle.ts)
 
 export const PARTICLE_WORKGROUP_SIZE = 64;
-export const PARTICLE_PARAMS_BYTES = 32;
-export const PARTICLE_END_BYTES = 16;
 
 export const PARTICLE_BINDINGS = Object.freeze({ nodes: 0, child: 1, thresh: 2, paths: 3, ends: 4, params: 5 });
-
-/** ends[n].status */
-export const PARTICLE_STATUS = Object.freeze({
-  OK: 0,
-  INVALID_NODE: 1,
-  TERMINAL_NODE: 2,
-  EMPTY_NODE: 3,
-  DEPTH_OVERFLOW: 4,
-  INVALID_SLOT: 5,
-});
 
 export const PARTICLE_WGSL = /* wgsl */ `
 const NONE: u32 = 0xffffffffu;

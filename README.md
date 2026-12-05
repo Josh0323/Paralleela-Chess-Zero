@@ -42,7 +42,7 @@ src/
   gpu/            device helpers; chess/ WGSL chess rules and lc0 encoder; lc0/ the WebGPU lc0 network; pmcts/ PMCTS on the GPU
 app/              browser UI (Vite): board, settings and the engine in a Web Worker
 test/             Vitest suites; test/gpu/*.gpu-test.ts run on real WebGPU through dawn.node
-scripts/          run-gpu-tests, fetch-models, generate-lc0-reference
+scripts/          run-gpu-tests, generate-lc0-reference
 docs/benchmarks/  raw benchmark reports and figures from milestones 2 and 3
 ```
 

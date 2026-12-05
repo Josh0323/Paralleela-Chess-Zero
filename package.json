@@ -16,8 +16,7 @@
     "dev": "vite --config app/vite.config.ts",
     "build:app": "vite build --config app/vite.config.ts",
     "preview": "vite preview --config app/vite.config.ts",
-    "typecheck:app": "tsc -p app/tsconfig.json",
-    "fetch-models": "node scripts/fetch-models.mjs"
+    "typecheck:app": "tsc -p app/tsconfig.json"
   },
   "dependencies": {
     "@lichess-org/chessground": "10.5.0",

@@ -81,7 +81,7 @@ describe('Lc0Evaluator', () => {
   });
 });
 
-// The real network checks need app/public/models/t1-256x10.onnx (npm run fetch-models); they skip without it
+// The real network checks need app/public/models/t1-256x10.onnx (see the README); they skip without it
 interface NodeModules {
   existsSync(path: string): boolean;
   readFileSync(path: string): Uint8Array;

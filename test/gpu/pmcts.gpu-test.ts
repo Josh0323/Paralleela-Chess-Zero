@@ -1,5 +1,5 @@
 // GpuPmcts against ParticleMcts, its float64 CPU reference: same root, seed and network, so the same tree
-// The real-network tests need app/public/models/t1-256x10.onnx (npm run fetch-models) and fail without it
+// The real-network tests need app/public/models/t1-256x10.onnx (see the README) and fail without it
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 

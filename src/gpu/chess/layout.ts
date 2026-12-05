@@ -7,7 +7,7 @@
 //   13    move key that led here, or NONE
 //   14–15 zero
 
-import { BLACK, NO_SQUARE, createPosition, type Position } from '../../chess/mailbox/position.js';
+import { BLACK, NO_SQUARE, type Position } from '../../chess/mailbox/position.js';
 
 export const POSITION_WORDS = 16;
 export const NONE = 0xffffffff;
@@ -36,15 +36,6 @@ export function packPosition(position: Position, out: Uint32Array, offset: numbe
   out[offset + FIELD.move] = move;
   out[offset + 14] = 0;
   out[offset + 15] = 0;
-}
-
-// Recomputes the hash from the fields, so a GPU-written hash can be checked against it
-export function unpackPosition(words: Uint32Array, offset: number): Position {
-  const board = new Uint8Array(64);
-  for (let sq = 0; sq < 64; sq++) board[sq] = (words[offset + (sq >> 3)]! >>> (4 * (sq & 7))) & 15;
-  const flags = words[offset + FIELD.flags]!;
-  const ep = (flags >>> 8) & 127;
-  return createPosition(board, flags & 1 ? BLACK : 0, (flags >>> 1) & 15, ep === 64 ? NO_SQUARE : ep, flags >>> 16, words[offset + FIELD.fullmoves]!);
 }
 
 export function packPositions(positions: readonly Position[]): Uint32Array {
