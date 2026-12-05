@@ -7,6 +7,7 @@ export type {
   Search,
   SearchOptions,
   SearchParams,
+  SearchProgress,
   SearchResult,
   Wdl,
 } from './contract.js';

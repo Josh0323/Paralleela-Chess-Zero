@@ -6,15 +6,20 @@ export type SideChoice = 'w' | 'b' | 'random' | 'engine' | 'analysis';
 export interface GameSettings {
   readonly engineId: string;
   readonly side: SideChoice;
+  /** A hard cap, not a target: the search also stops early at timeLimitMs, whichever comes first */
   readonly nodes: number;
+  /** Seconds; 0 means no time limit, just the node cap */
+  readonly timeLimitSeconds: number;
   readonly device: Device;
   readonly search: SearchMode;
 }
 
 export const NODES_MIN = 1;
-export const NODES_MAX = 10_000;
+export const NODES_MAX = 1_000_000;
+export const TIME_LIMIT_MIN = 0;
+export const TIME_LIMIT_MAX = 600;
 // An empty engineId means the first model in models.json
-export const DEFAULT_SETTINGS: GameSettings = { engineId: '', side: 'w', nodes: 100, device: 'cpu', search: 'tree' };
+export const DEFAULT_SETTINGS: GameSettings = { engineId: '', side: 'w', nodes: 100, timeLimitSeconds: 0, device: 'cpu', search: 'tree' };
 
 const STORAGE_KEY = 'pcz.settings.v1';
 
@@ -27,12 +32,16 @@ export function sanitizeSettings(value: unknown): GameSettings {
     typeof raw['nodes'] === 'number' && Number.isFinite(raw['nodes'])
       ? Math.min(NODES_MAX, Math.max(NODES_MIN, Math.round(raw['nodes'])))
       : DEFAULT_SETTINGS.nodes;
+  const timeLimitSeconds =
+    typeof raw['timeLimitSeconds'] === 'number' && Number.isFinite(raw['timeLimitSeconds'])
+      ? Math.min(TIME_LIMIT_MAX, Math.max(TIME_LIMIT_MIN, Math.round(raw['timeLimitSeconds'])))
+      : DEFAULT_SETTINGS.timeLimitSeconds;
   const device = raw['device'] === 'cpu' || raw['device'] === 'gpu' ? raw['device'] : DEFAULT_SETTINGS.device;
   const search =
     raw['search'] === 'tree' || raw['search'] === 'batched' || raw['search'] === 'pmcts' || raw['search'] === 'policy'
       ? raw['search']
       : DEFAULT_SETTINGS.search;
-  return { engineId, side, nodes, device, search };
+  return { engineId, side, nodes, timeLimitSeconds, device, search };
 }
 
 export function loadSettings(): GameSettings {

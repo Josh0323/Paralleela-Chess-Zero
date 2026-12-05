@@ -11,13 +11,14 @@ import { BATCH_SIZE, absoluteModelUrl, engineName, loadManifest, resolveEngine, 
 import { parseGame } from './pgn';
 import { openPromotionPicker } from './promotion';
 import { arrowMoves, nodesPerSecond, sanOf, topMoves, wdlForWhite, type WhiteWdl } from './report';
-import { DEFAULT_SETTINGS, NODES_MAX, NODES_MIN, loadSettings, sanitizeSettings, saveSettings, type GameSettings, type SideChoice } from './settings';
+import { DEFAULT_SETTINGS, NODES_MAX, NODES_MIN, TIME_LIMIT_MAX, TIME_LIMIT_MIN, loadSettings, sanitizeSettings, saveSettings, type GameSettings, type SideChoice } from './settings';
 
 const DEVICES: readonly [Device, string][] = [
   ['cpu', 'CPU (WebAssembly)'],
   ['gpu', 'GPU (WebGPU)'],
 ];
 const HAS_WEBGPU = 'gpu' in navigator;
+const TOP_MOVES_SHOWN = 16;
 
 const SEARCH_MODES: readonly [SearchMode, string][] = [
   ['tree', 'Tree search (PUCT)'],
@@ -99,6 +100,15 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     step: '1',
     value: String(settings.nodes),
   });
+  const timeLimitInput = el('input', {
+    id: 'timeLimitSeconds',
+    name: 'timeLimitSeconds',
+    type: 'number',
+    min: String(TIME_LIMIT_MIN),
+    max: String(TIME_LIMIT_MAX),
+    step: '1',
+    value: String(settings.timeLimitSeconds),
+  });
   const radios = <T extends string>(name: string, options: readonly [T, string][], checked: T) =>
     options.map(([value, label]) => el('label', {}, el('input', { type: 'radio', name, value, checked: checked === value }), label));
   const deviceRadios = radios('device', DEVICES, settings.device);
@@ -110,7 +120,13 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     el('fieldset', {}, el('legend', {}, 'Engine'), engineList, modelStatus, clearCacheButton),
     el('fieldset', {}, el('legend', {}, 'Network runs on'), el('div', { class: 'choices' }, ...deviceRadios), HAS_WEBGPU ? '' : el('p', { class: 'muted' }, 'WebGPU is not available in this browser')),
     el('fieldset', {}, el('legend', {}, 'Move choice'), el('div', { class: 'choices' }, ...searchRadios)),
-    el('fieldset', {}, el('legend', {}, 'Nodes per move'), nodesInput, el('span', { class: 'muted' }, ` ${NODES_MIN}–${NODES_MAX}`)),
+    el(
+      'fieldset',
+      {},
+      el('legend', {}, 'Search budget'),
+      el('label', {}, 'Nodes (hard cap) ', nodesInput, el('span', { class: 'muted' }, ` ${NODES_MIN}–${NODES_MAX}`)),
+      el('label', {}, 'Time limit (s) ', timeLimitInput, el('span', { class: 'muted' }, ' 0 = none; the search stops at whichever limit comes first')),
+    ),
     el('fieldset', {}, el('legend', {}, 'Play as'), el('div', { class: 'choices' }, ...radios('side', SIDES, settings.side))),
   );
   settingsForm.addEventListener('submit', (event) => event.preventDefault());
@@ -118,13 +134,14 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
     const prev = settings;
     settings = readSettings();
     nodesInput.value = String(settings.nodes);
+    timeLimitInput.value = String(settings.timeLimitSeconds);
     saveSettings(settings);
     if (settings.engineId !== prev.engineId || settings.device !== prev.device) loadEngine();
     if (settings.side !== prev.side) changeSide();
     if (settings.search !== prev.search) {
       log(`Move choice: ${SEARCH_MODES.find(([mode]) => mode === settings.search)?.[1]}, from the next engine move`);
     }
-    if (settings.nodes !== prev.nodes || settings.search !== prev.search) dispatch({ type: 'reanalyse' });
+    if (settings.nodes !== prev.nodes || settings.timeLimitSeconds !== prev.timeLimitSeconds || settings.search !== prev.search) dispatch({ type: 'reanalyse' });
     render();
   });
 
@@ -175,6 +192,8 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
   function searchParams(next: GameState): SearchParams {
     return {
       nodes: settings.nodes,
+      // 0 means no time limit; exactOptionalPropertyTypes requires omitting the key rather than passing undefined
+      ...(settings.timeLimitSeconds > 0 ? { timeLimitMs: settings.timeLimitSeconds * 1000 } : {}),
       // TODO(Ethan): confirm these PUCT defaults (exploration schedule, unvisited Q)
       exploration: MUZERO_EXPLORATION,
       unvisitedValue: 0,
@@ -214,10 +233,12 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
   function readSettings(): GameSettings {
     const data = new FormData(settingsForm);
     const nodes = data.get('nodes');
+    const timeLimitSeconds = data.get('timeLimitSeconds');
     return sanitizeSettings({
       engineId: String(data.get('engine') ?? settings.engineId),
       side: data.get('side') ?? settings.side,
       nodes: nodes === null || nodes === '' ? settings.nodes : Number(nodes),
+      timeLimitSeconds: timeLimitSeconds === null || timeLimitSeconds === '' ? settings.timeLimitSeconds : Number(timeLimitSeconds),
       device: data.get('device') ?? settings.device,
       search: data.get('search') ?? settings.search,
     });
@@ -295,6 +316,9 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
         dispatch({ type: 'engineMove', requestId: message.requestId, report: message.report });
         break;
       }
+      case 'progress':
+        dispatch({ type: 'engineProgress', requestId: message.requestId, report: message.report });
+        break;
     }
   }
 
@@ -368,6 +392,7 @@ export function renderGame(root: HTMLElement, start?: ChessState): void {
 
     // Policy only runs no simulations
     nodesInput.disabled = settings.search === 'policy';
+    timeLimitInput.disabled = settings.search === 'policy';
 
     // A game started from a FEN may begin with Black to move and a later move number
     const [, side, , , , fullmove] = state.position.startFen.split(' ');
@@ -413,7 +438,7 @@ function engineInfo(state: GameState): HTMLElement[] {
 
 function searchInfo({ root, report }: LastSearch, label: string): HTMLElement[] {
   const nps = nodesPerSecond(report);
-  const rows = topMoves(root, report).map((move) =>
+  const rows = topMoves(root, report, TOP_MOVES_SHOWN).map((move) =>
     el(
       'tr',
       {},

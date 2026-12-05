@@ -6,6 +6,7 @@ import {
   MUZERO_EXPLORATION,
   createPuctSearch,
   policySearch,
+  treeSearch,
   type Evaluator,
   type ExplorationSchedule,
   type Search,
@@ -58,6 +59,49 @@ describe.each(SEARCHES)('%s search', (_name, search) => {
       dispose: async () => {},
     };
     await expect(search(START.snapshot(), PARAMS, unnormalized)).rejects.toThrow(/sum to 1/);
+  });
+});
+
+// A fake SearchTree whose step() takes a fixed, controllable amount of real time, so the generic
+// treeSearch driver's time limit and onProgress throttling can be tested without depending on how
+// fast any real search happens to run
+function fakeSearch(totalSteps: number, stepDelayMs: number): Search {
+  return treeSearch(async (root) => {
+    const moves = root.legalMoveIds();
+    let n = 0;
+    return {
+      get nodes() {
+        return n;
+      },
+      get done() {
+        return n >= totalSteps;
+      },
+      async step() {
+        if (stepDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, stepDelayMs));
+        n++;
+      },
+      root: () => ({ wdl: null, children: moves.map((move, i) => ({ move, visits: i === 0 ? n : 0, q: 0, prior: i === 0 ? 1 : 0 })) }),
+    };
+  });
+}
+
+describe('treeSearch time limit and progress', () => {
+  it('stops at the time limit before the node budget', async () => {
+    const search = fakeSearch(1000, 5);
+    const result = await search(START.snapshot(), { ...PARAMS, nodes: 1000, timeLimitMs: 20 }, hashEvaluator(1));
+    expect(result.stopReason).toBe('time');
+    expect(result.nodes).toBeGreaterThan(0);
+    expect(result.nodes).toBeLessThan(1000);
+  });
+
+  it('reports growing progress while it keeps searching', async () => {
+    const search = fakeSearch(25, 8);
+    const progressNodes: number[] = [];
+    const result = await search(START.snapshot(), { ...PARAMS, nodes: 25 }, hashEvaluator(1), { onProgress: (p) => progressNodes.push(p.nodes) });
+    expect(result.stopReason).toBe('budget');
+    expect(progressNodes.length).toBeGreaterThan(0);
+    for (let i = 1; i < progressNodes.length; i++) expect(progressNodes[i]!).toBeGreaterThanOrEqual(progressNodes[i - 1]!);
+    expect(progressNodes.at(-1)!).toBeLessThanOrEqual(result.nodes);
   });
 });
 

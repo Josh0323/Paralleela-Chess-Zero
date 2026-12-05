@@ -58,6 +58,8 @@ export function createWorkerHost(onMessage: (message: HostMessage) => void): Eng
         return;
       }
     }
+    // A progress tick for a request that was stopped, or already answered, is stale
+    if (message.type === 'progress' && (stopping.has(message.requestId) || !inFlight.has(message.requestId))) return;
     emit(message);
   }
 

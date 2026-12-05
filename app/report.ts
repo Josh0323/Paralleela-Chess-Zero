@@ -1,6 +1,6 @@
 import type { ChessState, Color, MoveId } from '../src/index.js';
 import type { Wdl } from '../src/engine/contract.js';
-import { currentAnalysis, type EngineReport, type GameState } from './controller';
+import { currentAnalysis, type EngineProgressReport, type EngineReport, type GameState } from './controller';
 
 export interface WhiteWdl {
   readonly white: number;
@@ -29,7 +29,7 @@ export function sanOf(position: ChessState, move: string): string {
   }
 }
 
-export function topMoves(root: ChessState, report: EngineReport, count = 3): TopMove[] {
+export function topMoves(root: ChessState, report: EngineReport | EngineProgressReport, count = 3): TopMove[] {
   const total = report.children.reduce((sum, child) => sum + child.visits, 0);
   return [...report.children]
     .sort((a, b) => b.visits - a.visits || b.prior - a.prior)
@@ -43,7 +43,7 @@ export function topMoves(root: ChessState, report: EngineReport, count = 3): Top
     }));
 }
 
-export function nodesPerSecond(report: EngineReport): number | null {
+export function nodesPerSecond(report: EngineReport | EngineProgressReport): number | null {
   return report.timeMs > 0 ? report.nodes / (report.timeMs / 1000) : null;
 }
 

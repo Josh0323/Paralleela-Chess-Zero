@@ -1,4 +1,4 @@
-import type { Evaluator, ModelEntry } from '../../src/index.js';
+import type { Evaluator, ModelEntry, SearchProgress } from '../../src/index.js';
 import type { Device, EngineChoice } from '../models';
 import { errorMessage, type HostMessage, type WorkerRequest } from './host';
 import { loadModelBytes } from './model-cache';
@@ -87,7 +87,11 @@ async function runSearch(request: Extract<WorkerRequest, { type: 'search' }>): P
       if (flag.aborted) throw new Error('Search was stopped before it started');
       if (!evaluator) throw new Error('Engine is not ready');
       const begin = performance.now();
-      const result = await modelSearches[mode ?? 'tree'](start, params, evaluator, { signal: flag, yieldNow });
+      const onProgress = (progress: SearchProgress) => {
+        if (flag.aborted) return;
+        scope.postMessage({ type: 'progress', requestId, report: { ...progress, timeMs: performance.now() - begin } });
+      };
+      const result = await modelSearches[mode ?? 'tree'](start, params, evaluator, { signal: flag, yieldNow, onProgress });
       scope.postMessage({ type: 'result', requestId, report: { ...result, timeMs: performance.now() - begin } });
     } catch (error) {
       scope.postMessage({ type: 'error', requestId, message: errorMessage(error) });

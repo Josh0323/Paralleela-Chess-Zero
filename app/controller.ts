@@ -1,7 +1,9 @@
 import { ChessState, opponent, type Color, type DrawReason, type LegalMove } from '../src/index.js';
-import type { SearchResult } from '../src/engine/contract.js';
+import type { SearchProgress, SearchResult } from '../src/engine/contract.js';
 
 export type EngineReport = SearchResult & { readonly timeMs: number };
+/** The root as it stands while a search is still running */
+export type EngineProgressReport = SearchProgress & { readonly timeMs: number };
 
 export type GameResult =
   | { readonly kind: 'checkmate'; readonly winner: Color }
@@ -28,7 +30,8 @@ export type Turn =
 
 export interface LastSearch {
   readonly root: ChessState;
-  readonly report: EngineReport;
+  /** A finished search's report, or a live one while it is still running */
+  readonly report: EngineReport | EngineProgressReport;
 }
 
 /** One ply taken back, with what is needed to replay it exactly */
@@ -63,6 +66,8 @@ export type GameEvent =
   | { readonly type: 'humanMove'; readonly move: string }
   | { readonly type: 'step' }
   | { readonly type: 'engineMove'; readonly requestId: number; readonly report: EngineReport }
+  /** The analysed position's search is still running; updates the live best move without ending the turn */
+  | { readonly type: 'engineProgress'; readonly requestId: number; readonly report: EngineProgressReport }
   /** Takes back the last move; against the engine, back to the human's previous move so the engine does not replay at once */
   | { readonly type: 'undo' }
   /** Replays the most recent take-back */
@@ -144,6 +149,11 @@ export function reduce(state: GameState, event: GameEvent): GameState {
         redo: [],
       });
     }
+
+    // Only while analysing: the request stays in flight, and only its live best-move report changes
+    case 'engineProgress':
+      if (!awaiting(state, event.requestId) || state.turn.kind !== 'analysis') return state;
+      return { ...state, analysis: { root: state.position, report: event.report } };
 
     case 'undo': {
       const { startFen, moves } = state.position.snapshot();

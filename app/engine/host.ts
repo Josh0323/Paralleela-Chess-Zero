@@ -1,6 +1,6 @@
 import type { ChessStateSnapshot } from '../../src/index.js';
 import type { SearchParams } from '../../src/engine/contract.js';
-import type { EngineReport } from '../controller';
+import type { EngineProgressReport, EngineReport } from '../controller';
 import type { Device, EngineChoice, SearchMode } from '../models';
 
 export type HostMessage =
@@ -10,6 +10,8 @@ export type HostMessage =
   | { readonly type: 'ready'; readonly device: Device }
   | { readonly type: 'error'; readonly message: string; readonly requestId?: number }
   | { readonly type: 'result'; readonly requestId: number; readonly report: EngineReport }
+  /** A throttled snapshot of the root while a search is still running */
+  | { readonly type: 'progress'; readonly requestId: number; readonly report: EngineProgressReport }
   | { readonly type: 'log'; readonly message: string };
 
 export type WorkerRequest =
