@@ -1,6 +1,5 @@
 // The PMCTS tree when it lives only on the GPU
-// Node headers, child slots and thresholds use FlatTree's layout (src/pmcts/tree.ts), so the Phase B particle-selection kernel
-// reads this tree unchanged; the per-node statistics and per-edge data below are what the CPU search keeps in PmctsNode
+// Node headers, child slots and thresholds use FlatTree's layout (src/pmcts/tree.ts), so the particle kernel reads it unchanged
 
 export { NODE_WORDS } from '../../pmcts/tree.js';
 

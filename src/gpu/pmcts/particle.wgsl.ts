@@ -1,11 +1,5 @@
-/**
- * Phase B particle selection kernel (docs/MILESTONE3_PHASE_B_PMCTS_SPEC.md §7)
- *
- * One invocation per particle. Each invocation walks from the root on its own, drawing u = hash32(key ^ counter) >> 8 and taking the
- * first edge with u < T_a, and writes only its own path region and end record. There are no atomics, no barriers and no shared
- * mutable state, so particles traverse concurrently and the result is a pure function of the inputs. The kernel performs no
- * floating-point arithmetic: every decision is an integer comparison, matching src/pmcts/select-cpu.ts exactly
- */
+// Particle selection (Ethan's Phase B kernel): one invocation per particle walks from the root on its own, using only integer
+// comparisons, so it matches src/pmcts/select-cpu.ts exactly
 
 export const PARTICLE_WORKGROUP_SIZE = 64;
 export const PARTICLE_PARAMS_BYTES = 32;

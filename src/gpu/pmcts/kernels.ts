@@ -1,5 +1,4 @@
 // Host side of the GPU PMCTS kernels: compiled once, dispatched on caller-owned buffers
-// Ethan's Phase B particle-selection kernel (src/gpu/particle-select.wgsl.ts) is compiled as it is and reads the same tree
 
 import { PMCTS_ETA } from '../../pmcts/config.js';
 import { BUFFER_USAGE, withErrorScopes, type GpuBufferLike, type GpuComputePipelineLike } from '../device.js';
@@ -7,7 +6,7 @@ import { LC0_BINDINGS } from '../chess/lc0.wgsl.js';
 import { MOVE_LIST_WORDS } from '../chess/layout.js';
 import { compileKernels, type GpuChessRules } from '../chess/rules.js';
 import { RULES_BINDINGS } from '../chess/rules.wgsl.js';
-import { PARTICLE_BINDINGS, PARTICLE_WGSL, PARTICLE_WORKGROUP_SIZE } from '../particle-select.wgsl.js';
+import { PARTICLE_BINDINGS, PARTICLE_WGSL, PARTICLE_WORKGROUP_SIZE } from './particle.wgsl.js';
 import { PMCTS_BINDINGS, PMCTS_WGSL } from './pmcts.wgsl.js';
 
 const ENTRY_POINTS = [

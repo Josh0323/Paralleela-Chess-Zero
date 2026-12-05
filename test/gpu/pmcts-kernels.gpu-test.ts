@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ChessState, Lc0Evaluator, PMCTS_V4_TABLE1_PUCT, type SearchParams } from '../../src/index.js';
 import { readAttentionNetwork } from '../../src/engine/lc0/attention-weights.js';
-import { acquireSelectionDevice, type AcquiredDevice, type GpuLike } from '../../src/gpu/device.js';
+import { acquireDevice, type AcquiredDevice, type GpuLike } from '../../src/gpu/device.js';
 import { GpuChessRules } from '../../src/gpu/chess/rules.js';
 import { F16_MIXED, F32 } from '../../src/gpu/lc0/kernels.wgsl.js';
 import { createWebGpuLc0Network, type WebGpuLc0Network } from '../../src/gpu/lc0/network.js';
@@ -41,7 +41,7 @@ beforeAll(async () => {
     const { fileURLToPath } = (await import(NODE_URL)) as { fileURLToPath(url: URL): string };
     const bytes = readFileSync(fileURLToPath(new URL('../../app/public/models/t1-256x10.onnx', import.meta.url)));
     const dawn = await loadDawn();
-    acquired = await acquireSelectionDevice(dawn.create(adapterFlags()) as unknown as GpuLike, { optionalFeatures: ['shader-f16'] });
+    acquired = await acquireDevice(dawn.create(adapterFlags()) as unknown as GpuLike, { optionalFeatures: ['shader-f16'] });
     network = await createWebGpuLc0Network(acquired.device, readAttentionNetwork(bytes), { precision: F16_MIXED });
     resident = { run: (planes, batch) => network.runResident(planes, batch) };
     network32 = await createWebGpuLc0Network(acquired.device, readAttentionNetwork(bytes), { precision: F32 });

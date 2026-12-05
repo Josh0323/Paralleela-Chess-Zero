@@ -13,7 +13,7 @@ import type { Evaluator } from '../../src/engine/contract.js';
 import { ParticleMcts, PmctsError, assertIterationTrace, assertParticleTree, type IterationTrace } from '../../src/pmcts/index.js';
 import { F2_FEN, F4_FEN, FOOLS_MATE } from '../fixtures/mcts.js';
 import { DESCENT_ROOTS } from '../helpers/descent-workloads.js';
-import { hashEvaluator } from '../helpers/gpu.js';
+import { hashEvaluator } from '../helpers/hash-evaluator.js';
 import { scriptedEvaluator } from '../helpers/mcts.js';
 import { ScriptedSelector } from '../helpers/pmcts.js';
 

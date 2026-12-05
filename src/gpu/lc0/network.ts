@@ -52,7 +52,7 @@ export interface WebGpuLc0NetworkOptions {
   readonly tiling?: MatmulTiling;
   /**
    * Storage and accumulation types (default F32). Any f16 needs a device created with the 'shader-f16' feature
-   * (acquireSelectionDevice's optionalFeatures)
+   * (acquireDevice's optionalFeatures)
    */
   readonly precision?: Precision;
 }

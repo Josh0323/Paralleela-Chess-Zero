@@ -23,7 +23,7 @@ import {
   type OrtTensorConstructor,
 } from '../../src/index.js';
 import { readAttentionNetwork } from '../../src/engine/lc0/attention-weights.js';
-import { acquireSelectionDevice, type AcquiredDevice, type GpuLike } from '../../src/gpu/device.js';
+import { acquireDevice, type AcquiredDevice, type GpuLike } from '../../src/gpu/device.js';
 import { F16, F16_F32_ACCUMULATE, F16_MIXED, type Precision } from '../../src/gpu/lc0/kernels.wgsl.js';
 import { createWebGpuLc0Network, type WebGpuLc0Network } from '../../src/gpu/lc0/network.js';
 import { LC0_REFERENCE_POSITIONS } from '../fixtures/lc0-reference.js';
@@ -90,7 +90,7 @@ beforeAll(async () => {
     const ort = (await import(ORT_NODE)) as OrtNode;
     reference = createOrtNetwork(await ort.InferenceSession.create(modelPath), ort.Tensor);
     const dawn = await loadDawn();
-    acquired = await acquireSelectionDevice(dawn.create(adapterFlags()) as unknown as GpuLike, { optionalFeatures: ['shader-f16'] });
+    acquired = await acquireDevice(dawn.create(adapterFlags()) as unknown as GpuLike, { optionalFeatures: ['shader-f16'] });
     weightsBytes = readFileSync(modelPath);
     // A small first capacity, so the tests also exercise growing the activation buffers
     network = await createWebGpuLc0Network(acquired.device, readAttentionNetwork(weightsBytes), { initialCapacity: 4 });

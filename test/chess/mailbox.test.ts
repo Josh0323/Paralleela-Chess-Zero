@@ -17,7 +17,6 @@ import {
 } from '../../src/chess/mailbox/movegen.js';
 import { positionFromFen, positionToFen, squareName, type Position } from '../../src/chess/mailbox/position.js';
 import { createRng } from '../../src/index.js';
-import { structuralKey } from '../../src/gpu/move-key.js';
 import { PERFT_POSITIONS } from '../fixtures/perft-positions.js';
 
 const PROMOTION_LETTER = ['', '', 'n', 'b', 'r', 'q'];
@@ -25,12 +24,11 @@ const moveText = (key: number): string => squareName(keyFrom(key)) + squareName(
 const fenOf = (position: Position): string => positionToFen(position, epCaptureLegal(position));
 
 describe('move keys', () => {
-  it('match src/gpu/move-key.ts for every square pair and promotion', () => {
+  it('round-trip every square pair and promotion', () => {
     for (let from = 0; from < 64; from++) {
       for (let to = 0; to < 64; to++) {
         for (const promotion of [0, 2, 3, 4, 5]) {
           const key = moveKey(from, to, promotion);
-          expect(key).toBe(structuralKey(squareName(from) + squareName(to) + PROMOTION_LETTER[promotion]));
           expect([keyFrom(key), keyTo(key), keyPromotion(key)]).toEqual([from, to, promotion]);
         }
       }

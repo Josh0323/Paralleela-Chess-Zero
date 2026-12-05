@@ -23,7 +23,6 @@ interface ChildProcess {
 const fs = (await import('node:' + 'fs')) as FileSystem;
 const { spawnSync } = (await import('node:' + 'child_process')) as ChildProcess;
 const { tmpdir } = (await import('node:' + 'os')) as { tmpdir(): string };
-const proc = (globalThis as unknown as { process: { execPath: string; cwd(): string } }).process;
 
 interface OutArg {
   readonly path?: string | null;
@@ -48,7 +47,6 @@ const specifier: string = '../../scripts/bench-support.mjs';
 const support = (await import(specifier)) as BenchSupport;
 
 const ROOT = decodeURIComponent(new URL('../../', import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, '$1');
-const BENCH = `${ROOT}scripts/bench-gpu-select.mjs`;
 
 function tempDir(): string {
   return fs.mkdtempSync(`${tmpdir()}/pcz-bench-support-`);
@@ -73,19 +71,6 @@ describe('--out argument (§15.7)', () => {
       expect(r.path).toBeUndefined();
     },
   );
-
-  it('the benchmark runner exits 2, before any work, when --out has no value', () => {
-    const r = spawnSync(proc.execPath, [BENCH, '--out'], { cwd: ROOT, encoding: 'utf8' });
-    expect(r.status).toBe(2);
-    expect(r.stderr).toContain('--out needs a file path');
-    expect(r.stdout).not.toContain('===');
-  });
-
-  it('the benchmark runner exits 2, before any work, when the --out file already exists', () => {
-    const r = spawnSync(proc.execPath, [BENCH, '--out', 'package.json'], { cwd: ROOT, encoding: 'utf8' });
-    expect(r.status).toBe(2);
-    expect(r.stderr).toContain('already exists');
-  });
 });
 
 describe('copyNoOverwrite', () => {

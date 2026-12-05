@@ -1,5 +1,5 @@
 // Legal moves by generating pseudo-legal moves and keeping those that leave the mover's king unattacked
-// Moves are u32 keys in the layout of src/gpu/move-key.ts, so ascending keys are MoveId order
+// Moves are u32 keys ordered so that ascending keys are MoveId order
 
 import {
   BISHOP,
