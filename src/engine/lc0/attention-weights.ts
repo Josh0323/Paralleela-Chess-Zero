@@ -1,9 +1,11 @@
 /**
- * Weights of an lc0 attention-body network (T1/BT3/BT4), looked up by the stable names `lc0 leela2onnx` gives them
+ * Weights of an lc0 attention-body network (T1-256/T3/T82/BT3/BT4), looked up by the stable names `lc0 leela2onnx` gives them
  * The graph is checked against the architecture this code implements, so a different network fails here
+ * Supported variants: a fixed (PE_MAP) or learned (PE_DENSE) position encoding, and the activations lc0 uses in the FFNs and smolgen
  * Dense matrices are row-major [inputs × outputs]: y = x · W + b
  */
 
+import type { Activation } from '../../gpu/lc0/kernels.wgsl.js';
 import { LC0_INPUT_PLANES } from './encoding.js';
 import { readOnnxModel, type OnnxModel, type OnnxTensor } from './onnx.js';
 import { LC0_POLICY_SIZE } from './policy.js';
@@ -21,38 +23,58 @@ export interface LayerNorm {
   readonly epsilon: number;
 }
 
+/** dense2(activation(dense1 · x)) · alpha + x, then LayerNorm */
+export interface FfnWeights {
+  readonly dense1: Dense;
+  readonly activation: Activation;
+  readonly dense2: Dense;
+  readonly alpha: number;
+  readonly ln: LayerNorm;
+}
+
+/** Channels per attention head; every lc0 net but T1-512x15x8h uses 32 */
+export const LC0_HEAD_DEPTH = 32;
+
+/** The planes that a PE_DENSE network's position encoding is computed from: the side to move's and the opponent's pieces */
+export const LC0_DENSE_POSITION_PLANES = 12;
+
 export interface EncoderWeights {
   /** Columns [Q | K | V] */
   readonly qkv: Dense;
   readonly qkScale: number;
   readonly smolgen: {
     readonly compress: Dense;
-    /** Swish then LayerNorm */
+    /** Applied after dense1 and dense2, each then LayerNorm */
+    readonly activation: Activation;
     readonly dense1: Dense;
     readonly ln1: LayerNorm;
-    /** Swish then LayerNorm; outputs is heads × the generator's inputs */
+    /** outputs is heads × the generator's inputs */
     readonly dense2: Dense;
     readonly ln2: LayerNorm;
   };
   readonly out: Dense;
   readonly attentionAlpha: number;
   readonly ln1: LayerNorm;
-  /** Squared ReLU */
-  readonly ffn1: Dense;
-  readonly ffn2: Dense;
-  readonly ffnAlpha: number;
-  readonly ln2: LayerNorm;
+  readonly ffn: FfnWeights;
 }
 
 export interface AttentionNetworkWeights {
   readonly embedding: number;
   readonly heads: number;
   readonly encoders: readonly EncoderWeights[];
-  readonly positionEncoding: Float32Array;
+  /**
+   * Channels appended to each square's planes before the input embedding: a fixed [64 × channels] table (PE_MAP), or
+   * computed per position by a dense layer over the first 12 planes of every square, [64 · 12] → [64 · channels] (PE_DENSE)
+   */
+  readonly position: { readonly kind: 'table'; readonly table: Float32Array } | { readonly kind: 'dense'; readonly dense: Dense };
   readonly positionChannels: number;
+  /** Mish; PE_DENSE then applies inputLn */
   readonly inputEmbedding: Dense;
+  readonly inputLn: LayerNorm | undefined;
   readonly gateMul: Float32Array;
   readonly gateAdd: Float32Array;
+  /** PE_DENSE only: an FFN after the gates */
+  readonly inputFfn: FfnWeights | undefined;
   /** Shared by every encoder */
   readonly smolgenGenerator: Dense;
   readonly policy: {
@@ -97,6 +119,8 @@ export function attentionNetworkFromOnnx(model: OnnxModel): AttentionNetworkWeig
     return data instanceof Int32Array ? data : fail(`initializer ${name} is not an integer tensor`);
   };
   const scalar = (name: string): number => floats(name, [1])[0]!;
+  // lc0 leaves out a multiplication by 1
+  const alpha = (name: string): number => (model.initializers.has(`${name}/w`) ? scalar(`${name}/w`) : 1);
   const dense = (weightName: string, biasName: string | undefined, inputs: number, outputs?: number): Dense => {
     const t = tensor(weightName);
     if (t.dims.length !== 2 || t.dims[0] !== inputs || (outputs !== undefined && t.dims[1] !== outputs)) {
@@ -114,26 +138,63 @@ export function attentionNetworkFromOnnx(model: OnnxModel): AttentionNetworkWeig
     const epsilon = nodes.get(name)!.attributes.get('epsilon') ?? 1e-5;
     return { gamma: floats(`${name}/w/scale`, [size]), beta: floats(`${name}/w/bias`, [size]), epsilon };
   };
+  // The nodes lc0's MakeActivation emits under prefix; none emits nothing
+  const activation = (prefix: string): Activation => {
+    if (nodes.get(`${prefix}/mish`)?.opType === 'Mul') return mish(prefix), 'mish';
+    if (nodes.get(`${prefix}/swish`)?.opType === 'Mul') return expectNode(`${prefix}/swish/sigmoid`, 'Sigmoid'), 'swish';
+    if (nodes.get(`${prefix}/sqrrelu/sqr`)?.opType === 'Mul') return expectNode(`${prefix}/sqrrelu/relu`, 'Relu'), 'sqrrelu';
+    if (nodes.get(`${prefix}/relu`)?.opType === 'Relu') return 'relu';
+    const other = model.nodes.find((node) => node.name.startsWith(`${prefix}/`) && !/\/[wb]$/.test(node.name));
+    return other === undefined ? 'none' : fail(`node ${other.name} (${other.opType}) is an unsupported activation`);
+  };
+  const ffn = (prefix: string, size: number, lnName: string): FfnWeights => {
+    const dense1 = dense(`${prefix}/ffn/dense1/w/w`, `${prefix}/ffn/dense1/b/w`, size);
+    expectNode(`${prefix}/ffn/skip`, 'Add');
+    return {
+      dense1,
+      activation: activation(`${prefix}/ffn/dense1`),
+      dense2: dense(`${prefix}/ffn/dense2/w/w`, `${prefix}/ffn/dense2/b/w`, dense1.outputs, size),
+      alpha: alpha(`${prefix}/ffn/alpha`),
+      ln: layerNorm(lnName, size),
+    };
+  };
   const mish = (prefix: string): void => {
     expectNode(`${prefix}/mish/softplus`, 'Softplus');
     expectNode(`${prefix}/mish/tanh`, 'Tanh');
     expectNode(`${prefix}/mish`, 'Mul');
   };
 
-  const positionTensor = tensor('/const/pos_encoding');
-  if (positionTensor.dims.length !== 3 || positionTensor.dims[0] !== 1 || positionTensor.dims[1] !== 64) {
-    fail(`/const/pos_encoding has dims [${positionTensor.dims.join(', ')}], expected [1, 64, channels]`);
+  let position: AttentionNetworkWeights['position'];
+  let positionChannels: number;
+  if (model.initializers.has('/const/pos_encoding')) {
+    const t = tensor('/const/pos_encoding');
+    if (t.dims.length !== 3 || t.dims[0] !== 1 || t.dims[1] !== 64) {
+      fail(`/const/pos_encoding has dims [${t.dims.join(', ')}], expected [1, 64, channels]`);
+    }
+    positionChannels = t.dims[2]!;
+    position = { kind: 'table', table: floats('/const/pos_encoding') };
+  } else {
+    const inputs = 64 * LC0_DENSE_POSITION_PLANES;
+    const preprocess = dense('/attn_body/embedding/preprocess/matmul/w', '/attn_body/embedding/preprocess/add/w', inputs);
+    if (preprocess.outputs % 64 !== 0) fail(`the dense position encoding has ${preprocess.outputs} outputs, not 64 per square`);
+    expectNode('/attn_body/embedding/slice', 'Slice');
+    positionChannels = preprocess.outputs / 64;
+    position = { kind: 'dense', dense: preprocess };
   }
-  const positionChannels = positionTensor.dims[2]!;
   const inputEmbedding = dense('/attn_body/matmul/w', '/attn_body/add/w', LC0_INPUT_PLANES + positionChannels);
   const d = inputEmbedding.outputs;
   mish('/attn_body');
+  const learned = position.kind === 'dense';
+  const inputLn = learned ? layerNorm('/attn_body/ln', d) : undefined;
   const gateMul = floats('/ip_mul_gate/w', [64, d]);
   const gateAdd = floats('/ip_add_gate/w', [64, d]);
+  const inputFfn = learned ? ffn('/attn_body', d, '/attn_body/ln2') : undefined;
 
   const mhaShape = ints('/const/encoder0/mha/shape', [4]);
   const heads = mhaShape[2]!;
   if (mhaShape[1] !== 64 || heads * mhaShape[3]! !== d) fail(`encoder0 splits ${d} channels as [${mhaShape.join(', ')}]`);
+  // The attention kernel keeps a head's K and V for all 64 squares in 16 KB of workgroup memory, enough for 32 f32 channels
+  if (mhaShape[3] !== LC0_HEAD_DEPTH) fail(`its heads are ${mhaShape[3]} channels deep, not ${LC0_HEAD_DEPTH}`);
 
   const generatorTensor = tensor('/const/smolgen_w');
   if (generatorTensor.dims.length !== 2 || generatorTensor.dims[1] !== 64 * 64) {
@@ -150,29 +211,24 @@ export function attentionNetworkFromOnnx(model: OnnxModel): AttentionNetworkWeig
     const compress = dense(`${p}/smolgen/compress/w`, undefined, d);
     const dense1 = dense(`${p}/smolgen/dense1/w/w`, `${p}/smolgen/dense1/b/w`, 64 * compress.outputs);
     const dense2 = dense(`${p}/smolgen/dense2/w/w`, `${p}/smolgen/dense2/b/w`, dense1.outputs, heads * smolgenGenerator.inputs);
-    expectNode(`${p}/smolgen/dense1/swish/sigmoid`, 'Sigmoid');
-    expectNode(`${p}/smolgen/dense2/swish/sigmoid`, 'Sigmoid');
+    const smolgenActivation = activation(`${p}/smolgen/dense1`);
+    if (activation(`${p}/smolgen/dense2`) !== smolgenActivation) fail(`${p} smolgen's two activations differ`);
     expectNode(`${p}/smolgen/smol_weight_gen`, 'MatMul');
-    const ffn1 = dense(`${p}/ffn/dense1/w/w`, `${p}/ffn/dense1/b/w`, d);
-    expectNode(`${p}/ffn/dense1/sqrrelu/relu`, 'Relu');
-    expectNode(`${p}/ffn/dense1/sqrrelu/sqr`, 'Mul');
     encoders.push({
       qkv: concatDense([q, k, v]),
       qkScale: scalar(`${p}/mha/QK/scale/w`),
       smolgen: {
         compress,
+        activation: smolgenActivation,
         dense1,
         ln1: layerNorm(`${p}/smolgen/ln1`, dense1.outputs),
         dense2,
         ln2: layerNorm(`${p}/smolgen/ln2`, dense2.outputs),
       },
       out: dense(`${p}/mha/out/dense/w/w`, `${p}/mha/out/dense/b/w`, d, d),
-      attentionAlpha: scalar(`${p}/alpha*input/w`),
+      attentionAlpha: alpha(`${p}/alpha*input`),
       ln1: layerNorm(`${p}/ln1`, d),
-      ffn1,
-      ffn2: dense(`${p}/ffn/dense2/w/w`, `${p}/ffn/dense2/b/w`, ffn1.outputs, d),
-      ffnAlpha: scalar(`${p}/ffn/alpha/w`),
-      ln2: layerNorm(`${p}/ln2`, d),
+      ffn: ffn(p, d, `${p}/ln2`),
     });
   }
   if (encoders.length === 0) fail('there are no encoder layers');
@@ -204,11 +260,13 @@ export function attentionNetworkFromOnnx(model: OnnxModel): AttentionNetworkWeig
     embedding: d,
     heads,
     encoders,
-    positionEncoding: positionTensor.data instanceof Float32Array ? positionTensor.data : fail('/const/pos_encoding is not float32'),
+    position,
     positionChannels,
     inputEmbedding,
+    inputLn,
     gateMul,
     gateAdd,
+    inputFfn,
     smolgenGenerator,
     policy: {
       dense1: policyDense1,

@@ -229,8 +229,8 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) nwg: vec3u, @
 `;
 }
 
-/** In-place LayerNorm, one workgroup per row */
-export function layerNormWgsl(precision: Precision = F32): string {
+/** In-place LayerNorm, one workgroup per row; with gate, then x · G[row mod 64] + H[row mod 64] */
+export function layerNormWgsl(precision: Precision = F32, gate = false): string {
   return /* wgsl */ `
 ${header(precision)}
 struct Params { rows: u32, C: u32, eps: f32, _pad: u32 }
@@ -238,6 +238,7 @@ struct Params { rows: u32, C: u32, eps: f32, _pad: u32 }
 @group(0) @binding(1) var<storage, read_write> X: array<S>;
 @group(0) @binding(2) var<storage, read> gamma: array<S>;
 @group(0) @binding(3) var<storage, read> beta: array<S>;
+${gate ? '@group(0) @binding(4) var<storage, read> G: array<S>;\n@group(0) @binding(5) var<storage, read> H: array<S>;' : ''}
 
 const WG = ${LAYER_NORM_WORKGROUP}u;
 var<workgroup> red: array<f32, WG>;
@@ -265,13 +266,17 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) nwg: vec3u, @
   var q = 0.0;
   for (var i = lid.x; i < p.C; i += WG) { let d = f32(X[base + i]) - mean; q += d * d; }
   let inv = inverseSqrt(reduce(lid.x, q) / f32(p.C) + p.eps);
-  for (var i = lid.x; i < p.C; i += WG) { X[base + i] = S((f32(X[base + i]) - mean) * inv * f32(gamma[i]) + f32(beta[i])); }
+  let g = (row % 64u) * p.C;
+  for (var i = lid.x; i < p.C; i += WG) {
+    let y = (f32(X[base + i]) - mean) * inv * f32(gamma[i]) + f32(beta[i]);
+    X[base + i] = S(${gate ? 'y * f32(G[g + i]) + f32(H[g + i])' : 'y'});
+  }
 }
 `;
 }
 
-/** Each square's row: its input planes followed by its position encoding */
-export function embedInputWgsl(planes: number, positionChannels: number, precision: Precision = F32): string {
+/** Each square's row: its input planes followed by its position encoding, one per square or, with perPosition, per square of each position */
+export function embedInputWgsl(planes: number, positionChannels: number, precision: Precision = F32, perPosition = false): string {
   const width = planes + positionChannels;
   return /* wgsl */ `
 ${header(precision)}
@@ -294,8 +299,31 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) nwg: vec3u, @
   if (c < ${planes}u) {
     out[idx] = S(planes[(b * ${planes}u + c) * 64u + s]);
   } else {
-    out[idx] = position[s * ${positionChannels}u + c - ${planes}u];
+    out[idx] = position[${perPosition ? 'r' : 's'} * ${positionChannels}u + c - ${planes}u];
   }
+}
+`;
+}
+
+/** Each position's first count planes, square-major: out[b][s · count + c] = planes[b][c][s] */
+export function planeSliceWgsl(planes: number, count: number, precision: Precision = F32): string {
+  return /* wgsl */ `
+${header(precision)}
+struct Params { batch: u32, _a: u32, _b: u32, _c: u32 }
+@group(0) @binding(0) var<uniform> p: Params;
+@group(0) @binding(1) var<storage, read> planes: array<f32>;
+@group(0) @binding(2) var<storage, read_write> out: array<S>;
+
+${LINEAR_INDEX}
+
+@compute @workgroup_size(${LINEAR_WORKGROUP})
+fn main(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) nwg: vec3u, @builtin(local_invocation_id) lid: vec3u) {
+  let idx = linearIndex(wg, nwg, lid);
+  if (idx >= p.batch * ${64 * count}u) { return; }
+  let b = idx / ${64 * count}u;
+  let s = (idx / ${count}u) % 64u;
+  let c = idx % ${count}u;
+  out[idx] = S(planes[(b * ${planes}u + c) * 64u + s]);
 }
 `;
 }

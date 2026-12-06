@@ -5,7 +5,13 @@
  * Calls are serialized since they share the activation buffers
  */
 
-import type { AttentionNetworkWeights, Dense, LayerNorm } from '../../engine/lc0/attention-weights.js';
+import {
+  LC0_DENSE_POSITION_PLANES,
+  type AttentionNetworkWeights,
+  type Dense,
+  type FfnWeights,
+  type LayerNorm,
+} from '../../engine/lc0/attention-weights.js';
 import { LC0_INPUT_PLANES, LC0_INPUT_SIZE } from '../../engine/lc0/encoding.js';
 import type { Lc0Network, Lc0NetworkOutput } from '../../engine/lc0/network.js';
 import { LC0_POLICY_SIZE } from '../../engine/lc0/policy.js';
@@ -30,6 +36,7 @@ import {
   layerNormWgsl,
   matmulReduceWgsl,
   matmulWgsl,
+  planeSliceWgsl,
   policyWgsl,
   type Activation,
   type MatmulTiling,
@@ -100,6 +107,14 @@ interface GpuLayerNorm {
   readonly epsilon: number;
 }
 
+interface GpuFfn {
+  readonly dense1: GpuDense;
+  readonly activation: Activation;
+  readonly dense2: GpuDense;
+  readonly alpha: number;
+  readonly ln: GpuLayerNorm;
+}
+
 interface Step {
   readonly label: string;
   readonly pipeline: GpuComputePipelineLike;
@@ -145,15 +160,18 @@ export class WebGpuLc0Network implements Lc0Network {
   readonly #weightBuffers: GpuBufferLike[] = [];
   readonly #pipelines = new Map<string, GpuComputePipelineLike>();
   readonly #gpu: {
-    readonly position: GpuBufferLike;
+    readonly position: { readonly kind: 'table'; readonly table: GpuBufferLike } | { readonly kind: 'dense'; readonly dense: GpuDense };
     readonly inputEmbedding: GpuDense;
+    readonly inputLn: GpuLayerNorm | undefined;
     readonly gateMul: GpuBufferLike;
     readonly gateAdd: GpuBufferLike;
+    readonly inputFfn: GpuFfn | undefined;
     readonly generator: GpuDense;
     readonly encoders: readonly {
       readonly qkv: GpuDense;
       readonly qkScale: number;
       readonly compress: GpuDense;
+      readonly smolActivation: Activation;
       readonly smolDense1: GpuDense;
       readonly smolLn1: GpuLayerNorm;
       readonly smolDense2: GpuDense;
@@ -161,10 +179,7 @@ export class WebGpuLc0Network implements Lc0Network {
       readonly out: GpuDense;
       readonly attentionAlpha: number;
       readonly ln1: GpuLayerNorm;
-      readonly ffn1: GpuDense;
-      readonly ffn2: GpuDense;
-      readonly ffnAlpha: number;
-      readonly ln2: GpuLayerNorm;
+      readonly ffn: GpuFfn;
     }[];
     readonly policyDense1: GpuDense;
     readonly policyQk: GpuDense;
@@ -192,15 +207,21 @@ export class WebGpuLc0Network implements Lc0Network {
     this.#weights = weights;
     const w = weights;
     this.#gpu = {
-      position: this.#upload('position encoding', w.positionEncoding),
+      position:
+        w.position.kind === 'table'
+          ? { kind: 'table', table: this.#upload('position encoding', w.position.table) }
+          : { kind: 'dense', dense: this.#dense('position encoding', w.position.dense) },
       inputEmbedding: this.#dense('input embedding', w.inputEmbedding),
+      inputLn: w.inputLn === undefined ? undefined : this.#layerNorm('input embedding ln', w.inputLn),
       gateMul: this.#upload('gate mul', w.gateMul),
       gateAdd: this.#upload('gate add', w.gateAdd),
+      inputFfn: w.inputFfn === undefined ? undefined : this.#ffn('input embedding', w.inputFfn),
       generator: this.#dense('smolgen generator', w.smolgenGenerator),
       encoders: w.encoders.map((e, i) => ({
         qkv: this.#dense(`encoder${i} qkv`, e.qkv),
         qkScale: e.qkScale,
         compress: this.#dense(`encoder${i} smolgen compress`, e.smolgen.compress),
+        smolActivation: e.smolgen.activation,
         smolDense1: this.#dense(`encoder${i} smolgen dense1`, e.smolgen.dense1),
         smolLn1: this.#layerNorm(`encoder${i} smolgen ln1`, e.smolgen.ln1),
         smolDense2: this.#dense(`encoder${i} smolgen dense2`, e.smolgen.dense2),
@@ -208,10 +229,7 @@ export class WebGpuLc0Network implements Lc0Network {
         out: this.#dense(`encoder${i} out`, e.out),
         attentionAlpha: e.attentionAlpha,
         ln1: this.#layerNorm(`encoder${i} ln1`, e.ln1),
-        ffn1: this.#dense(`encoder${i} ffn1`, e.ffn1),
-        ffn2: this.#dense(`encoder${i} ffn2`, e.ffn2),
-        ffnAlpha: e.ffnAlpha,
-        ln2: this.#layerNorm(`encoder${i} ln2`, e.ln2),
+        ffn: this.#ffn(`encoder${i}`, e.ffn),
       })),
       policyDense1: this.#dense('policy dense1', w.policy.dense1),
       policyQk: this.#dense('policy qk', w.policy.qk),
@@ -384,10 +402,15 @@ export class WebGpuLc0Network implements Lc0Network {
     const bytes = storageBytes(this.#precision);
     const perPosition = Math.max(
       w.heads * 64 * 64 * bytes, // smolgen attention logits
-      64 * Math.max(...w.encoders.map((e) => e.ffn1.outputs), w.inputEmbedding.inputs, 3 * w.embedding) * bytes,
+      64 * Math.max(this.#maxFfn(), w.inputEmbedding.inputs, 3 * w.embedding) * bytes,
       LC0_INPUT_SIZE * 4,
     );
     return Math.floor(maxStorageBytes(this.#device.limits) / perPosition);
+  }
+
+  #maxFfn(): number {
+    const w = this.#weights;
+    return Math.max(...w.encoders.map((e) => e.ffn.dense1.outputs), w.inputFfn?.dense1.outputs ?? 0);
   }
 
   #allocate(capacity: number): Activations {
@@ -408,10 +431,13 @@ export class WebGpuLc0Network implements Lc0Network {
       return buffer;
     };
     const e0 = w.encoders[0]!.smolgen;
-    const maxFfn = Math.max(...w.encoders.map((e) => e.ffn1.outputs));
+    const maxFfn = this.#maxFfn();
 
     const input = storage('input planes', capacity * LC0_INPUT_SIZE, true);
     const embedIn = storage('embedding input', rows * w.inputEmbedding.inputs);
+    const learned = g.position.kind === 'dense';
+    const positionIn = learned ? storage('position encoding input', capacity * 64 * LC0_DENSE_POSITION_PLANES) : undefined;
+    const positionOut = learned ? storage('position encoding', rows * w.positionChannels) : undefined;
     const x = storage('residual stream', rows * d);
     const y = storage('post-attention', rows * d);
     const qkv = storage('qkv', rows * Math.max(3 * d, w.policy.qk.outputs));
@@ -515,11 +541,11 @@ export class WebGpuLc0Network implements Lc0Network {
         );
       }
     };
-    const layerNorm = (label: string, buffer: GpuBufferLike, ln: GpuLayerNorm, rowsPer: number): void =>
+    const layerNorm = (label: string, buffer: GpuBufferLike, ln: GpuLayerNorm, rowsPer: number, gate = false): void =>
       step(
         label,
-        layerNormWgsl(precision),
-        [buffer, ln.gamma, ln.beta],
+        layerNormWgsl(precision, gate),
+        gate ? [buffer, ln.gamma, ln.beta, g.gateMul, g.gateAdd] : [buffer, ln.gamma, ln.beta],
         (batch) =>
           params([
             ['u32', batch * rowsPer],
@@ -529,14 +555,38 @@ export class WebGpuLc0Network implements Lc0Network {
         (batch) => [...gridFor(batch * rowsPer), 1],
       );
 
+    // ffn.dense1: a → hidden; ffn.dense2: hidden → b with skip a; LN on b
+    const ffn = (label: string, a: GpuBufferLike, b: GpuBufferLike, f: GpuFfn): void => {
+      matmul(`${label} ffn1`, a, f.dense1, hidden, 64, f.activation);
+      matmul(`${label} ffn2`, hidden, f.dense2, b, 64, 'none', { residual: a, alpha: f.alpha });
+      layerNorm(`${label} ln2`, b, f.ln, 64);
+    };
+
+    if (g.position.kind === 'dense') {
+      step(
+        'position encoding input',
+        planeSliceWgsl(LC0_INPUT_PLANES, LC0_DENSE_POSITION_PLANES, precision),
+        [input, positionIn],
+        (batch) => params([['u32', batch]]),
+        (batch) => [...gridFor(Math.ceil((batch * 64 * LC0_DENSE_POSITION_PLANES) / LINEAR_WORKGROUP)), 1],
+      );
+      matmul('position encoding', positionIn!, g.position.dense, positionOut!, 1, 'none');
+    }
     step(
       'embed input',
-      embedInputWgsl(LC0_INPUT_PLANES, w.positionChannels, precision),
-      [input, g.position, embedIn],
+      embedInputWgsl(LC0_INPUT_PLANES, w.positionChannels, precision, learned),
+      [input, g.position.kind === 'table' ? g.position.table : positionOut, embedIn],
       (batch) => params([['u32', batch * 64]]),
       (batch) => [...gridFor(Math.ceil((batch * 64 * w.inputEmbedding.inputs) / LINEAR_WORKGROUP)), 1],
     );
-    matmul('input embedding', embedIn, g.inputEmbedding, x, 64, 'mish', { gate: true });
+    if (g.inputLn === undefined) {
+      matmul('input embedding', embedIn, g.inputEmbedding, x, 64, 'mish', { gate: true });
+    } else {
+      // PE_DENSE: LayerNorm before the gates, then an FFN that ends in x
+      matmul('input embedding', embedIn, g.inputEmbedding, y, 64, 'mish');
+      layerNorm('input embedding ln', y, g.inputLn, 64, true);
+      ffn('input embedding', y, x, g.inputFfn!);
+    }
 
     // Encoders: x → (attention + skip, LN) → y → (FFN + skip, LN) → x
     const attentionSource = attentionWgsl(d, w.heads, precision);
@@ -544,9 +594,9 @@ export class WebGpuLc0Network implements Lc0Network {
       const p = `encoder${i}`;
       matmul(`${p} qkv`, x, e.qkv, qkv, 64, 'none');
       matmul(`${p} smolgen compress`, x, e.compress, smolCompressed, 64, 'none');
-      matmul(`${p} smolgen dense1`, smolCompressed, e.smolDense1, smolHidden, 1, 'swish');
+      matmul(`${p} smolgen dense1`, smolCompressed, e.smolDense1, smolHidden, 1, e.smolActivation);
       layerNorm(`${p} smolgen ln1`, smolHidden, e.smolLn1, 1);
-      matmul(`${p} smolgen dense2`, smolHidden, e.smolDense2, smolGenInput, 1, 'swish');
+      matmul(`${p} smolgen dense2`, smolHidden, e.smolDense2, smolGenInput, 1, e.smolActivation);
       layerNorm(`${p} smolgen ln2`, smolGenInput, e.smolLn2, 1);
       matmul(`${p} smolgen generate`, smolGenInput, g.generator, smolLogits, w.heads, 'none');
       step(
@@ -562,9 +612,7 @@ export class WebGpuLc0Network implements Lc0Network {
       );
       matmul(`${p} out`, attention, e.out, y, 64, 'none', { residual: x, alpha: e.attentionAlpha });
       layerNorm(`${p} ln1`, y, e.ln1, 64);
-      matmul(`${p} ffn1`, y, e.ffn1, hidden, 64, 'sqrrelu');
-      matmul(`${p} ffn2`, hidden, e.ffn2, x, 64, 'none', { residual: y, alpha: e.ffnAlpha });
-      layerNorm(`${p} ln2`, x, e.ln2, 64);
+      ffn(p, y, x, e.ffn);
     });
 
     // Policy head
@@ -630,6 +678,16 @@ export class WebGpuLc0Network implements Lc0Network {
       outputs: dense.outputs,
       weights: this.#upload(`${label} weights`, dense.weights),
       bias: dense.bias === undefined ? undefined : this.#upload(`${label} bias`, dense.bias),
+    };
+  }
+
+  #ffn(label: string, ffn: FfnWeights): GpuFfn {
+    return {
+      dense1: this.#dense(`${label} ffn1`, ffn.dense1),
+      activation: ffn.activation,
+      dense2: this.#dense(`${label} ffn2`, ffn.dense2),
+      alpha: ffn.alpha,
+      ln: this.#layerNorm(`${label} ln2`, ffn.ln),
     };
   }
 
