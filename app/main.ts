@@ -1,36 +1,30 @@
 import './style.css';
-import { ChessState } from '../src/index.js';
 import { chessUi } from './chess';
 import { connect4Ui } from './connect4';
-import { el, log } from './dom';
-import { errorMessage } from './engine/host';
 import { renderGame } from './game';
-import { GAMES } from './models';
+import type { Game } from './models';
 
-// ?fen=<FEN> starts every chess game from that position, for debugging
-function startFromUrl(params: URLSearchParams): ChessState | undefined {
-  const fen = params.get('fen');
-  if (!fen) return undefined;
-  try {
-    const state = ChessState.fromFen(fen);
-    log(`Starting from FEN ${state.fen()}`);
-    return state;
-  } catch (error) {
-    log(`Ignoring ?fen: ${errorMessage(error)}`, 'error');
-    return undefined;
-  }
-}
-
-// ?game= picks the game; each game is its own page load, so leaving one shuts its engine down
-function renderPicker(root: HTMLElement): void {
-  const links = Object.entries(GAMES).map(([id, name]) => el('a', { class: 'picker-game', href: `?game=${id}` }, name));
-  root.replaceChildren(el('div', { class: 'picker' }, el('h1', {}, 'Paralleela'), el('p', { class: 'muted' }, 'Pick a game to play against the engine'), el('div', { class: 'picker-games' }, ...links)));
-}
-
+// The nav swaps games in place; leaving one shuts its engines down
 const root = document.getElementById('app')!;
-const params = new URLSearchParams(location.search);
-const game = params.get('game');
-log(`crossOriginIsolated: ${crossOriginIsolated}`);
-if (game === 'chess') renderGame(root, chessUi(startFromUrl(params)));
-else if (game === 'connect4') renderGame(root, connect4Ui);
-else renderPicker(root);
+const links = document.querySelectorAll<HTMLAnchorElement>('.top-nav a');
+let current: Game | null = null;
+let teardown = (): void => {};
+
+function show(game: Game): void {
+  if (game === current) return;
+  teardown();
+  current = game;
+  for (const link of links) {
+    if (link.dataset['game'] === game) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  teardown = game === 'connect4' ? renderGame(root, connect4Ui) : renderGame(root, chessUi());
+}
+
+for (const link of links) {
+  link.addEventListener('click', (event) => {
+    event.preventDefault();
+    show(link.dataset['game'] as Game);
+  });
+}
+show('chess');

@@ -80,7 +80,6 @@ export class GpuChessRules {
     this.#pipelines = pipelines;
   }
 
-  // The device stays owned by the caller
   static async create(device: GpuDeviceLike): Promise<GpuChessRules> {
     return new GpuChessRules(device, await compileKernels(device, RULES_WGSL, 'pcz-chess', ['legal_moves', 'expand_all', 'make_moves', 'game_status'], RULES_CONSTANTS));
   }
@@ -121,7 +120,6 @@ export class GpuChessRules {
     ]);
   }
 
-  /** Move lists for packed positions, with keys */
   async moveLists(packed: Uint32Array): Promise<Uint32Array> {
     const count = packed.length / POSITION_WORDS;
     const positions = upload(this.device, packed, 'pcz-chess-positions');
@@ -135,7 +133,6 @@ export class GpuChessRules {
     }
   }
 
-  /** Child positions for (parent index, move key) pairs */
   async children(packed: Uint32Array, requests: Uint32Array): Promise<Uint32Array> {
     const count = requests.length / 2;
     const positions = upload(this.device, packed, 'pcz-chess-positions');

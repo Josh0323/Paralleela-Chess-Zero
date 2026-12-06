@@ -1,6 +1,5 @@
-// A ChessState is (startFen, history), stored as a chain of position records shared with its ancestors
-// History is kept, not just the FEN, because a FEN cannot recover earlier positions, so threefold repetition would be lost
-// The rules run on our mailbox generator (src/chess/mailbox); chess.js validates FENs and writes SAN, and is the tests' oracle
+// A ChessState is (startFen, history) so threefold repetition survives; records are shared with ancestors
+// Rules run on src/chess/mailbox; chess.js only validates FENs and writes SAN
 
 import { Chess, validateFen } from 'chess.js';
 import type { GameState } from '../engine/game.js';
@@ -39,17 +38,13 @@ export interface ChessStateSnapshot {
 
 interface PositionRecord {
   readonly parent: PositionRecord | null;
-  /** The move that led here, null at startFen */
   readonly move: MoveId | null;
   readonly position: Position;
   readonly ply: number;
-  /** Filled on first use */
   fen: string | undefined;
 }
 
-// Positions are never written after creation, so sibling branches cannot observe each other's moves
 export class ChessState implements GameState {
-  /** Normalized by fromFen */
   readonly startFen: string;
 
   // Private fields are unaffected by Object.freeze, which allows lazy caches on a frozen instance
@@ -127,7 +122,7 @@ export class ChessState implements GameState {
     return this.#history;
   }
 
-  /** FENs of the last count positions, oldest first; fewer when the game since startFen is shorter */
+  /** Oldest first */
   recentFens(count: number): readonly string[] {
     const fens: string[] = [];
     for (let record: PositionRecord | null = this.#record; record !== null && fens.length < count; record = record.parent) {
@@ -156,7 +151,6 @@ export class ChessState implements GameState {
     return this.#legalIds;
   }
 
-  // undefined when the move is well-formed but illegal here
   findLegalMove(move: string | MoveSpec): LegalMove | undefined {
     if (this.#legalById === undefined) this.#legalById = new Map(this.legalMoves().map((legal) => [legal.id, legal]));
     return this.#legalById.get(toMoveId(move));
@@ -207,7 +201,6 @@ export class ChessState implements GameState {
     return Object.freeze({ startFen: this.startFen, moves: Object.freeze([...this.history()]) });
   }
 
-  // JSON.stringify uses the history-preserving snapshot rather than the lossy FEN
   toJSON(): ChessStateSnapshot {
     return this.snapshot();
   }
@@ -217,7 +210,6 @@ export class ChessState implements GameState {
     return this.#keys;
   }
 
-  // SAN is only for display, so chess.js writes it, once per position and only when asked
   #san(id: MoveId): string {
     if (this.#sans === undefined) {
       this.#sans = new Map(new Chess(this.fen()).moves({ verbose: true }).map((move) => [move.lan, move.san]));

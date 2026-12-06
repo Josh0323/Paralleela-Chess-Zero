@@ -2,10 +2,8 @@ import type { Side } from '../src/index.js';
 import type { SearchProgress, SearchResult } from '../src/engine/contract.js';
 
 export type EngineReport = SearchResult & { readonly timeMs: number };
-/** The root as it stands while a search is still running */
 export type EngineProgressReport = SearchProgress & { readonly timeMs: number };
 
-/** What the controller needs from a game's positions; ChessState and Connect4State have it */
 export interface Position {
   readonly sideToMove: Side;
   readonly ply: number;
@@ -14,15 +12,12 @@ export interface Position {
   status(): { readonly kind: string };
 }
 
-/** A finished position's status: checkmate or a draw in chess, four in a row or a full board in Connect 4 */
 export type GameResult<P extends Position> = ReturnType<P['status']>;
 
-/** The rest of what the controller needs from a game */
 export interface Rules<P extends Position> {
   initial(): P;
-  /** The position after the first plies moves of position's game */
   rewind(position: P, plies: number): P;
-  /** A legal move's id and how the move list shows it (SAN in chess), or undefined for an illegal move */
+  /** undefined for an illegal move */
   legalMove(position: P, move: string): { readonly id: string; readonly label: string } | undefined;
 }
 
@@ -31,7 +26,6 @@ type EngineStatus =
   | { readonly kind: 'ready' }
   | { readonly kind: 'error'; readonly message: string };
 
-/** Who controls a side: 'human' moves it from the board, 'engine' plays it itself */
 export type PlayerKind = 'human' | 'engine';
 export type Players = Readonly<Record<Side, PlayerKind>>;
 
@@ -43,11 +37,9 @@ export type Turn<P extends Position> =
 
 export interface LastSearch<P extends Position> {
   readonly root: P;
-  /** A finished search's report, or a live one while it is still running */
   readonly report: EngineReport | EngineProgressReport;
 }
 
-/** One ply taken back, with what is needed to replay it exactly */
 interface RedoPly<P extends Position> {
   readonly move: string;
   readonly label: string;
@@ -57,19 +49,17 @@ interface RedoPly<P extends Position> {
 export interface GameState<P extends Position> {
   readonly rules: Rules<P>;
   readonly position: P;
-  /** How the move list shows each move of position.history() */
   readonly labels: readonly string[];
   readonly players: Players;
   readonly turn: Turn<P>;
-  /** Each side's engine load status; meaningless, and left at its last value, while that side is human-controlled */
+  /** Stale while that side is human-controlled */
   readonly engines: Readonly<Record<Side, EngineStatus>>;
-  /** The most recently finished search, from whichever side's engine searched last */
   readonly lastSearch: LastSearch<P> | null;
-  /** The engine search behind each ply, null for a human move; parallel to labels */
+  /** Parallel to labels; null for a human move */
   readonly searches: readonly (LastSearch<P> | null)[];
-  /** Take-backs not yet replayed, most recent last; any new move clears them */
+  /** Most recent last; any new move clears them */
   readonly redo: readonly (readonly RedoPly<P>[])[];
-  /** The side to move's search as it stands while still running; stale once requestId no longer matches the turn's, so read it through currentProgress */
+  /** Stale once requestId no longer matches the turn's; read it through currentProgress */
   readonly progress: { readonly requestId: number; readonly search: LastSearch<P> } | null;
   readonly nextRequestId: number;
 }
@@ -85,14 +75,10 @@ export type GameEvent<P extends Position> =
   | { readonly type: 'engineProgress'; readonly requestId: number; readonly report: EngineProgressReport }
   /** Takes back the last move; against the engine, back to the human's previous move so the engine does not replay at once */
   | { readonly type: 'undo' }
-  /** Replays the most recent take-back */
   | { readonly type: 'redo' }
-  /** Changes who controls which side and keeps the position, e.g. to take over from the engine mid-game */
   | { readonly type: 'setPlayers'; readonly players: Players }
   | { readonly type: 'newGame'; readonly players: Players; readonly start?: P }
-  /** Moves to the position after `ply` moves of the game, counting the take-backs not yet replayed */
   | { readonly type: 'goto'; readonly ply: number }
-  /** Replaces the game with a loaded one, keeping who controls which side; labels has one entry per move of position.history() */
   | { readonly type: 'loadGame'; readonly position: P; readonly labels: readonly string[] };
 
 export function createGame<P extends Position>(rules: Rules<P>, players: Players, start: P = rules.initial()): GameState<P> {
@@ -234,7 +220,6 @@ export function reduce<P extends Position>(state: GameState<P>, event: GameEvent
         labels: kept.map((ply) => ply.label),
         lastSearch: latestSearch(searches),
         searches,
-        // One ply per take-back, so the right arrow steps through the rest of the game a move at a time
         redo: all.slice(event.ply).reverse().map((ply) => [ply]),
       });
     }
@@ -252,7 +237,6 @@ export function reduce<P extends Position>(state: GameState<P>, event: GameEvent
   }
 }
 
-/** The search the host should be running for the side to move, if any */
 export function pendingRequest<P extends Position>(turn: Turn<P>): number | null {
   return turn.kind === 'engine' ? turn.requestId : null;
 }
@@ -275,7 +259,7 @@ function startEngineTurn<P extends Position>(state: GameState<P>): GameState<P> 
   return withEngine({ ...state, turn: { kind: 'engine', requestId: null } }, side, state.engines[side]);
 }
 
-// Updates one side's engine status; if that side is the one currently searching (or about to), reflects the change in the turn too
+// Also updates the turn when that side is the one to move
 function withEngine<P extends Position>(state: GameState<P>, side: Side, status: EngineStatus): GameState<P> {
   const next = { ...state, engines: { ...state.engines, [side]: status } };
   const { turn } = state;

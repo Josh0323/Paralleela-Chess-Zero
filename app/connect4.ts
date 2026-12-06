@@ -18,9 +18,9 @@ export const connect4Ui: GameUi<Connect4State> = {
   flippable: false,
   request: (position) => ({ game: 'connect4', moves: position.history().join('') }),
   mountBoard,
-  describe: (result, wins) => (result.kind === 'win' ? `Four in a row, ${wins(result.winner)}` : 'Draw, the board is full'),
   firstMoveNumber: () => 1,
   loader: {
+    kind: 'single',
     summary: 'Load moves',
     placeholder: 'The columns played from 1 (left) to 7, e.g. 4453',
     parse(text) {

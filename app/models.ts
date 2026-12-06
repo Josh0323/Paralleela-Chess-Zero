@@ -1,20 +1,39 @@
 import type { ModelEntry } from '../src/engine/contract.js';
 
-/** Where the network runs: 'cpu' is ONNX Runtime's WebAssembly backend; 'gpu' our WebGPU kernels, else ONNX Runtime's WebGPU backend */
-export const DEVICES = { cpu: 'CPU', gpu: 'GPU' } as const;
+/** Where the network runs: 'cpu' is ONNX Runtime's WebAssembly backend, 'webgpu' its WebGPU backend, 'kernels' our own WebGPU
+ * kernels (chess only; Connect 4 has none and errors if picked) */
+export const DEVICES = { cpu: 'ONNX Runtime CPU', webgpu: 'ONNX Runtime GPU', kernels: 'Kernels' } as const;
 export type Device = keyof typeof DEVICES;
 
-/**
- * How a model picks its move: 'mcts' runs the PUCT search (batch size is a separate setting; 1 is serial), 'pmcts' runs PMCTS v4
- * (all on the GPU with the custom kernels, else on the CPU).
- */
+/** 'mcts' is PUCT with a CPU tree; 'pmcts' keeps its tree on the GPU and forces GPU_TREE_COMPUTE */
 export const SEARCH_MODES = { mcts: 'MCTS', pmcts: 'PMCTS' } as const;
 export type SearchMode = keyof typeof SEARCH_MODES;
 
 export const GAMES = { chess: 'Chess', connect4: 'Connect 4' } as const;
 export type Game = keyof typeof GAMES;
 
-/** A models.json entry; game says which game the network plays, chess when the entry leaves it out */
+export const TREES = { cpu: 'CPU', gpu: 'GPU' } as const;
+export type Tree = keyof typeof TREES;
+
+export const treeOf = (search: SearchMode): Tree => (search === 'pmcts' ? 'gpu' : 'cpu');
+export const searchOf = (tree: Tree): SearchMode => (tree === 'gpu' ? 'pmcts' : 'mcts');
+
+export const COMPUTE_LABELS = { 'ort-cpu': 'ONNX Runtime CPU', 'ort-gpu': 'ONNX Runtime GPU', kernels: 'Kernels' } as const;
+export type ComputeId = keyof typeof COMPUTE_LABELS;
+export const COMPUTE_DEVICE: Readonly<Record<ComputeId, Device>> = { 'ort-cpu': 'cpu', 'ort-gpu': 'webgpu', kernels: 'kernels' };
+
+export const computeIdFor = (device: Device): ComputeId => (device === 'cpu' ? 'ort-cpu' : device === 'webgpu' ? 'ort-gpu' : 'kernels');
+
+// Compute choices under a CPU tree
+export const GAME_COMPUTES: Readonly<Record<Game, readonly ComputeId[]>> = {
+  chess: ['ort-cpu', 'ort-gpu', 'kernels'],
+  connect4: ['ort-cpu', 'ort-gpu'],
+};
+
+// The compute that gives each game a GPU-resident network, which a GPU tree requires
+export const GPU_TREE_COMPUTE: Readonly<Record<Game, ComputeId>> = { chess: 'kernels', connect4: 'ort-gpu' };
+
+/** A models.json entry; game defaults to chess */
 export type AppModel = ModelEntry & { readonly game: Game };
 
 export interface EngineChoice {
@@ -25,12 +44,6 @@ export interface EngineChoice {
 // Page-relative manifest URLs would resolve against the worker script inside the worker
 export function absoluteModelUrl(model: ModelEntry): string {
   return new URL(model.url, document.baseURI).href;
-}
-
-/** engineId is a models.json id */
-export function resolveEngine(engineId: string, models: readonly AppModel[], device: Device = 'cpu'): EngineChoice | undefined {
-  const model = models.find((entry) => entry.id === engineId);
-  return model && { model, device };
 }
 
 export async function loadManifest(): Promise<readonly AppModel[]> {

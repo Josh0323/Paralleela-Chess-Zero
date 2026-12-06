@@ -1,22 +1,18 @@
 import type { Side } from '../src/index.js';
 import type { PlayerKind } from './controller';
-import type { Device, Game, SearchMode } from './models';
+import { DEVICES, type Device, type Game, type SearchMode } from './models';
 
 export interface PlayerSettings {
   readonly kind: PlayerKind;
   readonly engineId: string;
   readonly device: Device;
-  /** Seconds the engine gets to think; the search's own node cap is an internal safety limit, not a user setting */
   readonly timeLimitSeconds: number;
   /**
-   * Leaves gathered per network call in 'mcts' mode, each walked with virtual loss; 1 is serial PUCT. Ignored by 'pmcts'
-   * 8, not 16: virtual loss spreads a batch of 16 over weak sibling lines, which can bury a low-prior tactic. On
-   * 5rkb/R4p2/1q3Pp1/3Bp3/2pP4/2Pn4/3B4/5QK1 w (Bxf7+, prior 2%) batch 8 finds it from 400 nodes like serial search, batch 16 only
-   * from 1600; batch 8 cost about 8% more time per node on an M2 with the custom kernels
+   * Leaves per network call in 'mcts' mode (1 is serial PUCT); ignored by 'pmcts'. Defaults to 8, not 16: at 16, virtual
+   * loss can bury a low-prior tactic (Bxf7+ on 5rkb/R4p2/1q3Pp1/3Bp3/2pP4/2Pn4/3B4/5QK1 w needs 1600 nodes vs 400)
    */
   readonly batchSize: number;
   readonly search: SearchMode;
-  /** Plays this side's move on the board as soon as the engine finds one; off leaves it to be played manually */
   readonly autoPlay: boolean;
 }
 
@@ -44,7 +40,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
 
 const storageKey = (game: Game) => `pcz.settings.${game}.v2`;
 
-function sanitizePlayer(value: unknown, fallback: PlayerSettings): PlayerSettings {
+/** Keeps fallback's value for anything missing or invalid, and clamps numbers */
+export function sanitizePlayer(value: unknown, fallback: PlayerSettings): PlayerSettings {
   if (typeof value !== 'object' || value === null) return fallback;
   const raw = value as Record<string, unknown>;
   const kind = raw['kind'] === 'human' || raw['kind'] === 'engine' ? raw['kind'] : fallback.kind;
@@ -57,13 +54,13 @@ function sanitizePlayer(value: unknown, fallback: PlayerSettings): PlayerSetting
     typeof raw['batchSize'] === 'number' && Number.isFinite(raw['batchSize'])
       ? Math.min(BATCH_SIZE_MAX, Math.max(BATCH_SIZE_MIN, Math.round(raw['batchSize'])))
       : fallback.batchSize;
-  const device = raw['device'] === 'cpu' || raw['device'] === 'gpu' ? raw['device'] : fallback.device;
+  const device = typeof raw['device'] === 'string' && Object.hasOwn(DEVICES, raw['device']) ? (raw['device'] as Device) : fallback.device;
   const search = raw['search'] === 'mcts' || raw['search'] === 'pmcts' ? raw['search'] : fallback.search;
   const autoPlay = typeof raw['autoPlay'] === 'boolean' ? raw['autoPlay'] : fallback.autoPlay;
   return { kind, engineId, device, timeLimitSeconds, batchSize, search, autoPlay };
 }
 
-export function sanitizeSettings(value: unknown): GameSettings {
+function sanitizeSettings(value: unknown): GameSettings {
   if (typeof value !== 'object' || value === null) return DEFAULT_SETTINGS;
   const raw = value as Record<string, unknown>;
   return {
@@ -72,7 +69,14 @@ export function sanitizeSettings(value: unknown): GameSettings {
   };
 }
 
-export function loadSettings(game: Game): GameSettings {
+// Without WebGPU, a setting saved on a browser that had it falls back to the CPU and its CPU tree
+export function loadSettings(game: Game, hasWebGpu: boolean): GameSettings {
+  const settings = readStored(game);
+  if (hasWebGpu) return settings;
+  return { w: { ...settings.w, device: 'cpu', search: 'mcts' }, b: { ...settings.b, device: 'cpu', search: 'mcts' } };
+}
+
+function readStored(game: Game): GameSettings {
   try {
     const raw = localStorage.getItem(storageKey(game));
     return raw === null ? DEFAULT_SETTINGS : sanitizeSettings(JSON.parse(raw));

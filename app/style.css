@@ -1,31 +1,87 @@
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&display=swap');
+
 :root {
-  color-scheme: light dark;
-  font-family: system-ui, sans-serif;
-  font-size: 14px;
+  color-scheme: light;
+  font-family: 'Noto Sans', system-ui, sans-serif;
+  /* Everything is sized in rem, so this scales the whole page with the window: 11.25px at 1440×900 */
+  font-size: clamp(9px, min(0.78vw, 1.26vh), 18px);
+
+  --bg: #f0f1f3;
+  --bg-box: #ffffff;
+  --bg-weak: #e4e5e8;
+  --border: #d8dadd;
+  --text: #1a1a1a;
+  --text-muted: #5a5a5a;
+  --accent: #3893e8;
+  --accent-weak: #3893e833;
+  --current-move-bg: #3893e8;
+  --current-move-text: #ffffff;
+  --error: #c33;
 }
 
 body {
   margin: 0 auto;
-  max-width: 1500px;
-  padding: 12px;
+  /* As wide as the game, so the nav above it lines up with the board's left edge */
+  width: fit-content;
+  max-width: 121.429rem;
+  padding: 0.8571rem;
+  background: var(--bg);
+  color: var(--text);
 }
 
 button {
   font: inherit;
-  padding: 3px 10px;
+  padding: 0.3571rem 0.8571rem;
+  border: 1px solid var(--border);
+  border-radius: 0.2143rem;
+  background: var(--bg-weak);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--accent-weak);
+  border-color: var(--accent);
+}
+
+.top-nav {
+  display: flex;
+  gap: 0.4286rem;
+  margin-bottom: 0.8571rem;
+}
+
+.top-nav a {
+  padding: 0.3571rem 1.1429rem;
+  border: 1px solid var(--border);
+  border-radius: 0.2143rem;
+  background: var(--bg-weak);
+  color: var(--text);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.top-nav a:hover {
+  background: var(--accent-weak);
+  border-color: var(--accent);
+}
+
+.top-nav a[aria-current='page'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--current-move-text);
 }
 
 .choices {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 0.2143rem;
 }
 
 .row {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: 0.5714rem;
 }
 
 .muted {
@@ -34,30 +90,37 @@ button {
 }
 
 .error {
-  color: #d33;
+  color: var(--error);
 }
 
 .game {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   align-items: flex-start;
-  gap: 16px;
+  gap: 1.7143rem;
 }
 
 .board {
-  width: min(560px, 92vw, 75vh);
+  width: min(54.2857rem, 94vw, 82vh);
   aspect-ratio: 1;
 }
 
 .board-column {
   display: flex;
+  /* Sized to the board, not grown: a growing column takes the spare width and pushes the sidebar to the right edge */
+  flex: 0 1 auto;
   flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  gap: 0.5714rem;
 }
 
 .settings {
-  flex: 1 1 860px;
-  min-width: 760px;
+  flex: 0 0 auto;
+  /* min-content, not the default max-content: the wrapping move list below can be arbitrarily "wide" if
+     laid out on one line, and max-content sizing would measure it that way and size the whole sidebar off it */
+  width: min-content;
+  min-width: 30rem;
 }
 
 .settings label:has(input:disabled) {
@@ -65,135 +128,303 @@ button {
 }
 
 .players {
+  /* One side's card, the move history, the other side's card */
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-.side-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  gap: 0.5714rem;
+  /* Width of both the settings and the search sections, so the two halves of a card match */
+  --panel-width: 20rem;
 }
 
 .player {
   min-width: 0;
-  border: 1px solid #8884;
-  border-radius: 8px;
-  padding: 14px 18px;
-}
-
-.engine-card {
-  flex: 2 1 480px;
-}
-
-.moves-card {
-  flex: 1 1 260px;
+  background: var(--bg-box);
+  border: 1px solid var(--border);
+  border-radius: 0.3571rem;
+  padding: 1rem 1.2857rem;
+  box-shadow: 0 1px 0.2143rem rgb(0 0 0 / 15%);
 }
 
 .player-header {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin: 0 0 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #8884;
+  gap: 0.7143rem;
+  margin: 0 0 0.8571rem;
+  padding-bottom: 0.7143rem;
+  border-bottom: 1px solid var(--border);
 }
 
 .player-header h3 {
   margin: 0;
-  font-size: 1.2rem;
-}
-
-.header-right {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 16px;
+  font-size: 1.1rem;
+  font-weight: 600;
 }
 
 .player-header .autoplay {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0.4286rem;
   white-space: nowrap;
 }
 
-.nps-stat {
+.player-body {
+  display: flex;
+  gap: 1.2857rem;
+}
+
+.search-col {
+  width: var(--panel-width);
+  padding-left: 1.2857rem;
+  border-left: 1px solid var(--border);
+}
+
+.middle-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5714rem;
+}
+
+/* The move history and the search stats split the row evenly */
+.middle-row > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.stats-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5714rem;
+}
+
+/* The two sides' cards share the move history's height */
+.stats-card {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.6857rem;
   cursor: default;
 }
 
-.nps-stat .nodes-value,
-.nps-stat .nps-value {
-  font-variant-numeric: tabular-nums;
-}
-
-.config-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-}
-
-.col {
-  flex: 1 1 120px;
-  padding-right: 16px;
-  border-right: 1px solid #8884;
-}
-
-.col:last-child {
-  border-right: none;
-}
-
-.col h4 {
-  margin: 0 0 8px;
+.stats-card h3 {
+  margin: 0;
   font-size: 1rem;
+  font-weight: 600;
+}
+
+/* Nodes/s, the last move's nodes and the game's total side by side */
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5714rem;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.0714rem;
+  min-width: 0;
+}
+
+.stat-label {
+  font-size: 0.75em;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.stat-value {
+  font-size: 1.1rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.config-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5714rem;
+  width: var(--panel-width);
+}
+
+.field-label {
+  flex: 0 0 5.7143rem;
   font-weight: 500;
+}
+
+/* Text fields and dropdowns share the buttons' border, radius and accent */
+.config-col select,
+input[type='number'] {
+  font: inherit;
+  box-sizing: border-box;
+  padding: 0.2143rem 0.4286rem;
+  border: 1px solid var(--border);
+  border-radius: 0.2143rem;
+  background: var(--bg-box);
+  color: var(--text);
+}
+
+.config-col select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.config-col select:hover:not(:disabled),
+input[type='number']:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.config-col select:focus-visible,
+input[type='number']:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 0.1429rem var(--accent-weak);
 }
 
 .choices-row {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 0.8571rem;
+}
+
+.choices-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2857rem;
+  white-space: nowrap;
 }
 
 .field-row {
   display: flex;
-  gap: 8px;
-  margin-top: 8px;
+  align-items: center;
+  gap: 0.5714rem;
 }
 
 .field-row .field {
   display: flex;
   flex: 1 1 0;
   min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 0.85em;
+  align-items: center;
+  gap: 0.4286rem;
 }
 
-.field-row input {
-  width: 100%;
+.field-row input[type='number'] {
+  flex: 0 0 auto;
+  width: 5em;
   box-sizing: border-box;
+}
+
+input[type='number'] {
+  -moz-appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
+
+input[type='number']::-webkit-outer-spin-button,
+input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 0.4286rem;
+}
+
+.moves-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5714rem;
+}
+
+.moves-nav {
+  display: flex;
+  justify-content: space-between;
+  padding-bottom: 0.5714rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.moves-nav button {
+  flex: 1 1 0;
+  display: flex;
+  justify-content: center;
+  padding: 0.2857rem 0;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+}
+
+.moves-nav button:hover:not(:disabled) {
+  background: var(--bg-weak);
+  color: var(--text);
+}
+
+.moves-nav button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.moves-nav svg {
+  width: 1.1em;
+  height: 1.1em;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
 }
 
 .moves {
-  display: grid;
-  grid-template-columns: 2.5em 5em 5em;
-  row-gap: 2px;
-  max-height: 180px;
+  display: flex;
+  flex-direction: column;
+  row-gap: 0.1429rem;
+  /* Fixed height so the panel doesn't grow as moves are added; older ones scroll */
+  height: calc(8 * 1.3em + 7 * 0.1429rem);
   overflow-y: auto;
   font-variant-numeric: tabular-nums;
   position: relative;
 }
 
+.moves .pair {
+  display: grid;
+  grid-template-columns: 2.5em 1fr 1fr;
+  column-gap: 0.2857rem;
+  /* Taller rows, sized so exactly 6 fill the fixed height of .moves */
+  line-height: calc((8 * 1.3em + 2 * 0.1429rem) / 6);
+}
+
 .moves .num {
-  opacity: 0.6;
+  color: var(--text-muted);
+}
+
+.moves .ellipsis {
+  color: var(--text-muted);
+}
+
+.moves-panel .buttons {
+  flex-wrap: nowrap;
+}
+
+.moves-panel .buttons button {
+  flex: 1 1 0;
+  white-space: nowrap;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.moves-panel .buttons button:hover {
+  background: var(--bg-weak);
+  border-color: var(--border);
+}
+
+.moves-panel .buttons button:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+.moves-panel .buttons button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .board-wrap {
@@ -214,13 +445,13 @@ button {
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: #ccc;
+  background: var(--bg-box);
   cursor: pointer;
 }
 
 .promotion .choice:hover,
 .promotion .choice:focus-visible {
-  background: #f2c14e;
+  background: var(--accent-weak);
 }
 
 .promotion.cg-wrap piece {
@@ -231,17 +462,24 @@ button {
 }
 
 .board-row {
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
+  display: grid;
+  /* Eval bar, then the board; the load box goes in the board's column on the next row, so it is as wide as the board */
+  grid-template-columns: auto auto;
+  gap: 0.5714rem;
+}
+
+.board-row > .load,
+.board-row > .fen-pgn {
+  grid-column: 2;
+  min-width: 0;
 }
 
 .eval-bar {
   display: flex;
   flex-direction: column;
-  width: 18px;
-  border: 1px solid #8886;
-  border-radius: 3px;
+  width: 1.2857rem;
+  border: 1px solid var(--border);
+  border-radius: 0.2143rem;
   overflow: hidden;
 }
 
@@ -268,45 +506,132 @@ button {
 }
 
 .top-moves {
+  width: 100%;
   border-collapse: collapse;
+  /* Fixed columns so the table doesn't shift as the numbers update */
+  table-layout: fixed;
   font-variant-numeric: tabular-nums;
 }
 
 .top-moves th,
 .top-moves td {
-  padding: 1px 8px 1px 0;
+  padding: 0.2143rem 0.4286rem;
+  text-align: right;
+}
+
+.top-moves th:first-child,
+.top-moves td:first-child {
+  width: 34%;
+  padding-left: 0;
   text-align: left;
 }
 
+.top-moves th:last-child,
+.top-moves td:last-child {
+  padding-right: 0;
+}
+
 .top-moves th {
+  font-size: 0.85em;
   font-weight: 500;
-  opacity: 0.7;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  cursor: default;
+}
+
+.top-moves tbody tr + tr td {
+  border-top: 1px solid var(--bg-weak);
+}
+
+.top-moves tr.best td {
+  font-weight: 600;
+}
+
+.top-moves tr.placeholder td {
+  color: var(--text-muted);
+  opacity: 0.6;
 }
 
 .load textarea {
   box-sizing: border-box;
   width: 100%;
-  margin: 6px 0;
-  font: 12px ui-monospace, monospace;
+  margin: 0.4286rem 0;
+  padding: 0.4286rem;
+  background: var(--bg-box);
+  border: 1px solid var(--border);
+  border-radius: 0.2143rem;
+  color: var(--text);
+  font: 0.8571rem ui-monospace, monospace;
+}
+
+.fen-pgn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7143rem;
+  width: 100%;
+}
+
+.fen-pgn-row {
+  display: flex;
+  align-items: center;
+  gap: 0.8571rem;
+}
+
+.fen-pgn-label {
+  flex: 0 0 2.5em;
+  font-weight: 600;
+}
+
+.fen-pgn-col {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.2143rem;
+}
+
+.fen-pgn-box {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.7143rem 0.8571rem;
+  background: var(--bg-box);
+  border: 1px solid var(--border);
+  border-radius: 0.4286rem;
+  color: var(--text);
+  font: 0.9286rem ui-monospace, monospace;
+}
+
+textarea.fen-pgn-box {
+  resize: vertical;
+}
+
+.fen-pgn-error {
+  color: var(--error);
+  font-size: 0.85em;
+}
+
+.fen-pgn-error:empty {
+  display: none;
 }
 
 .moves .move {
   font: inherit;
   text-align: left;
-  padding: 0 4px;
+  padding: 0 0.2857rem;
   border: none;
-  border-radius: 3px;
+  border-radius: 0.2143rem;
   background: none;
   color: inherit;
   cursor: pointer;
 }
 
 .moves .move:hover {
-  background: #8883;
+  background: var(--bg-weak);
 }
 
 .moves .move.current {
-  background: #f2c14e66;
+  background: var(--current-move-bg);
+  color: var(--current-move-text);
   font-weight: 600;
 }
 
@@ -314,47 +639,8 @@ button {
   opacity: 0.5;
 }
 
-.picker {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 10vh 0;
-}
-
-.picker h1 {
-  margin: 0 0 4px;
-}
-
-.picker-games {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 16px;
-  margin-top: 24px;
-}
-
-.picker-game {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 200px;
-  height: 120px;
-  border: 1px solid #8886;
-  border-radius: 10px;
-  color: inherit;
-  font-size: 1.4rem;
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.picker-game:hover,
-.picker-game:focus-visible {
-  border-color: #f2c14e;
-  background: #f2c14e22;
-}
-
 .c4 {
-  width: min(560px, 92vw, 75vh * 7 / 6);
+  width: min(54.2857rem, 94vw, 82vh * 7 / 6);
 }
 
 .c4-shares {
@@ -377,7 +663,7 @@ button {
   gap: 1.5%;
   padding: 2%;
   aspect-ratio: 7 / 6;
-  border-radius: 12px;
+  border-radius: 0.8571rem;
   background: #2457c5;
 }
 
@@ -387,7 +673,7 @@ button {
   justify-content: space-evenly;
   padding: 4%;
   border: none;
-  border-radius: 8px;
+  border-radius: 0.5714rem;
   background: none;
   cursor: pointer;
 }
@@ -407,5 +693,5 @@ button {
 }
 
 .c4-cell.last {
-  box-shadow: inset 0 0 0 4px #fff9;
+  box-shadow: inset 0 0 0 0.2857rem #fff9;
 }

@@ -1,24 +1,19 @@
 /**
- * A minimal ONNX reader: the initializers and the nodes of a model's main graph, decoded straight from the protobuf bytes
- *
- * Only what the hand-written WebGPU network needs is decoded: float32, int32 and int64 initializers stored inline
- * (raw_data or the typed repeated fields), and each node's name, op type and float or int attributes
- * Everything else in the file is skipped by wire type, so unknown or future fields never break parsing
- * Field numbers are those of onnx/onnx.proto (ModelProto.graph = 7, GraphProto.node = 1, GraphProto.initializer = 5, …)
+ * Minimal ONNX protobuf reader: inline float32/int32/int64 initializers and each node's name, op type and numeric attributes
+ * Everything else is skipped by wire type. Field numbers follow onnx/onnx.proto
  */
 
 
 export interface OnnxTensor {
   readonly name: string;
   readonly dims: readonly number[];
-  /** float32 tensors decode to Float32Array; int32 and int64 tensors decode to Int32Array (int64 values must fit in int32) */
+  /** int64 values must fit in int32 */
   readonly data: Float32Array | Int32Array;
 }
 
 export interface OnnxNode {
   readonly name: string;
   readonly opType: string;
-  /** Float (FLOAT) and integer (INT) attributes; other attribute types are left out */
   readonly attributes: ReadonlyMap<string, number>;
 }
 
@@ -61,7 +56,6 @@ class Reader {
     return this.#pos >= this.#end;
   }
 
-  /** A varint as a 64-bit two's-complement integer */
   varint(): bigint {
     let result = 0n;
     for (let shift = 0n; shift < 70n; shift += 7n) {
@@ -72,7 +66,6 @@ class Reader {
     throw malformed('varint longer than 10 bytes');
   }
 
-  /** A varint that must be a non-negative safe integer, such as a length or a field key */
   size(): number {
     let result = 0;
     let scale = 1;
@@ -90,7 +83,6 @@ class Reader {
     return { field: Math.floor(key / 8), wire: key % 8 };
   }
 
-  /** The bounds of a length-delimited field, which is then skipped */
   bytes(): { readonly start: number; readonly end: number } {
     const length = this.size();
     const start = this.#pos;
@@ -146,12 +138,6 @@ function malformed(detail: string): Error {
   return new Error(`ONNX model is malformed: ${detail}`);
 }
 
-/**
- * Reads the initializers and nodes of an ONNX model's main graph
- *
- * @throws when the bytes are not a parseable model, or an initializer uses
- *   external data, an unsupported data type, or an int64 value outside the int32 range
- */
 export function readOnnxModel(bytes: Uint8Array): OnnxModel {
   const model = new Reader(bytes);
   let graph: Reader | undefined;
@@ -203,8 +189,7 @@ function readTensor(r: Reader): OnnxTensor {
   if (dataType === FLOAT) {
     if (raw !== undefined) {
       if (raw.byteLength !== count * 4) fail(`has ${raw.byteLength} bytes of data for ${count} float32 values`);
-      // Copied, because raw data inside the protobuf is not necessarily 4-byte aligned
-      // (and a Node Buffer's slice() is a view, so the copy is made explicitly)
+      // Copied: raw data in the protobuf is not necessarily 4-byte aligned
       data = new Float32Array(count);
       new Uint8Array(data.buffer).set(raw);
     } else data = Float32Array.from(floats);
@@ -265,7 +250,7 @@ function readAttribute(r: Reader): { readonly name: string; readonly value: numb
   return undefined;
 }
 
-/** Repeated scalar fields may be packed (one length-delimited run) or not (one key per value); parsers must accept both */
+/** Repeated scalars may be packed or not; parsers must accept both */
 function readRepeatedVarint(r: Reader, wire: number, push: (value: bigint) => void): void {
   if (wire === WIRE_VARINT) push(r.varint());
   else if (wire === WIRE_BYTES) {

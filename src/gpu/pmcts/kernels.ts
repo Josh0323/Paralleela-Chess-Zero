@@ -35,7 +35,6 @@ export const PMCTS_PARTICLE_LIMIT = 256;
  * header), and how its positions and moves are packed */
 export interface GpuPmctsGame<S extends GameState> {
   readonly name: string;
-  /** The game's kernels, which pmcts.wgsl is appended to, and their override constants */
   readonly wgsl: string;
   readonly constants: Readonly<Record<string, number>>;
   /** u32 words per position, and the words holding its parent's index and the key of the move that led to it */
@@ -45,12 +44,10 @@ export interface GpuPmctsGame<S extends GameState> {
   /** The most legal moves in a position, and the move-list words per position: [count, flags, keys…] */
   readonly maxMoves: number;
   readonly moveListWords: number;
-  /** Network input floats and policy logits per position */
   readonly inputSize: number;
   readonly policySize: number;
   /** encode_planes invocations per position */
   readonly encodeInvocations: number;
-  /** The table policy_index reads, for a game that has one */
   policyTable?(): Uint32Array;
   /** The positions buffer for a tree of nodeCapacity nodes, the root at 0 and anything it needs from nodeCapacity on, and the
    * root's legal move keys in legalMoveIds() order */
@@ -136,7 +133,6 @@ export class GpuPmctsKernels<S extends GameState> {
     this.#select = select;
   }
 
-  // The device stays owned by the caller
   static async create<S extends GameState>(device: GpuDeviceLike, game: GpuPmctsGame<S>): Promise<GpuPmctsKernels<S>> {
     const constants = { ...game.constants, ...PMCTS_CONSTANTS, INPUT_SIZE: game.inputSize, POLICY_SIZE: game.policySize };
     const pipelines = await compileKernels(device, game.wgsl + pmctsWgsl, `pcz-pmcts-${game.name}`, ENTRY_POINTS, constants);

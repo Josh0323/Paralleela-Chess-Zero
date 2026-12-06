@@ -18,12 +18,11 @@ import { createWebGpuLc0Network } from '../../src/gpu/lc0/network.js';
 import type { GpuPmctsNetwork } from '../../src/gpu/pmcts/search.js';
 import type { ResidentNetwork } from '../../src/gpu/pmcts-search.js';
 import type { AppModel, Device } from '../models';
-import { errorMessage } from './host';
 
 // The page is cross-origin isolated, so the WASM backend can use threads
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
 
-const EXECUTION_PROVIDERS: Record<Device, string> = { cpu: 'wasm', gpu: 'webgpu' };
+const EXECUTION_PROVIDERS: Record<'cpu' | 'webgpu', string> = { cpu: 'wasm', webgpu: 'webgpu' };
 
 /** An evaluator, plus the network GpuPmcts can feed on the GPU when there is one */
 export type EngineEvaluator<S extends GameState> = Evaluator<S> & { readonly resident?: ResidentNetwork };
@@ -32,8 +31,7 @@ export type LoadedEvaluator =
   | { readonly game: 'chess'; readonly evaluator: EngineEvaluator<ChessState> }
   | { readonly game: 'connect4'; readonly evaluator: EngineEvaluator<Connect4State> };
 
-// Receives the models.json entry and the downloaded bytes, already checked against the entry's sha256
-// Throws when the device is unavailable (e.g. no WebGPU adapter), so the caller can fall back to the CPU
+// bytes are already checked against the entry's sha256; throws when device is unavailable for this game
 export async function createEvaluator(model: AppModel, bytes: Uint8Array, device: Device, log: (message: string) => void = () => {}): Promise<LoadedEvaluator> {
   if (model.game === 'connect4') return { game: 'connect4', evaluator: await createConnect4Evaluator(bytes, device) };
   return { game: 'chess', evaluator: await createChessEvaluator(model, bytes, device, log) };
@@ -41,6 +39,7 @@ export async function createEvaluator(model: AppModel, bytes: Uint8Array, device
 
 // On the GPU, a second session leaves its outputs on ONNX Runtime's WebGPU device, where GpuPmcts runs too
 async function createConnect4Evaluator(bytes: Uint8Array, device: Device): Promise<EngineEvaluator<Connect4State>> {
+  if (device === 'kernels') throw new Error('Connect 4 has no custom WebGPU kernels; pick CPU or GPU — ONNX Runtime');
   const session = await ort.InferenceSession.create(bytes, { executionProviders: [EXECUTION_PROVIDERS[device]] });
   const network = createOrtNetwork(session, ort.Tensor, CONNECT4_SHAPE);
   if (device === 'cpu') return new Connect4Evaluator(network);
@@ -82,28 +81,20 @@ function createOrtResidentNetwork(session: ort.InferenceSession): GpuPmctsNetwor
   };
 }
 
-// On the GPU, the hand-written WebGPU kernels (src/gpu/lc0) run the network; if they cannot (no WebGPU, or not an attention-body
-// network), ONNX Runtime's WebGPU backend does
 async function createChessEvaluator(model: AppModel, bytes: Uint8Array, device: Device, log: (message: string) => void): Promise<EngineEvaluator<ChessState>> {
   const options = parseLc0Options(model.options);
-  if (device === 'gpu') {
-    try {
-      const { network, resident, precision } = await createKernelNetwork(bytes);
-      log(`Network runs on the custom WebGPU kernels (${precision})`);
-      return Object.assign(new Lc0Evaluator(network, options), {
-        resident: { ...resident, policyTemperature: options.policyTemperature },
-      });
-    } catch (error) {
-      log(`Custom WebGPU kernels failed (${errorMessage(error)}), using ONNX Runtime's WebGPU backend`);
-    }
+  if (device === 'kernels') {
+    const { network, resident, precision } = await createKernelNetwork(bytes);
+    log(`Network runs on the custom WebGPU kernels (${precision})`);
+    return Object.assign(new Lc0Evaluator(network, options), {
+      resident: { ...resident, policyTemperature: options.policyTemperature },
+    });
   }
   const session = await ort.InferenceSession.create(bytes, { executionProviders: [EXECUTION_PROVIDERS[device]] });
   return new Lc0Evaluator(createOrtNetwork(session, ort.Tensor), options);
 }
 
-// f16 storage with f32 sums across matmul K tiles keeps every top move on the reference positions (test/gpu/lc0.gpu-test.ts)
-// at about half f32's memory traffic; without 'shader-f16' the kernels run in f32
-// The network gets its own device and destroys it on dispose
+// f16 keeps every top move on the reference positions at about half f32's memory traffic
 async function createKernelNetwork(bytes: Uint8Array): Promise<{ network: Lc0Network; resident: Omit<ResidentNetwork, 'policyTemperature'>; precision: string }> {
   const weights = readAttentionNetwork(bytes);
   const gpu = (navigator as Navigator & { gpu?: GpuLike }).gpu as GpuLike;

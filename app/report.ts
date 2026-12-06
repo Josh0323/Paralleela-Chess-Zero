@@ -3,7 +3,7 @@ import type { Wdl } from '../src/engine/contract.js';
 import type { EngineProgressReport, EngineReport, LastSearch, Position, Rules } from './controller';
 import { el } from './dom';
 
-const TOP_MOVES_SHOWN = 16;
+const TOP_MOVES_SHOWN = 6;
 
 export interface TopMove {
   readonly move: string;
@@ -42,29 +42,42 @@ export interface SearchInfo {
   readonly nps: number | null;
 }
 
-// A side's top moves, node count and search speed, for that side's panel
 export function searchInfo<P extends Position>(rules: Rules<P>, search: LastSearch<P>, count = TOP_MOVES_SHOWN): SearchInfo {
   const { report } = search;
-  const rows = topMoves(rules, search, count).map((move) =>
-    el(
+  return { table: topMovesTable(topMoves(rules, search, count), count), nodes: report.nodes, nps: nodesPerSecond(report) };
+}
+
+// Always `count` rows, padded with placeholders, so the panel keeps its size before a search and when there are few moves
+export function topMovesTable(moves: readonly TopMove[], count = TOP_MOVES_SHOWN): HTMLElement {
+  const rows = Array.from({ length: count }, (_, i) => {
+    const move = moves[i];
+    if (!move) return el('tr', { class: 'placeholder' }, ...Array.from({ length: 4 }, () => el('td', {}, '–')));
+    return el(
       'tr',
-      {},
+      i === 0 ? { class: 'best' } : {},
       el('td', {}, move.label),
       el('td', {}, move.share === null ? '–' : percent(move.share)),
       el('td', {}, signed(move.q)),
       el('td', {}, percent(move.prior)),
+    );
+  });
+  return el(
+    'table',
+    { class: 'top-moves' },
+    el(
+      'thead',
+      {},
+      el(
+        'tr',
+        {},
+        el('th', {}, 'Move'),
+        el('th', { title: 'Share of the root’s visits' }, 'Visits'),
+        el('th', { title: 'Average value for the side to move, from −1 (loss) to +1 (win)' }, 'Q'),
+        el('th', { title: 'Network prior' }, 'P'),
+      ),
     ),
+    el('tbody', {}, ...rows),
   );
-  return {
-    table: el(
-      'table',
-      { class: 'top-moves' },
-      el('thead', {}, el('tr', {}, el('th', {}, 'Move'), el('th', {}, 'Visits'), el('th', {}, 'Q'), el('th', {}, 'P'))),
-      el('tbody', {}, ...rows),
-    ),
-    nodes: report.nodes,
-    nps: nodesPerSecond(report),
-  };
 }
 
 // Arrows for whichever search currently applies to the board: the caller picks that search (running, waiting to be
@@ -85,8 +98,7 @@ export interface SideWdl {
   readonly b: number;
 }
 
-// Wdl is from the perspective of the side to move; this reorders it by the actual side identity, which stays fixed
-// regardless of whose move it is
+// Reorders the side-to-move WDL by fixed side
 export function sideWdl(wdl: Wdl, sideToMove: Side): SideWdl {
   const [w, b] = sideToMove === 'w' ? [wdl.w, wdl.l] : [wdl.l, wdl.w];
   return { w, draw: wdl.d, b };

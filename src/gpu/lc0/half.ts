@@ -8,7 +8,6 @@
 const f32 = new Float32Array(1);
 const u32 = new Uint32Array(f32.buffer);
 
-/** The binary16 bits of x */
 export function toHalfBits(x: number): number {
   f32[0] = x;
   const bits = u32[0]!;
@@ -36,7 +35,6 @@ export function toHalfBits(x: number): number {
 
 type Float16ArrayConstructor = new (length: number) => { set(values: ArrayLike<number>): void; readonly buffer: ArrayBuffer };
 
-/** The values of data as binary16, in a Uint16Array */
 export function toHalf(data: Float32Array): Uint16Array {
   const native = (globalThis as { Float16Array?: Float16ArrayConstructor }).Float16Array;
   if (native !== undefined) {

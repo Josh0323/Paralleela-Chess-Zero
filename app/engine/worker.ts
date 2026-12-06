@@ -4,7 +4,6 @@ import { CHESS_PMCTS } from '../../src/gpu/chess/pmcts.js';
 import { CONNECT4_PMCTS } from '../../src/gpu/connect4/pmcts.js';
 import type { GpuPmctsGame } from '../../src/gpu/pmcts/kernels.js';
 import { createGpuPmctsSearch } from '../../src/gpu/pmcts-search.js';
-import { createCpuPmctsSearch } from '../../src/pmcts/search.js';
 import type { AppModel, Device, EngineChoice, SearchMode } from '../models';
 import { createEvaluator, type EngineEvaluator, type LoadedEvaluator } from './evaluator';
 import { errorMessage, type HostMessage, type PositionRequest, type WorkerRequest } from './host';
@@ -15,17 +14,16 @@ const scope = self as unknown as {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
 };
 
-// PMCTS runs entirely on the GPU when the network is on a device it can share (chess's custom kernels, or ONNX Runtime's WebGPU
-// backend for Connect 4); otherwise on the CPU
-const cpuPmcts = createCpuPmctsSearch();
+// PMCTS needs the network resident on the GPU (chess's custom kernels, or ONNX Runtime's WebGPU backend with a gpu-buffer
+// output for Connect 4); it never runs on the CPU, so it errors instead of quietly falling back to a CPU tree
 function pmctsSearch<S extends GameState>(game: GpuPmctsGame<S>): Search<S> {
   return (root, params, evaluator, options) => {
     const resident = (evaluator as EngineEvaluator<S>).resident;
-    return (resident ? createGpuPmctsSearch(game, resident) : cpuPmcts)(root, params, evaluator, options);
+    if (!resident) throw new Error('PMCTS needs a GPU-resident network; this engine is running on the CPU');
+    return createGpuPmctsSearch(game, resident)(root, params, evaluator, options);
   };
 }
 
-// params.batchSize picks serial PUCT (1, or omitted) vs batched with virtual loss
 const chessSearches: Record<SearchMode, Search<ChessState>> = { mcts: puctSearch, pmcts: pmctsSearch(CHESS_PMCTS) };
 const connect4Searches: Record<SearchMode, Search<Connect4State>> = { mcts: puctSearch, pmcts: pmctsSearch(CONNECT4_PMCTS) };
 
@@ -96,15 +94,8 @@ async function loadModel(model: AppModel, device: Device): Promise<{ loaded: Loa
   });
   const size = `${(bytes.length / 1e6).toFixed(1)} MB`;
   scope.postMessage({ type: 'log', message: fromCache ? `${model.name} loaded from cache (${size})` : `Downloaded ${model.name} (${size})` });
-  if (device === 'gpu') {
-    try {
-      const log = (message: string) => scope.postMessage({ type: 'log', message });
-      return { loaded: await createEvaluator(model, bytes, 'gpu', log), device: 'gpu' };
-    } catch (error) {
-      scope.postMessage({ type: 'log', message: `WebGPU failed (${errorMessage(error)}), running on the CPU instead` });
-    }
-  }
-  return { loaded: await createEvaluator(model, bytes, 'cpu'), device: 'cpu' };
+  const log = (message: string) => scope.postMessage({ type: 'log', message });
+  return { loaded: await createEvaluator(model, bytes, device, log), device };
 }
 
 // Every search gets a reply, even one stopped before it started, because the host restarts a worker that leaves a stop unanswered

@@ -1,12 +1,7 @@
 /**
- * The weights of an lc0 attention-body network (T1, BT3, BT4 style), read from a model converted with `lc0 leela2onnx`
- *
- * leela2onnx gives every node and initializer a stable name, so the weights are found by name rather than by walking the graph
- * The architecture is fixed by this code, and the graph is checked to match it: the activation of every layer, the
- * multiplicative-additive input gating, smolgen, post-LayerNorm encoders with residual scaling, attention policy with
- * promotion offsets, WDL value, and a moves-left head. A network built differently fails here instead of computing nonsense
- *
- * Every dense layer's matrix is row-major [inputs × outputs], so y = x · W + b, as in the ONNX MatMul
+ * Weights of an lc0 attention-body network (T1/BT3/BT4), looked up by the stable names `lc0 leela2onnx` gives them
+ * The graph is checked against the architecture this code implements, so a different network fails here
+ * Dense matrices are row-major [inputs × outputs]: y = x · W + b
  */
 
 import { LC0_INPUT_PLANES } from './encoding.js';
@@ -16,9 +11,7 @@ import { LC0_POLICY_SIZE } from './policy.js';
 export interface Dense {
   readonly inputs: number;
   readonly outputs: number;
-  /** inputs × outputs, row-major */
   readonly weights: Float32Array;
-  /** outputs values, or undefined for a layer without bias */
   readonly bias: Float32Array | undefined;
 }
 
@@ -29,11 +22,10 @@ export interface LayerNorm {
 }
 
 export interface EncoderWeights {
-  /** Q, K and V projections side by side: outputs is 3 × embedding, columns [Q | K | V] */
+  /** Columns [Q | K | V] */
   readonly qkv: Dense;
   readonly qkScale: number;
   readonly smolgen: {
-    /** Per-square compression, without bias */
     readonly compress: Dense;
     /** Swish then LayerNorm */
     readonly dense1: Dense;
@@ -43,7 +35,6 @@ export interface EncoderWeights {
     readonly ln2: LayerNorm;
   };
   readonly out: Dense;
-  /** The residual branch is scaled by alpha before the skip connection is added */
   readonly attentionAlpha: number;
   readonly ln1: LayerNorm;
   /** Squared ReLU */
@@ -57,41 +48,29 @@ export interface AttentionNetworkWeights {
   readonly embedding: number;
   readonly heads: number;
   readonly encoders: readonly EncoderWeights[];
-  /** 64 × positionChannels, appended to each square's 112 input planes */
   readonly positionEncoding: Float32Array;
   readonly positionChannels: number;
-  /** (112 + positionChannels) → embedding, Mish */
   readonly inputEmbedding: Dense;
-  /** 64 × embedding each: x · gateMul + gateAdd per square and channel */
   readonly gateMul: Float32Array;
   readonly gateAdd: Float32Array;
-  /** Shared by every encoder: smolgen hidden → 64 × 64 attention logits per head, without bias */
+  /** Shared by every encoder */
   readonly smolgenGenerator: Dense;
   readonly policy: {
-    /** Mish */
     readonly dense1: Dense;
-    /** Q and K side by side: columns [Q | K] */
+    /** Columns [Q | K] */
     readonly qk: Dense;
     readonly scale: number;
-    /** Policy depth × 4, without bias */
     readonly promotion: Float32Array;
-    /** For each of the 1858 outputs, its index among the 64 × 64 + 3 × 64 raw attention logits */
+    /** Each of the 1858 outputs' index among the raw attention logits */
     readonly mapping: Int32Array;
   };
-  /** embed (Mish) per square, then dense1 (Mish), then dense2 to W, D, L logits */
   readonly value: { readonly embed: Dense; readonly dense1: Dense; readonly dense2: Dense };
-  /** embed (Mish) per square, then dense1 (Mish), then dense2 to one value, then ReLU */
   readonly movesLeft: { readonly embed: Dense; readonly dense1: Dense; readonly dense2: Dense };
 }
 
-/** Raw logits before the gather: 64 × 64 from-to pairs, then 8 × 24 promotions laid out as 3 × 64 */
+/** 64 × 64 from-to pairs, then 8 × 24 promotions */
 export const LC0_RAW_POLICY_SIZE = 64 * 64 + 3 * 64;
 
-/**
- * Reads an attention-body network from the bytes of its ONNX file
- *
- * @throws when the model cannot be parsed or is not an attention-body network this code implements
- */
 export function readAttentionNetwork(bytes: Uint8Array): AttentionNetworkWeights {
   return attentionNetworkFromOnnx(readOnnxModel(bytes));
 }
@@ -141,7 +120,6 @@ export function attentionNetworkFromOnnx(model: OnnxModel): AttentionNetworkWeig
     expectNode(`${prefix}/mish`, 'Mul');
   };
 
-  // Input embedding: planes per square, concatenated with a learned position encoding, then dense + Mish and gating
   const positionTensor = tensor('/const/pos_encoding');
   if (positionTensor.dims.length !== 3 || positionTensor.dims[0] !== 1 || positionTensor.dims[1] !== 64) {
     fail(`/const/pos_encoding has dims [${positionTensor.dims.join(', ')}], expected [1, 64, channels]`);
@@ -244,7 +222,7 @@ export function attentionNetworkFromOnnx(model: OnnxModel): AttentionNetworkWeig
   };
 }
 
-/** Dense layers with the same inputs, side by side in one matrix, so one matmul computes them all */
+/** Same-input dense layers side by side, so one matmul computes them all */
 function concatDense(parts: readonly Dense[]): Dense {
   const inputs = parts[0]!.inputs;
   const outputs = parts.reduce((total, part) => total + part.outputs, 0);

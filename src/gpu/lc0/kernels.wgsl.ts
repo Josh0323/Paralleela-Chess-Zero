@@ -1,22 +1,13 @@
 /**
- * WGSL kernels of the hand-written lc0 attention-body network, in float32 or float16
+ * WGSL kernels for the lc0 attention-body network
  *
- * Activations are row-major [rows × channels] with one row per square, so a batch of B positions has B · 64 rows
- * Every kernel reads its sizes from a 16-byte uniform at binding 0, so one pipeline serves every batch size
- * Kernels that cover more than 65535 workgroups take a 2D grid and linearize it with num_workgroups (see gridFor)
- *
- * Precision: weights and activations are stored as `storage` (S in the WGSL), and matmul and attention dot products
- * accumulate in `accumulate` (Acc). Whatever the precision, these are always computed in f32: activation functions (Mish's
- * exponential overflows f16 beyond x ≈ 11), LayerNorm statistics, softmax, split-K partial sums, and the network outputs
+ * Activations are row-major [B · 64 rows × channels]. Sizes come from a uniform at binding 0, so one pipeline serves
+ * every batch size. Activations, LayerNorm, softmax, split-K partials and outputs are always f32 (Mish overflows f16)
  */
 
 export type Activation = 'none' | 'mish' | 'swish' | 'sqrrelu' | 'relu';
 
-/**
- * What happens after bias and activation:
- * - 'residual': y = alpha · y + R[row, col], the scaled skip connection of the encoders
- * - 'gate': y = y · G[row mod 64, col] + H[row mod 64, col], the input embedding's per-square gating
- */
+/** 'residual': y = alpha · y + R; 'gate': y = y · G[row mod 64] + H[row mod 64] */
 export type Epilogue = 'none' | 'residual' | 'gate';
 
 export interface MatmulVariant {
@@ -28,29 +19,19 @@ export interface MatmulVariant {
 export type FloatType = 'f32' | 'f16';
 
 export interface Precision {
-  /** Type of weights and activations in GPU memory */
   readonly storage: FloatType;
-  /**
-   * Type of matmul and attention dot-product accumulators; 'mixed' accumulates in f16 within one K tile of a matmul and
-   * adds each tile's sum into f32, which bounds f16 summation to tileK terms (attention dots, 32 terms, stay f16)
-   */
+  /** 'mixed' sums in f16 within one K tile and adds each tile into f32 */
   readonly accumulate: FloatType | 'mixed';
 }
 
 export const F32: Precision = Object.freeze({ storage: 'f32', accumulate: 'f32' });
-/** f16 storage and arithmetic, with f32 sums across matmul K tiles */
 export const F16_MIXED: Precision = Object.freeze({ storage: 'f16', accumulate: 'mixed' });
 
-/** Bytes per stored value */
 export function storageBytes(precision: Precision): number {
   return precision.storage === 'f16' ? 2 : 4;
 }
 
-/**
- * The shape of a matmul workgroup: a tileM × tileN output tile, with each thread computing a threadM × threadN block,
- * so a workgroup has (tileM / threadM) × (tileN / threadN) threads; tileK is the K depth staged in workgroup memory per step
- * Every size is a multiple of 4, since rows of A and W move as vec4
- */
+/** Each thread computes a threadM × threadN block of a tileM × tileN output tile; all sizes are multiples of 4 */
 export interface MatmulTiling {
   readonly tileM: number;
   readonly tileN: number;
@@ -61,25 +42,22 @@ export interface MatmulTiling {
 
 export const DEFAULT_TILING: MatmulTiling = { tileM: 64, tileN: 64, threadM: 4, threadN: 4, tileK: 16 };
 
-/** Workgroup size of the one-dimensional kernels, and threads per row of the LayerNorm kernel */
 export const LINEAR_WORKGROUP = 256;
 export const LAYER_NORM_WORKGROUP = 64;
 
 const ACTIVATIONS: Record<Activation, string> = {
   none: 'return x;',
-  // x · tanh(softplus(x)) = x · n / (n + 2) with n = e^x (e^x + 2); exact, and free of tanh's overflow for large x
+  // x · tanh(softplus(x)) rewritten to avoid tanh overflow
   mish: 'let e = exp(min(x, vec4f(20.0))); let n = e * (e + 2.0); return select(x * n / (n + 2.0), x, x > vec4f(20.0));',
   swish: 'return x / (1.0 + exp(-x));',
   sqrrelu: 'let r = max(x, vec4f(0.0)); return r * r;',
   relu: 'return max(x, vec4f(0.0));',
 };
 
-/** The linear index of this invocation in a gridFor grid of LINEAR_WORKGROUP-thread workgroups */
 const LINEAR_INDEX = `fn linearIndex(wg: vec3u, nwg: vec3u, lid: vec3u) -> u32 {
   return (wg.y * nwg.x + wg.x) * ${LINEAR_WORKGROUP}u + lid.x;
 }`;
 
-/** The type aliases every kernel uses: S and S4 for storage, Acc and Acc4 for accumulation */
 function header(precision: Precision): string {
   const acc = precision.accumulate === 'f32' ? 'f32' : 'f16';
   const f16 = precision.storage === 'f16' || acc === 'f16';
@@ -89,10 +67,7 @@ alias Acc = ${acc};
 alias Acc4 = vec4<${acc}>;`;
 }
 
-/**
- * Bindings and the finish() function that apply bias, activation and epilogue (in f32) to the vec4 at row r, column group c4
- * Shared by the matmul and the split-K reduction; both read alpha from p.extra
- */
+/** finish() applies bias, activation and epilogue; shared by the matmul and the split-K reduction */
 function epilogueWgsl(variant: MatmulVariant): string {
   const extra =
     variant.epilogue === 'residual'
@@ -120,14 +95,10 @@ fn finish(r: u32, c4: u32, n4: u32, acc: vec4f) {
 }
 
 /**
- * C[M × N] = epilogue(activation(A[M × K] · W[K × N] + bias))
+ * C = epilogue(activation(A · W + bias))
  *
- * With split (split-K), workgroup z multiplies only K range [z · kChunk, (z + 1) · kChunk) and writes its raw partial product
- * in f32 to C[z] (a partials buffer); matmulReduceWgsl then sums the partials and applies bias, activation and epilogue
- * This gives small-batch matmuls with a long K (smolgen dense1: M = batch, K = 2048) enough workgroups to fill the GPU
- *
- * K and N must be multiples of 4. Bindings: 0 params {M, N, K, extra}, 1 A, 2 W, 3 bias (when present), 4 C, 5 R or G, 6 H
- * extra is alpha (as f32 bits) without split and kChunk with split; a split kernel has no bias or epilogue bindings
+ * With split, workgroup z writes the f32 partial product of K chunk z, and matmulReduceWgsl finishes it.
+ * p.extra is alpha (f32 bits) without split and the K chunk size with split
  */
 export function matmulWgsl(variant: MatmulVariant, tiling: MatmulTiling = DEFAULT_TILING, split = false, precision: Precision = F32): string {
   const { tileM, tileN, threadM, threadN, tileK } = tiling;
@@ -141,12 +112,10 @@ export function matmulWgsl(variant: MatmulVariant, tiling: MatmulTiling = DEFAUL
     throw new Error(`Unsupported matmul tiling ${JSON.stringify(tiling)}`);
   }
   const rn4 = threadN / 4;
-  // The accumulators are named registers and the inner loops are unrolled here: indexing an accumulator array with loop
-  // variables made the Metal compiler keep it in memory, which made larger thread blocks up to 8× slower
+  // Unrolled named accumulators: an indexed array made Metal spill to memory, up to 8× slower
   const rows = Array.from({ length: threadM }, (_, i) => i);
   const cols = Array.from({ length: rn4 }, (_, j) => j);
   const mixed = precision.accumulate === 'mixed';
-  // With mixed accumulation, acc* are f32 totals and tile* the f16 sums of the current K tile
   const sum = mixed ? 'tile' : 'acc';
   const declare = rows.flatMap((i) => cols.map((j) => `  var acc${i}_${j} = ${mixed ? 'vec4f' : 'Acc4'}(0.0);`)).join('\n');
   const tileStart = mixed ? rows.flatMap((i) => cols.map((j) => `    var tile${i}_${j} = Acc4(0.0);`)).join('\n') : '';
@@ -178,7 +147,6 @@ const TM4 = ${tileM / 4}u;
 const TN4 = ${tileN / 4}u;
 const TK = ${tileK}u;
 
-// As[k][m / 4] and Ws[k][n / 4]: each thread reads its rows and its columns as whole vec4s
 var<workgroup> As: array<S4, ${(tileK * tileM) / 4}>;
 var<workgroup> Ws: array<S4, ${(tileK * tileN) / 4}>;
 
@@ -193,8 +161,7 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: vec
 ${declare}
   for (var k0 = kBegin; k0 < kEnd; k0 += TK) {
     for (var i = 0u; i < ${aLoads}u; i++) {
-      // A tile: each unit is 4 rows × 4 k values, read as four vec4s along k and written to As transposed as four whole vec4s
-      // (writing single components of a shared vec4 from different threads would race: stores are read-modify-write)
+      // Transpose 4 × 4 blocks whole: per-component writes to a shared vec4 would race
       let e = t + i * ${threads}u;
       if (e < ${aUnits}u) {
         let m4 = e / (TK / 4u);
@@ -238,11 +205,7 @@ ${store}
 `;
 }
 
-/**
- * Sums f32 split-K partials [splits × M × N] and applies bias, activation and epilogue, one thread per output vec4
- *
- * Bindings: 0 params {M, N, splits, extra = alpha}, 1 partials, 3 bias (when present), 4 C, 5 R or G, 6 H
- */
+/** Sums split-K partials and applies bias, activation and epilogue */
 export function matmulReduceWgsl(variant: MatmulVariant, precision: Precision = F32): string {
   return /* wgsl */ `
 ${header(precision)}
@@ -266,11 +229,7 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) nwg: vec3u, @
 `;
 }
 
-/**
- * In-place LayerNorm over each row of X, one workgroup per row: X = (X − mean) / sqrt(var + eps) · gamma + beta, computed in f32
- *
- * Bindings: 0 params {rows, C, eps}, 1 X, 2 gamma, 3 beta
- */
+/** In-place LayerNorm, one workgroup per row */
 export function layerNormWgsl(precision: Precision = F32): string {
   return /* wgsl */ `
 ${header(precision)}
@@ -311,11 +270,7 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) nwg: vec3u, @
 `;
 }
 
-/**
- * Builds the embedding input: row b · 64 + s is square s's 112 input planes followed by its position encoding
- *
- * Bindings: 0 params {rows}, 1 planes [B × 112 × 64] (always f32), 2 position [64 × positionChannels], 3 out [B · 64 × (112 + positionChannels)]
- */
+/** Each square's row: its input planes followed by its position encoding */
 export function embedInputWgsl(planes: number, positionChannels: number, precision: Precision = F32): string {
   const width = planes + positionChannels;
   return /* wgsl */ `
@@ -346,14 +301,8 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) nwg: vec3u, @
 }
 
 /**
- * Multi-head self-attention with the smolgen logit bias, one workgroup per (head, position) and one thread per query square
- *
- * S = softmax(Q_h K_hᵀ · scale + smolgen[b, h]); out[:, h · D .. (h + 1) · D] = S · V_h
- * K and V of the head are staged in workgroup memory: 2 · 64 · D values, 16 KiB at D = 32 in f32
- * The softmax is online (running max and sum, rescaling the accumulator when the max grows), so no thread keeps a row of
- * 64 scores in a dynamically indexed array, which the compiler would spill to memory
- *
- * Bindings: 0 params {batch, scale}, 1 qkv [B · 64 × 3E] (columns Q | K | V), 2 smolgen [B × heads × 64 × 64], 3 out [B · 64 × E]
+ * Self-attention with the smolgen bias, one workgroup per (head, position) and one thread per query square
+ * Online softmax, so no thread holds 64 scores in an indexed array (which would spill)
  */
 export function attentionWgsl(embedding: number, heads: number, precision: Precision = F32): string {
   const depth = embedding / heads;
@@ -420,13 +369,8 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: vec
 }
 
 /**
- * The 1858 policy logits in f32, computed directly at the gathered indices rather than as the full 64 × 64 + 192 matrix
- *
- * Raw index i < 4096 is from-square i / 64 to to-square i mod 64: (Q_from · K_to) · scale
- * Raw index 4096 + f · 24 + t · 3 + piece is a promotion from file f of rank 7 to file t of rank 8:
- *   (Q_{48 + f} · K_{56 + t}) · scale + K_{56 + t} · (P[:, piece] + P[:, 3]), with P the depth × 4 promotion matrix
- *
- * Bindings: 0 params {batch, scale}, 1 qk [B · 64 × 2 · depth] (columns Q | K), 2 promotion [depth × 4], 3 mapping [1858], 4 out (f32)
+ * The 1858 policy logits, computed only at the gathered indices
+ * Raw index < 4096 is from · 64 + to; above that, 4096 + fromFile · 24 + toFile · 3 + piece is a promotion
  */
 export function policyWgsl(depth: number, outputs: number, precision: Precision = F32): string {
   return /* wgsl */ `
@@ -473,13 +417,7 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) nwg: vec3u, @
 `;
 }
 
-/**
- * The last layers of the value and moves-left heads in f32, one thread per position
- *
- * wdl = softmax(v · Wv + bv), written after the batch's policy; movesLeft = relu(m · Wm + bm), written after the WDL
- *
- * Bindings: 0 params {batch}, 1 v [B × hv], 2 Wv [hv × 3], 3 bv [3], 4 m [B × hm], 5 Wm [hm × 1], 6 bm [1], 7 out (f32)
- */
+/** Final value and moves-left layers, one thread per position; written after the batch's policy */
 export function headsWgsl(valueHidden: number, movesLeftHidden: number, policyOutputs: number, precision: Precision = F32): string {
   return /* wgsl */ `
 ${header(precision)}
@@ -517,7 +455,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 `;
 }
 
-/** A grid of at most 65535 workgroups per dimension covering n workgroups, for kernels that linearize with num_workgroups */
+/** Splits n workgroups into a 2D grid when it exceeds the 65535 per-dimension limit */
 export function gridFor(n: number): readonly [number, number] {
   const max = 65535;
   return n <= max ? [Math.max(n, 1), 1] : [max, Math.ceil(n / max)];

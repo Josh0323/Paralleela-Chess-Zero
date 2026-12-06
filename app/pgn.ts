@@ -35,3 +35,16 @@ export function parseGame(text: string): LoadedGame {
   const position = ChessState.fromSnapshot({ startFen, moves: history.map((move) => move.lan) });
   return { position, sans: history.map((move) => move.san) };
 }
+
+// Standard PGN movetext with move numbers, e.g. "1. e4 e5 2. Nf3", or "40... Kd7 41. e4" from a FEN with Black to move first
+export function formatPgn(sans: readonly string[], firstMoveNumber: number, blackToMoveFirst: boolean): string {
+  const offset = blackToMoveFirst ? 1 : 0;
+  const tokens: string[] = [];
+  sans.forEach((san, i) => {
+    const index = i + offset;
+    if (index % 2 === 0) tokens.push(`${firstMoveNumber + index / 2}.`);
+    else if (i === 0) tokens.push(`${firstMoveNumber}...`);
+    tokens.push(san);
+  });
+  return tokens.join(' ');
+}

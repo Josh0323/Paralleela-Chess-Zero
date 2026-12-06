@@ -3,7 +3,7 @@ import { createBoard, drawArrows, drawBoard, openPromotionPicker } from './board
 import type { GameState, LastSearch, Rules } from './controller';
 import { el } from './dom';
 import type { GameBoard, GameUi } from './game';
-import { parseGame } from './pgn';
+import { formatPgn, parseGame } from './pgn';
 import { arrowMoves } from './report';
 
 const rules: Rules<ChessState> = {
@@ -28,20 +28,25 @@ export function chessUi(start?: ChessState): GameUi<ChessState> {
     flippable: true,
     request: (position) => ({ game: 'chess', start: position.snapshot() }),
     mountBoard,
-    describe(result, wins) {
-      if (result.kind === 'checkmate') return `Checkmate, ${wins(result.winner)} (${result.winner === 'w' ? '1-0' : '0-1'})`;
-      return result.kind === 'draw' ? `Draw: ${result.reasons.join(', ')} (1/2-1/2)` : 'Game over';
-    },
-    firstMoveNumber: (position) => Number(position.fen().split(' ')[5]) || 1,
+    firstMoveNumber,
     loader: {
-      summary: 'Load PGN / FEN',
-      placeholder: 'Paste a PGN or a FEN',
+      kind: 'position-game',
+      positionLabel: 'FEN',
+      positionPlaceholder: 'Paste a FEN',
+      gameLabel: 'PGN',
+      gamePlaceholder: 'Paste a PGN',
+      serializePosition: (position) => position.fen(),
+      serializeGame: (labels, start) => formatPgn(labels, firstMoveNumber(start), start.sideToMove === 'b'),
       parse(text) {
         const { position, sans } = parseGame(text);
         return { position, labels: sans };
       },
     },
   };
+}
+
+function firstMoveNumber(position: ChessState): number {
+  return Number(position.fen().split(' ')[5]) || 1;
 }
 
 // chessground, with lichess's promotion picker when a move to the last rank has several pieces to choose from

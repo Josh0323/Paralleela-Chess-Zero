@@ -28,7 +28,6 @@ export interface LegalMove extends MoveSpec {
   readonly captured?: PieceType;
   /** For display only, never for identity */
   readonly san: string;
-  /** True for every capture including en passant */
   readonly isCapture: boolean;
   readonly isEnPassant: boolean;
   readonly castling: CastlingSide | null;

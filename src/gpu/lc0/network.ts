@@ -1,14 +1,8 @@
 /**
- * A hand-written WebGPU implementation of an lc0 attention-body network, as an Lc0Network
+ * Hand-written WebGPU lc0 attention-body network
  *
- * The weights are uploaded once. A forward pass is one compute pass of about 14 dispatches per encoder (kernels.wgsl.ts),
- * one copy of the outputs into a staging buffer, and one map: inputs and outputs are the only CPU ↔ GPU traffic
- *
- * Activation buffers are sized for a capacity in positions and grow (to the next power of two) when a larger batch arrives
- * Each dispatch has its own small uniform buffer holding its sizes; they are rewritten only when the batch size changes
- * Calls to run() are serialized, since they share the activation and staging buffers
- * runResident() is the same forward pass for a caller whose planes are already on this device (GpuPmcts): it reads them with a
- * GPU copy and leaves the policy logits and WDL in GPU buffers, so nothing crosses to the CPU
+ * A forward pass is one compute pass; only inputs and outputs cross to the CPU, and runResident() keeps those on the GPU too.
+ * Calls are serialized since they share the activation buffers
  */
 
 import type { AttentionNetworkWeights, Dense, LayerNorm } from '../../engine/lc0/attention-weights.js';
@@ -45,24 +39,18 @@ import {
 } from './kernels.wgsl.js';
 
 export interface WebGpuLc0NetworkOptions {
-  /** Positions the activation buffers are first sized for; larger batches grow them (default 64) */
+  /** Default 64; larger batches grow the buffers */
   readonly initialCapacity?: number;
-  /** Workgroup tiling of every matmul (default DEFAULT_TILING) */
   readonly tiling?: MatmulTiling;
-  /**
-   * Storage and accumulation types (default F32). Any f16 needs a device created with the 'shader-f16' feature
-   * (acquireDevice's optionalFeatures)
-   */
+  /** Default F32; f16 needs a device with 'shader-f16' */
   readonly precision?: Precision;
 }
 
-/** GPU time of one dispatch, from timestamp queries */
 export interface StepTiming {
   readonly label: string;
   readonly ms: number;
 }
 
-/** The timestamp-query parts of WebGPU that profile() uses, beyond GpuDeviceLike */
 interface TimestampDeviceLike {
   readonly features: { has(name: string): boolean };
   createQuerySet(descriptor: { type: 'timestamp'; count: number }): { destroy(): void };
@@ -76,26 +64,20 @@ interface TimestampDeviceLike {
   };
 }
 
-/** Outputs per position in the output buffer: policy, then (for the whole batch) WDL, then moves left */
+/** Output buffer layout: all policies, then all WDLs, then all moves-left */
 const OUTPUTS_PER_POSITION = LC0_POLICY_SIZE + 3 + 1;
 const PARAMS_BYTES = 16;
 const NO_DISPATCH: readonly [number, number, number] = [0, 0, 0];
 
-/** Tiling for matmuls with few rows: 8 × 128 tiles of 64 threads, so W is streamed with little wasted work */
 const SKINNY_TILING: MatmulTiling = { tileM: 8, tileN: 128, threadM: 4, threadN: 4, tileK: 16 };
 const SKINNY_MAX_ROWS = 32;
 
-/** Floats in the split-K partials buffer, which bounds splits × M × N */
 const PARTIALS_FLOATS = 1 << 21;
-/** A matmul with fewer threads than this is split along K: 32 workgroups of 256, about four per GPU core on an 8-core M2 */
+/** Matmuls with fewer threads than this are split along K (about four workgroups per core on an 8-core M2) */
 const SPLIT_TARGET_THREADS = 32 * 256;
-/** Each split keeps at least this much of K, so the partial sums stay worth their extra traffic */
 const MIN_SPLIT_K = 128;
 
-/**
- * How a matmul of M × K by K × N is split along K: splits workgroup layers of chunk K values each (chunk a multiple of tileK)
- * Splits only when the output tiles alone cannot fill the GPU, and never beyond the partials buffer
- */
+/** Splits along K only when the output tiles alone cannot fill the GPU */
 export function splitPlan(m: number, n: number, k: number, tiling: MatmulTiling): { readonly splits: number; readonly chunk: number } {
   const threads = Math.ceil(m / tiling.tileM) * Math.ceil(n / tiling.tileN) * (tiling.tileM / tiling.threadM) * (tiling.tileN / tiling.threadN);
   const wanted = Math.min(Math.ceil(SPLIT_TARGET_THREADS / threads), Math.floor(k / MIN_SPLIT_K), Math.floor(PARTIALS_FLOATS / (m * n)));
@@ -118,15 +100,13 @@ interface GpuLayerNorm {
   readonly epsilon: number;
 }
 
-/** One dispatch of the forward pass */
 interface Step {
   readonly label: string;
   readonly pipeline: GpuComputePipelineLike;
   readonly bindGroup: unknown;
   readonly params: GpuBufferLike;
-  /** The 16-byte uniform for a batch of this many positions */
   readonly paramsFor: (batch: number) => ArrayBuffer;
-  /** Workgroups in x, y and z; x = 0 skips the dispatch for that batch size */
+  /** x = 0 skips the dispatch for that batch size */
   readonly gridFor: (batch: number) => readonly [number, number, number];
 }
 
@@ -136,19 +116,12 @@ interface Activations {
   readonly output: GpuBufferLike;
   readonly staging: GpuBufferLike;
   readonly input: GpuBufferLike;
-  /** runResident's outputs: capacity × LC0_POLICY_SIZE logits and capacity × 3 WDL, as f32 */
   readonly residentPolicy: GpuBufferLike;
   readonly residentWdl: GpuBufferLike;
   readonly steps: readonly Step[];
 }
 
-/**
- * Uploads the weights and compiles the kernels
- *
- * The caller keeps ownership of the device; dispose() frees only this network's buffers
- *
- * @throws when WebGPU reports an error while creating buffers or pipelines
- */
+/** The caller keeps ownership of the device; dispose() frees only this network's buffers */
 export async function createWebGpuLc0Network(
   device: GpuDeviceLike,
   weights: AttentionNetworkWeights,
@@ -160,7 +133,6 @@ export async function createWebGpuLc0Network(
   return network;
 }
 
-/** @throws when the precision uses f16 and the device lacks 'shader-f16' */
 function checkPrecision(device: GpuDeviceLike, precision: Precision): void {
   if ((precision.storage === 'f16' || precision.accumulate !== 'f32') && device.features?.has('shader-f16') !== true) {
     throw new Error("f16 precision needs a device created with the 'shader-f16' feature");
@@ -212,7 +184,6 @@ export class WebGpuLc0Network implements Lc0Network {
   #queue: Promise<unknown> = Promise.resolve();
   #disposed = false;
 
-  /** Use createWebGpuLc0Network, which also checks for WebGPU errors */
   constructor(device: GpuDeviceLike, weights: AttentionNetworkWeights, tiling: MatmulTiling = DEFAULT_TILING, precision: Precision = F32) {
     this.#device = device;
     this.#tiling = tiling;
@@ -255,16 +226,10 @@ export class WebGpuLc0Network implements Lc0Network {
     };
   }
 
-  /** Positions one run() can take without reallocating */
   get capacity(): number {
     return this.#activations?.capacity ?? 0;
   }
 
-  /**
-   * Sizes the activation buffers for at least this many positions
-   *
-   * @throws when that many positions exceed the device's buffer limits
-   */
   async reserve(positions: number): Promise<void> {
     if (this.#activations !== undefined && this.#activations.capacity >= positions) return;
     const capacity = Math.max(positions, 2 * (this.#activations?.capacity ?? 0));
@@ -284,11 +249,8 @@ export class WebGpuLc0Network implements Lc0Network {
   }
 
   /**
-   * Runs one forward pass on batch × 112 × 8 × 8 f32 planes in a buffer of this device, without waiting for it or reading back
-   *
-   * The returned buffers hold the batch's policy logits and WDL once the GPU reaches the pass; they are this network's, valid until
-   * its next run, and are read by work submitted after this call returns (the queue orders it after the pass)
-   * The planes buffer needs COPY_SRC usage
+   * Forward pass on planes already on this device, without reading back
+   * The returned buffers are valid until the next run; planes needs COPY_SRC usage
    */
   runResident(planes: GpuBufferLike, batch: number): Promise<{ readonly policy: GpuBufferLike; readonly wdl: GpuBufferLike }> {
     const result = this.#queue.then(() => this.#runResident(planes, batch));
@@ -296,13 +258,7 @@ export class WebGpuLc0Network implements Lc0Network {
     return result;
   }
 
-  /**
-   * Runs one forward pass with every dispatch in its own compute pass, timed with timestamp queries
-   *
-   * Separate passes add a little overhead per dispatch, so the sum is somewhat more than run() takes
-   *
-   * @throws when the device was not created with the 'timestamp-query' feature
-   */
+  /** Times each dispatch in its own pass; the sum runs a bit over run(). Needs 'timestamp-query' */
   profile(planes: Float32Array, batch: number): Promise<readonly StepTiming[]> {
     const result = this.#queue.then(() => this.#profile(planes, batch));
     this.#queue = result.catch(() => undefined);
@@ -358,7 +314,6 @@ export class WebGpuLc0Network implements Lc0Network {
     return { policy: act.residentPolicy, wdl: act.residentWdl };
   }
 
-  // One forward pass in one compute pass: load writes or copies the input, after copies the outputs out of act.output
   async #submit(
     batch: number,
     after: (encoder: ReturnType<GpuDeviceLike['createCommandEncoder']>) => void,
@@ -424,7 +379,6 @@ export class WebGpuLc0Network implements Lc0Network {
     }
   }
 
-  /** The most positions whose largest activation buffer still fits one storage binding */
   #maxCapacity(): number {
     const w = this.#weights;
     const bytes = storageBytes(this.#precision);
@@ -444,7 +398,6 @@ export class WebGpuLc0Network implements Lc0Network {
     const buffers: GpuBufferLike[] = [];
     const precision = this.#precision;
     const elementBytes = storageBytes(precision);
-    /** A buffer of values in the storage type, or in f32 when f32 is set */
     const storage = (label: string, values: number, f32 = false): GpuBufferLike => {
       const buffer = this.#device.createBuffer({
         label,
@@ -509,7 +462,7 @@ export class WebGpuLc0Network implements Lc0Network {
       steps.push({ label, pipeline, bindGroup, params: uniform, paramsFor, gridFor: grid });
     };
 
-    /** rowsPer: rows of A per position (64 for per-square layers, 1 for per-position layers, heads for the smolgen generator) */
+    /** rowsPer: rows of A per position (64 per-square, 1 per-position, heads for the smolgen generator) */
     const matmul = (
       label: string,
       a: GpuBufferLike,
@@ -529,8 +482,7 @@ export class WebGpuLc0Network implements Lc0Network {
       };
       const alpha = epilogue !== undefined && 'alpha' in epilogue ? epilogue.alpha : 1;
       const extra = epilogue === undefined ? [] : 'gate' in epilogue ? [g.gateMul, g.gateAdd] : [epilogue.residual];
-      // Per-square layers always have at least 64 rows; per-position layers (and the smolgen generator) can have very few,
-      // so they also get a skinny tiling, used while M is at most SKINNY_MAX_ROWS
+      // Per-position layers can have very few rows, so they also get a skinny tiling
       const tilings = rowsPer < 64 ? [tiling, SKINNY_TILING] : [tiling];
       const choose = (batch: number): MatmulTiling => (tilings.length > 1 && batch * rowsPer <= SKINNY_MAX_ROWS ? SKINNY_TILING : tiling);
       for (const t of tilings) {
@@ -538,7 +490,7 @@ export class WebGpuLc0Network implements Lc0Network {
         const plan = (batch: number) => splitPlan(batch * rowsPer, dense.outputs, dense.inputs, t);
         const active = (batch: number, split: boolean): boolean => choose(batch) === t && plan(batch).splits > 1 === split;
         const tiles = (batch: number): readonly [number, number] => [Math.ceil(dense.outputs / t.tileN), Math.ceil((batch * rowsPer) / t.tileM)];
-        // For each batch size exactly one of these runs: the fused matmul, or the split pair, of the chosen tiling
+        // For each batch size exactly one runs: the fused matmul or the split pair
         step(
           `${label}${suffix}`,
           matmulWgsl(variant, t, false, precision),
@@ -577,7 +529,6 @@ export class WebGpuLc0Network implements Lc0Network {
         (batch) => [...gridFor(batch * rowsPer), 1],
       );
 
-    // Input embedding
     step(
       'embed input',
       embedInputWgsl(LC0_INPUT_PLANES, w.positionChannels, precision),
@@ -662,10 +613,9 @@ export class WebGpuLc0Network implements Lc0Network {
     return pipeline;
   }
 
-  /** Uploads weights: floats in the storage type, integers (the policy mapping) as 32-bit */
   #upload(label: string, data: Float32Array | Int32Array): GpuBufferLike {
     const values = data instanceof Float32Array && this.#precision.storage === 'f16' ? toHalf(data) : data;
-    // writeBuffer needs a multiple of 4 bytes, which an odd number of f16 values is not
+    // writeBuffer needs a multiple of 4 bytes
     const bytes = new Uint8Array(Math.ceil(values.byteLength / 4) * 4);
     bytes.set(new Uint8Array(values.buffer, values.byteOffset, values.byteLength));
     const buffer = this.#device.createBuffer({ label, size: Math.max(16, bytes.byteLength), usage: BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_DST });
@@ -673,7 +623,6 @@ export class WebGpuLc0Network implements Lc0Network {
     this.#weightBuffers.push(buffer);
     return buffer;
   }
-
 
   #dense(label: string, dense: Dense): GpuDense {
     return {

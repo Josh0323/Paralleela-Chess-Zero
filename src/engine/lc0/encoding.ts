@@ -11,7 +11,6 @@
 
 export const LC0_INPUT_PLANES = 112;
 const LC0_PLANE_SIZE = 64;
-/** Floats per position in the input tensor */
 export const LC0_INPUT_SIZE = LC0_INPUT_PLANES * LC0_PLANE_SIZE;
 
 export const HISTORY_STEPS = 8;
@@ -41,7 +40,6 @@ function boardKey(fen: ParsedFen): string {
   return `${fen.placement} ${fen.turn} ${fen.castling} ${fen.enPassant}`;
 }
 
-/** Piece letters indexed by square, a1 = 0 */
 function squares(placement: string): (string | undefined)[] {
   const board: (string | undefined)[] = new Array<string | undefined>(64).fill(undefined);
   const rows = placement.split('/');
