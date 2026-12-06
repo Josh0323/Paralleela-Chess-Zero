@@ -38,6 +38,8 @@ describe('parseGame', () => {
 
   it('reports the FEN error for something that looks like a FEN', () => {
     expect(() => parseGame('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq')).toThrow(/six/);
+    expect(() => parseGame('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP w KQkq - 0 1')).toThrow(/Invalid FEN/);
+    expect(parseGame('1. e4 e5 1/2-1/2').sans).toEqual(['e4', 'e5']);
     expect(() => parseGame('   ')).toThrow(/Paste/);
   });
 });

@@ -639,6 +639,12 @@ textarea.fen-pgn-box {
   opacity: 0.5;
 }
 
+.moves .result {
+  padding-top: 0.2857rem;
+  text-align: center;
+  font-weight: 600;
+}
+
 .c4 {
   width: min(54.2857rem, 94vw, 82vh * 7 / 6);
 }

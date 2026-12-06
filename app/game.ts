@@ -8,6 +8,7 @@ import {
   reduce,
   type EngineReport,
   type GameEvent,
+  type GameResult,
   type GameState,
   type LastSearch,
   type Players,
@@ -37,6 +38,8 @@ export interface GameUi<P extends Position> {
   request(position: P): PositionRequest;
   mountBoard(container: HTMLElement, onMove: (move: string) => void): GameBoard<P>;
   firstMoveNumber(position: P): number;
+  /** The line shown under the moves once the game is over */
+  describe(result: GameResult<P>): string;
   readonly loader: Loader<P>;
 }
 

@@ -20,8 +20,9 @@ export function parseGame(text: string): LoadedGame {
     } catch (error) {
       fenError = error;
     }
-    // A one-line movetext such as "1. e4 e5" is not a FEN; a line with ranks separated by slashes was meant as one
-    if (/^[1-8pnbrqkPNBRQK]+(\/[1-8pnbrqkPNBRQK]+){7}\s/.test(trimmed)) throw fenError;
+    // A one-line movetext such as "1. e4 e5" is not a FEN; a first word with slashes was meant as one, unless it's the result 1/2-1/2
+    const first = trimmed.split(/\s/, 1)[0]!;
+    if (first.includes('/') && first !== '1/2-1/2') throw fenError;
   }
 
   const game = new Chess();

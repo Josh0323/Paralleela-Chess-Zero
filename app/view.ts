@@ -104,14 +104,18 @@ export function createView<P extends Position>(root: HTMLElement, ui: GameUi<P>,
     const ply = (event.target as HTMLElement).closest<HTMLButtonElement>('button:not(:disabled)')?.dataset['ply'];
     if (ply !== undefined) actions.goto(Number(ply));
   });
-  const flipButton = button('Flip board', actions.flip);
-  flipButton.disabled = !ui.flippable;
-  const buttons = el('div', { class: 'buttons' }, button('New game', actions.newGame), flipButton);
-  const movesPanel = el('div', { class: 'player moves-panel' }, buttons, movesNav, moves);
-
   const loadBox = ui.loader.kind === 'single' ? singleLoadBox(ui.loader, actions) : positionGameLoadBox(ui.loader, actions);
   // In the board's grid column so it matches the board's width
   boardRow.append(loadBox.element);
+
+  const flipButton = button('Flip board', actions.flip);
+  flipButton.disabled = !ui.flippable;
+  const newGameButton = button('New game', () => {
+    loadBox.reset();
+    actions.newGame();
+  });
+  const buttons = el('div', { class: 'buttons' }, newGameButton, flipButton);
+  const movesPanel = el('div', { class: 'player moves-panel' }, buttons, movesNav, moves);
   const modelStatus = el('div', { class: 'muted' });
   const panels: Readonly<Record<Side, Panel>> = { w: createPanel(ui, 'w'), b: createPanel(ui, 'b') };
   // Cards ordered on render so each sits nearer its side's player card
@@ -153,10 +157,11 @@ export function createView<P extends Position>(root: HTMLElement, ui: GameUi<P>,
     // Taken-back moves stay listed after the current one
     const all = [...state.labels, ...[...state.redo].reverse().flat().map((ply) => ply.label)];
     loadBox.sync?.(state.position, all, start);
-    const key = `${ui.firstMoveNumber(start)} ${start.sideToMove} ${state.labels.length} ${all.join(' ')}`;
+    const result = state.turn.kind === 'over' ? ui.describe(state.turn.result) : '';
+    const key = `${ui.firstMoveNumber(start)} ${start.sideToMove} ${state.labels.length} ${all.join(' ')} ${result}`;
     if (key !== shownMoves) {
       shownMoves = key;
-      renderMoves(all, state.labels.length, start);
+      renderMoves(all, state.labels.length, start, result);
       renderNav(state.labels.length, all.length);
     }
   }
@@ -177,7 +182,7 @@ export function createView<P extends Position>(root: HTMLElement, ui: GameUi<P>,
   }
 
   // Grouped into pairs ("24. Qc3 Nb7") so the list wraps freely
-  function renderMoves(all: readonly string[], played: number, start: P): void {
+  function renderMoves(all: readonly string[], played: number, start: P, result: string): void {
     const offset = start.sideToMove === 'b' ? 1 : 0;
     const firstNumber = ui.firstMoveNumber(start);
     const pairs: HTMLElement[] = [];
@@ -197,9 +202,10 @@ export function createView<P extends Position>(root: HTMLElement, ui: GameUi<P>,
       pair.push(el('button', { type: 'button', class: kind, 'data-ply': String(ply + 1) }, label));
     });
     flushPair();
-    moves.replaceChildren(...pairs);
+    moves.replaceChildren(...pairs, ...(result ? [el('div', { class: 'result' }, result)] : []));
     const current = moves.querySelector<HTMLElement>('.current');
-    moves.scrollTop = current ? current.offsetTop - moves.clientHeight / 2 : 0;
+    // A finished game shows its last move and the result under it
+    moves.scrollTop = result ? moves.scrollHeight : current ? current.offsetTop - moves.clientHeight / 2 : 0;
   }
 
   return {
@@ -220,6 +226,8 @@ export function createView<P extends Position>(root: HTMLElement, ui: GameUi<P>,
 interface LoadBox<P extends Position> {
   readonly element: HTMLElement;
   readonly sync?: (position: P, all: readonly string[], start: P) => void;
+  /** Clears load errors, so a synced box shows the game again */
+  readonly reset: () => void;
 }
 
 function loadText<P extends Position>(loader: SingleLoader<P> | PositionGameLoader<P>, actions: Actions<P>, text: string, errorEl: HTMLElement): void {
@@ -247,7 +255,7 @@ function singleLoadBox<P extends Position>(loader: SingleLoader<P>, actions: Act
     el('div', { class: 'row' }, button('Load', () => loadText(loader, actions, gameText.value, loadError)), loadError),
     el('p', { class: 'muted' }, 'Opens for two human players at the final position. Click a move or use ← and → to go to a position.'),
   );
-  return { element };
+  return { element, reset: () => (loadError.textContent = '') };
 }
 
 function positionGameLoadBox<P extends Position>(loader: PositionGameLoader<P>, actions: Actions<P>): LoadBox<P> {
@@ -273,6 +281,10 @@ function positionGameLoadBox<P extends Position>(loader: PositionGameLoader<P>, 
       // Don't clobber typing or an error that hasn't been seen yet
       if (document.activeElement !== fenInput && fenError.textContent === '') fenInput.value = loader.serializePosition(position);
       if (document.activeElement !== pgnText && pgnError.textContent === '') pgnText.value = loader.serializeGame(all, start);
+    },
+    reset() {
+      fenError.textContent = '';
+      pgnError.textContent = '';
     },
   };
 }

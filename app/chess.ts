@@ -1,4 +1,4 @@
-import { ChessState, type Side } from '../src/index.js';
+import { ChessState, type DrawReason, type Side } from '../src/index.js';
 import { createBoard, drawArrows, drawBoard, openPromotionPicker } from './board';
 import type { GameState, LastSearch, Rules } from './controller';
 import { el } from './dom';
@@ -19,16 +19,28 @@ const rules: Rules<ChessState> = {
   },
 };
 
+const SIDES = { w: 'White', b: 'Black' } as const;
+const DRAW_REASONS: Readonly<Record<DrawReason, string>> = {
+  stalemate: 'stalemate',
+  'insufficient-material': 'insufficient material',
+  'threefold-repetition': 'threefold repetition',
+  'fifty-move-rule': 'the fifty-move rule',
+};
+
 export function chessUi(start?: ChessState): GameUi<ChessState> {
   return {
     game: 'chess',
     rules,
-    sides: { w: 'White', b: 'Black' },
+    sides: SIDES,
     ...(start ? { start } : {}),
     flippable: true,
     request: (position) => ({ game: 'chess', start: position.snapshot() }),
     mountBoard,
     firstMoveNumber,
+    describe(result) {
+      if (result.kind === 'checkmate') return `Checkmate, ${SIDES[result.winner]} wins (${result.winner === 'w' ? '1-0' : '0-1'})`;
+      return result.kind === 'draw' ? `Draw by ${result.reasons.map((reason) => DRAW_REASONS[reason]).join(', ')} (½-½)` : '';
+    },
     loader: {
       kind: 'position-game',
       positionLabel: 'FEN',
