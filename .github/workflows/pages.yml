@@ -1,0 +1,58 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  MODELS_RELEASE: models-v1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Download models from the ${{ env.MODELS_RELEASE }} release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for url in $(jq -r '.models[].url' app/public/models.json); do
+            name=$(basename "$url")
+            mkdir -p "app/public/$(dirname "$url")"
+            gh release download "$MODELS_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "app/public/$(dirname "$url")" \
+              || echo "::warning::$name is not in the $MODELS_RELEASE release; that model won't load on the site"
+          done
+          ls -la app/public/models || true
+      - id: pages
+        uses: actions/configure-pages@v5
+      - run: npm run build:app
+        env:
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-app
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

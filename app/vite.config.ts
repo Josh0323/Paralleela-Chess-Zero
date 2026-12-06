@@ -10,6 +10,7 @@ const isolation = {
 
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
+  base: process.env['BASE_PATH'] ?? '/',
   build: { outDir: '../dist-app', emptyOutDir: true, target: 'es2022' },
   worker: { format: 'es' },
   // Pre-bundling moves ORT out of node_modules and breaks its import.meta.url lookup of the .wasm files
