@@ -6,7 +6,31 @@
       "url": "models/t1-256x10.onnx",
       "bytes": 80896300,
       "sha256": "ccb65b20eb1419e35b5dac2b83c411bd01fd1ac1a05a6c5e4ec7a44ac4c98752",
-      "options": { "inputFormat": "classical-112", "policyTemperature": 1 }
+      "options": { "inputFormat": "classical-112", "policyTemperature": 1.359 }
+    },
+    {
+      "id": "t3-512x15x16h-distill2",
+      "name": "T3 512x15x16h distilled",
+      "url": "models/t3-512x15x16h.onnx",
+      "bytes": 341906173,
+      "sha256": "8ca55ffda915cf08164d28c6bc05a76c15275b945d2326c24af0069ed793918b",
+      "options": { "inputFormat": "classical-112", "policyTemperature": 1.359 }
+    },
+    {
+      "id": "t82-768x15x24h",
+      "name": "T82 768x15x24h",
+      "url": "models/t82-768x15x24h.onnx",
+      "bytes": 378670324,
+      "sha256": "7273828e9e17a410851ede859fa529f097ce99c7b00c89cc4d737cbee1eee397",
+      "options": { "inputFormat": "classical-112", "policyTemperature": 1.359 }
+    },
+    {
+      "id": "bt3-768x15x24h",
+      "name": "BT3 768x15x24h",
+      "url": "models/bt3-768x15x24h.onnx",
+      "bytes": 410354299,
+      "sha256": "33d5e592e7e4741f4c6e956d12510c23aebab28299012c45caaedfb698c153fa",
+      "options": { "inputFormat": "classical-112", "policyTemperature": 1.359 }
     },
     {
       "id": "connect4-self-play",
