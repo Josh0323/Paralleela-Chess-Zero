@@ -19,7 +19,7 @@ npm run dev
 
 Then open http://localhost:5173 and pick a game. Another chess network needs `Input: INPUT_CLASSICAL_112_PLANE` (check with `lc0 describenet`) and an entry in `app/public/models.json` with its `bytes` and `sha256`.
 
-Connect 4 plays with our own self-play network: put it at `app/public/models/connect4.onnx` and set its `bytes` and `sha256` in the `"game": "connect4"` entry of `models.json`.
+Connect 4 plays with our own self-play network: download `connect4.onnx` from the [Model weights release](https://github.com/Josh0323/Paralleela-Chess-Zero/releases/tag/models-v1) into `app/public/models/`. A newly trained one also needs its `bytes` and `sha256` in the `"game": "connect4"` entry of `models.json`, and the release's copy replaced, since the site's deploy downloads it from there.
 
 ## Search modes
 

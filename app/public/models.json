@@ -14,7 +14,7 @@
       "game": "connect4",
       "url": "models/connect4.onnx",
       "bytes": 3169106,
-      "sha256": "27996e4e052f2d9da0d4c3b634b6a1ee01bad891e39fa1cb17a66a80add51548"
+      "sha256": "9bb41f4069b4a727e904cdae466d9d72237e6f07e2a91471dd8e57454e55214c"
     }
   ]
 }
