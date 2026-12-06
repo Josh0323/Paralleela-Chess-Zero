@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { ChessState, toMoveId } from '../src/index.js';
+import { ChessState, createRng, toMoveId } from '../src/index.js';
 import { chessUi } from './chess';
-import { createGame, currentProgress, reduce, type EngineProgressReport, type EngineReport, type GameEvent, type GameState, type Players } from './controller';
+import { createGame, currentProgress, reduce, sampleByVisits, type EngineProgressReport, type EngineReport, type GameEvent, type GameState, type Players } from './controller';
 
 function report(move: string): EngineReport {
   return { move: toMoveId(move), rootWdl: null, nodes: 1, children: [], stopReason: 'budget', timeMs: 1 };
@@ -156,5 +156,45 @@ describe('undo and redo', () => {
     const state = run(createGame(CHESS, whitePlays), readyB, human('e2e4'), reply(1, 'e7e5'), undo, human('d2d4'));
     expect(state.redo).toEqual([]);
     expect(reduce(state, redo)).toBe(state);
+  });
+});
+
+const child = (move: string, visits: number) => ({ move, visits, q: 0, prior: 0 });
+
+describe('sampleByVisits', () => {
+  it('picks moves in proportion to their visits and never an unvisited one', () => {
+    const children = [child('e2e4', 600), child('d2d4', 300), child('c2c4', 100), child('a2a3', 0)];
+    const random = createRng(1);
+    const counts = new Map<string, number>();
+    for (let i = 0; i < 10_000; i++) {
+      const move = sampleByVisits(children, random)!;
+      counts.set(move, (counts.get(move) ?? 0) + 1);
+    }
+    expect(counts.get('a2a3')).toBeUndefined();
+    expect(counts.get('e2e4')! / 10_000).toBeCloseTo(0.6, 1);
+    expect(counts.get('d2d4')! / 10_000).toBeCloseTo(0.3, 1);
+    expect(counts.get('c2c4')! / 10_000).toBeCloseTo(0.1, 1);
+  });
+
+  it('sharpens toward the best move at a lower temperature and drops moves under minShare', () => {
+    const children = [child('e2e4', 600), child('d2d4', 300), child('c2c4', 100)];
+    const random = createRng(2);
+    const counts = new Map<string, number>();
+    for (let i = 0; i < 10_000; i++) {
+      const move = sampleByVisits(children, random, 0.5, 0.25)!;
+      counts.set(move, (counts.get(move) ?? 0) + 1);
+    }
+    // 600² : 300², with c2c4 under a quarter of e2e4's visits
+    expect(counts.get('c2c4')).toBeUndefined();
+    expect(counts.get('e2e4')! / 10_000).toBeCloseTo(0.8, 1);
+    expect(counts.get('d2d4')! / 10_000).toBeCloseTo(0.2, 1);
+  });
+
+  it('returns null when nothing was visited', () => {
+    expect(sampleByVisits([child('e2e4', 0)], () => 0.5)).toBeNull();
+  });
+
+  it('handles a draw at the top of the range', () => {
+    expect(sampleByVisits([child('e2e4', 3), child('d2d4', 1), child('c2c4', 0)], () => 1)).toBe('d2d4');
   });
 });

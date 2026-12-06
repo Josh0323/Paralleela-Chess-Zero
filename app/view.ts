@@ -129,7 +129,12 @@ export function createView<P extends Position>(root: HTMLElement, ui: GameUi<P>,
   settingsForm.addEventListener('submit', (event) => event.preventDefault());
   settingsForm.addEventListener('change', actions.settingsChanged);
 
-  root.replaceChildren(el('div', { class: `game ${ui.game}` }, el('div', { class: 'board-column' }, boardRow), settingsForm));
+  const game = el('div', { class: `game ${ui.game}` }, el('div', { class: 'board-column' }, boardRow), settingsForm);
+  root.replaceChildren(game);
+  // The board is as tall as the panels beside it, which depends on their content
+  new ResizeObserver(([entry]) => {
+    game.style.setProperty('--panels-height', `${entry!.borderBoxSize[0]!.blockSize}px`);
+  }).observe(settingsForm);
   const board = ui.mountBoard(boardWrap, actions.humanMove);
 
   // Rebuilt only when the moves change, not on every progress tick

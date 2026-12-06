@@ -7,3 +7,4 @@ app/public/models/
 artifacts/
 *.pb.gz
 training/
+match-results/

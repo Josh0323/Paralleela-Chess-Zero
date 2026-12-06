@@ -16,7 +16,8 @@
     "dev": "vite --config app/vite.config.ts",
     "build:app": "vite build --config app/vite.config.ts",
     "preview": "vite preview --config app/vite.config.ts",
-    "typecheck:app": "tsc -p app/tsconfig.json"
+    "typecheck:app": "tsc -p app/tsconfig.json",
+    "selfplay": "node scripts/run-selfplay-match.mjs"
   },
   "dependencies": {
     "@lichess-org/chessground": "10.5.0",

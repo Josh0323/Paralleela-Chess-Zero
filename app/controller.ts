@@ -1,5 +1,5 @@
 import type { Side } from '../src/index.js';
-import type { SearchProgress, SearchResult } from '../src/engine/contract.js';
+import type { RootChild, SearchProgress, SearchResult } from '../src/engine/contract.js';
 
 export type EngineReport = SearchResult & { readonly timeMs: number };
 export type EngineProgressReport = SearchProgress & { readonly timeMs: number };
@@ -280,4 +280,24 @@ function advance<P extends Position>(state: GameState<P>): GameState<P> {
   const side = state.position.sideToMove;
   if (state.players[side] === 'human') return { ...state, turn: { kind: 'human' } };
   return startEngineTurn(state);
+}
+
+// Opening randomization: a root move with probability proportional to visits^(1/temperature), among the moves with at
+// least minShare of the most-visited move's visits. null when no move was visited (an only-move result), so the caller
+// keeps the engine's choice
+export function sampleByVisits(children: readonly RootChild[], random: () => number, temperature = 1, minShare = 0): string | null {
+  const most = children.reduce((max, child) => Math.max(max, child.visits), 0);
+  if (most === 0) return null;
+  const candidates = children
+    .filter((child) => child.visits > 0 && child.visits >= minShare * most)
+    // Relative to the most visited, so the powers stay in range
+    .map((child) => ({ move: child.move, weight: (child.visits / most) ** (1 / temperature) }));
+  const total = candidates.reduce((sum, candidate) => sum + candidate.weight, 0);
+  let pick = random() * total;
+  for (const candidate of candidates) {
+    pick -= candidate.weight;
+    if (pick < 0) return candidate.move;
+  }
+  // random() returned 1 or floating-point slack: the last candidate
+  return candidates.at(-1)!.move;
 }

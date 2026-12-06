@@ -1,4 +1,4 @@
-import { MUZERO_EXPLORATION, hash32, type Side } from '../src/index.js';
+import { MUZERO_EXPLORATION, createRng, hash32, type Side } from '../src/index.js';
 import type { SearchParams } from '../src/engine/contract.js';
 import {
   createGame,
@@ -6,6 +6,7 @@ import {
   other,
   pendingRequest,
   reduce,
+  sampleByVisits,
   type EngineReport,
   type GameEvent,
   type GameState,
@@ -27,6 +28,14 @@ const PMCTS_NODE_CAP = 20_000;
 const MCTS_NODE_CAP = 1_000_000;
 
 const SIDES: readonly Side[] = ['w', 'b'];
+// When an engine plays both sides, its first plies are sampled by visits so games differ. One bad early drop can decide
+// Connect 4, so it gets fewer
+const RANDOM_OPENING_PLIES: Readonly<Record<Game, number>> = { chess: 8, connect4: 2 };
+// Visits are squared before sampling, and a move needs a quarter of the best move's visits to be considered at all
+const RANDOM_OPENING_TEMPERATURE = 0.5;
+const RANDOM_OPENING_MIN_SHARE = 0.25;
+// Keeps the opening sampler's draws apart from the PMCTS search seeded with hash32(gameSeed + ply)
+const OPENING_SALT = 0x6f70656e;
 
 export interface GameUi<P extends Position> {
   readonly game: Game;
@@ -210,8 +219,10 @@ export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>)
         dispatch({ type: 'engineProgress', requestId: message.requestId, report: message.report });
         return;
       case 'result': {
-        const { requestId, report } = message;
-        const summary = `${report.move} (${report.nodes} nodes, ${report.timeMs.toFixed(0)} ms)`;
+        const { requestId } = message;
+        const report = openingMove(message.report);
+        const sampled = report.move !== message.report.move ? `, sampled over best ${message.report.move}` : '';
+        const summary = `${report.move} (${report.nodes} nodes, ${report.timeMs.toFixed(0)} ms${sampled})`;
         if (settings[side].autoPlay) {
           log(`${name} plays ${summary}`);
           dispatch({ type: 'engineMove', requestId, report });
@@ -223,6 +234,14 @@ export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>)
         return;
       }
     }
+  }
+
+  // Seeded per game and ply; a human opponent always faces the best move
+  function openingMove(report: EngineReport): EngineReport {
+    const ply = state.position.ply;
+    if (settings.w.kind !== 'engine' || settings.b.kind !== 'engine' || ply >= RANDOM_OPENING_PLIES[ui.game]) return report;
+    const move = sampleByVisits(report.children, createRng(hash32(gameSeed ^ OPENING_SALT) + ply), RANDOM_OPENING_TEMPERATURE, RANDOM_OPENING_MIN_SHARE);
+    return move === null ? report : { ...report, move };
   }
 
   function currentUnplayed(): typeof unplayed {
