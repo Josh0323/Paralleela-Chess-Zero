@@ -12,40 +12,36 @@ https://github.com/user-attachments/assets/83661a13-0559-4d84-a32c-26c4f97868f6
 
 
 
-## Background
+## Features
 
-### AlphaZero and Leela Chess Zero
+Each side has its own engine settings and a configurable time limit per move. The network, tree implementation, and the backend together set how strong the moves are and how fast the search runs.
 
-AlphaZero replaces a handcrafted evaluation function with a neural network trained by self-play. Given a position, the network returns a *policy*, a prior probability for each move, and a *value*, the expected result. The search uses the policy to choose which moves to explore and the value to score positions it stops at. Leela Chess Zero (lc0) is the open-source chess version; we use its published networks and did not train them ourselves.
+### Monte Carlo Tree
 
-### Monte Carlo Tree Search
+| Tree | Search | Description |
+|---|---|---|
+| CPU | MCTS | Builds a tree of moves one walk at a time. Each walk follows the most promising moves by the Predictor + Upper Confidence bounds applied to Trees (PUCT) formula, has the network evaluate where it ends, and updates scores on the way back. |
+| GPU | PMCTS | Sends out many independent walks, called *particles*, at once. The tree, chess rules and network all stay on the GPU, so the CPU only reads back the final move. |
 
-MCTS grows a game tree one simulation at a time. Each simulation walks from the root to a leaf, at every node picking the child with the best PUCT score, which trades off the child's average value against its prior and how often it has been visited. The network evaluates the leaf, and its value is backed up along the path. When the budget runs out, the most-visited root move is played.
+### Inference Backend
 
-PUCT is hard to parallelize because each simulation depends on the statistics left by the previous one. Sending several leaves to the network at once needs *virtual loss*, a temporary penalty on paths still being evaluated so other walks avoid them, and that changes what the search explores.
+Backend picks what runs the network under a CPU tree:
 
-### Particle Monte Carlo Tree Search
+| Backend | Runs on |
+|---|---|
+| ONNX Runtime CPU | ONNX Runtime on WebAssembly |
+| ONNX Runtime GPU | ONNX Runtime's WebGPU backend |
+| Kernels | our WGSL lc0 network |
 
-PMCTS replaces the sequential walk with many independent *particles*. Each iteration, the particles sample paths from an improved policy, and importance weights correct for that sampling. Since no particle waits on another, one iteration is many independent walks that map naturally onto GPU threads.
-
-### The network
+#### The network
 
 lc0's networks are transformers that treat the board as 64 tokens, one per square. The input is 112 planes of 8×8: the last eight positions plus castling rights, side to move and the fifty-move counter. An embedding projects each square to a vector, then a stack of encoder blocks runs self-attention between squares followed by a feed-forward layer, each with a residual connection and layer norm. lc0's *smolgen* adds a position-dependent bias to the attention scores. Three heads read the result: policy over 1858 possible moves, value as win/draw/loss, and moves left. A name such as 768x15x24h means 768-wide embeddings, 15 encoder blocks and 24 attention heads.
 
 Almost all the work is matrix multiplication on a (batch × 64 squares) × width activation, plus attention, softmax and layer norm, so these are what our WGSL kernels implement. Weights are 81 to 410 MB, so they are uploaded once and stay on the GPU, in f16 when the GPU supports `shader-f16` and in f32 otherwise.
 
-## Features
+### Leela Chess Zero Engine
 
-### Search modes
-
-| Mode | What it does |
-|---|---|
-| MCTS | PUCT tree search. Batch size 1 is serial, one network call per simulation; a larger batch sends up to that many leaves per network call, with virtual loss |
-| PMCTS | PMCTS v4: 16 particles per iteration sample from an improved policy, with importance weights. Every step runs on the GPU when the network does; otherwise it runs on the CPU |
-
-Each move stops at the node cap or the time limit, whichever comes first.
-
-### Networks and backends
+AlphaZero replaces a handcrafted evaluation engine such as StockFish with a neural network trained by self-play. Given a position, the network returns a *policy*, a prior probability for each move, and a *value*, the expected result. The search uses the policy to choose which moves to explore and the value to score positions it stops at. Leela Chess Zero (lc0) is the open-source chess version; we use its published networks and did not train them ourselves.
 
 | Network | Size |
 |---|---|
@@ -54,18 +50,16 @@ Each move stops at the node cap or the time limit, whichever comes first.
 | T82 768x15x24h | 379 MB |
 | BT3 768x15x24h | 410 MB |
 
-"Network runs on" picks the device for the network: the CPU runs ONNX Runtime on WebAssembly; the GPU runs our WGSL lc0 network, falling back to ONNX Runtime's WebGPU backend, then to the CPU.
-
-> **TODO:** list UI features (PGN/FEN import and export, per-move visits/Q/prior, game report).
-
-## Puzzles to try
+## For fun: Puzzles!
 
 Paste a FEN into the FEN box in the [live demo](https://euikwang.com/Paralleela-Chess-Zero/) and let the engine move. Try the same puzzle with different networks, search modes and time limits to see which configurations find the answer.
 
-| # | FEN | What to look for |
+> **Note:** PMCTS samples at random, so it sometimes stumbles onto a move the network rates poorly. A weak network can rate the winning move so low that it never finds it, however long it runs (puzzle 2 with T1 256x10).
+
+| # | FEN | Solution |
 |---|---|---|
-| 1 | `r3r1kb/5p1p/2p1qPp1/1p1n2R1/6N1/2P2N2/pP3KPQ/2R5 w - - 0 1` | <details><summary>Solution</summary>Rxg6</details> |
-| 2 | `2krr3/1p5p/p4p2/2B3p1/PP2q3/6Q1/2R2PPP/4R2K w - - 2 2` | The smallest network (T1 256x10) does not find it; try a larger one. <details><summary>Solution</summary>Qg4+</details> |
+| 1 | `r3r1kb/5p1p/2p1qPp1/1p1n2R1/6N1/2P2N2/pP3KPQ/2R5 w - - 0 1` | Rxg6 |
+| 2 | `2krr3/1p5p/p4p2/2B3p1/PP2q3/6Q1/2R2PPP/4R2K w - - 2 2` | Qg4+ |
 
 ## Architecture
 
@@ -161,42 +155,15 @@ Nodes per second inside a real search, by search mode, batch size and backend.
 
 > **TODO:** what dominates, and how much moving the search onto the GPU saves over the network alone.
 
-### Tournament
+### Leela Madness
 
-Every model and engine configuration plays every other in a round robin.
+We set all models and combinations of tree + backend implemenations in a bracketed tournament style competition, to see who would be strongest. Each matchup was decidedd on who reached 3 points first, and the tie-break was decided by the first winner following the tie (A very short/loose interpretation of the official World Chess Championships).
 
-> **TODO:** match conditions: time control (or fixed nodes), number of games per pairing, opening book or random openings, colour alternation, adjudication rules (resignation, draw), and the machine the tournament ran on.
+Each side was given 1 second in bullet-style.
 
-**Participants**
+**TODO:** Add final bracket photo/gif
 
-| ID | Network | Search | Batch | Backend |
-|---|---|---|---|---|
-| TODO | T1 256x10 | MCTS | 1 | ORT CPU |
-| TODO | T1 256x10 | MCTS | 32 | WGSL kernels |
-| TODO | T1 256x10 | PMCTS | — | GPU |
-| TODO | … | | | |
-
-**Crosstable**
-
-> **TODO:** score of the row engine against the column engine (W–L–D).
-
-| | A | B | C | … |
-|---|---|---|---|---|
-| A | — | | | |
-| B | | — | | |
-| C | | | — | |
-
-**Ratings**
-
-> **TODO (figure):** Elo of each configuration relative to a baseline (serial MCTS on ORT CPU with T1 = 0), with error bars. Suggested path: `docs/figures/tournament-elo.png`.
-
-| Rank | Configuration | Games | Score | Elo (± 95%) | Mean nodes/move |
-|---|---|---|---|---|---|
-| 1 | TODO | | | | |
-
-> **TODO (figure):** Elo against mean nodes/move, to show whether strength follows search throughput, and where a bigger network beats a faster one.
-
-### Analysis
+### Performance Analysis
 
 > **TODO:** discussion of the results:
 > - where GPU inference overtakes the CPU, and why batch 1 does not benefit
