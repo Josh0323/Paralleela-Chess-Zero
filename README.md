@@ -1,8 +1,8 @@
 # Paralleela Chess Zero
 
-* Gordon Kim:
-* Josh Kim:
-* Ethan Yang:
+* Gordon Kim: [@rlarkdfus](https://github.com/rlarkdfus)
+* Josh Kim: [@Josh0323](https://github.com/Josh0323)
+* Ethan Yang: [@eyang72004](https://github.com/eyang72004)
 
 Paralleela Chess Zero brings Leela Chess Zero (lc0) to the browser. lc0 is an open-source chess engine modeled on DeepMind's AlphaZero. An lc0 network guides Monte Carlo Tree Search, and WebGPU runs the network on the player's own GPU. With Particle Monte Carlo Tree Search the whole search runs on the GPU.
 
@@ -30,14 +30,29 @@ Paste a FEN into the FEN box in the [live demo](https://euikwang.com/Paralleela-
 
 Each side has its own engine settings and a configurable time limit per move. The network, tree implementation, and the backend together set how strong the moves are and how fast the search runs.
 
-### Monte Carlo Tree
+### Leela Chess Zero
+
+AlphaZero replaces a handcrafted evaluation engine such as StockFish with a neural network trained by self-play. Given a position, the network returns a *policy*, a prior probability for each move, and a *value*, the expected result. The search uses the policy to choose which moves to explore and the value to score positions it stops at. We use lc0's published networks and did not train them ourselves.
+
+### The network
+
+lc0's networks are transformers that treat the board as 64 tokens, one per square. The input is 112 planes of 8×8: the last eight positions plus castling rights, side to move and the fifty-move counter. An embedding projects each square to a vector, then a stack of encoder blocks runs self-attention between squares followed by a feed-forward layer, each with a residual connection and layer norm. lc0's *smolgen* adds a position-dependent bias to the attention scores. Three heads read the result: policy over 1858 possible moves, value as win/draw/loss, and moves left. A name such as 768x15x24h means 768-wide embeddings, 15 encoder blocks and 24 attention heads.
+
+| Network | Size |
+|---|---|
+| T1 256x10 distilled | 81 MB |
+| T3 512x15x16h distilled | 342 MB |
+| T82 768x15x24h | 379 MB |
+| BT3 768x15x24h | 410 MB |
+
+### Search tree
 
 | Tree | Search | Description |
 |---|---|---|
 | CPU | MCTS | Builds a tree of moves one walk at a time. Each walk follows the most promising moves by the Predictor + Upper Confidence bounds applied to Trees (PUCT) formula, has the network evaluate where it ends, and updates scores on the way back. |
 | GPU | PMCTS | Sends out many independent walks, called *particles*, at once. The tree, chess rules and network all stay on the GPU, so the CPU only reads back the final move. |
 
-### Network Inference Backend
+### Inference backend
 
 Backend picks what runs the network under a CPU tree:
 
@@ -47,35 +62,16 @@ Backend picks what runs the network under a CPU tree:
 | ONNX Runtime GPU | ONNX Runtime's WebGPU backend |
 | Kernels | custom WGSL lc0 network |
 
-#### The network
-
-lc0's networks are transformers that treat the board as 64 tokens, one per square. The input is 112 planes of 8×8: the last eight positions plus castling rights, side to move and the fifty-move counter. An embedding projects each square to a vector, then a stack of encoder blocks runs self-attention between squares followed by a feed-forward layer, each with a residual connection and layer norm. lc0's *smolgen* adds a position-dependent bias to the attention scores. Three heads read the result: policy over 1858 possible moves, value as win/draw/loss, and moves left. A name such as 768x15x24h means 768-wide embeddings, 15 encoder blocks and 24 attention heads.
-
-Almost all the work is matrix multiplication on a (batch × 64 squares) × width activation, plus attention, softmax and layer norm, so these are what the custom WGSL kernels implement. Weights are 81 to 410 MB, so they are uploaded once and stay on the GPU, in f16 when the GPU supports `shader-f16` and in f32 otherwise.
-
-### Leela Chess Zero Engine
-
-AlphaZero replaces a handcrafted evaluation engine such as StockFish with a neural network trained by self-play. Given a position, the network returns a *policy*, a prior probability for each move, and a *value*, the expected result. The search uses the policy to choose which moves to explore and the value to score positions it stops at. Leela Chess Zero (lc0) is the open-source chess version; we use its published networks and did not train them ourselves.
-
-| Network | Size |
-|---|---|
-| T1 256x10 distilled | 81 MB |
-| T3 512x15x16h distilled | 342 MB |
-| T82 768x15x24h | 379 MB |
-| BT3 768x15x24h | 410 MB |
-
-## GPU implementation
+## GPU Implementation
 
 ### lc0 network in WGSL
 
-![One encoder block as 13 dispatches](docs/figures/network-encoder-block.svg)
-
 Our lc0 network runs as WGSL compute shaders, and a whole forward pass is one compute pass. Each square of each position is one row of the activation matrix, so a batch of 32 positions turns every layer into a 2,048-row matrix multiply. An encoder block is 13 dispatches of three kernels:
 - matmuls, for the QKV projection, the output projection, the two feed-forward layers and lc0's smolgen branch;
-- attention, which adds smolgen's per-position bias to the attention scores;
+- attention, which also adds the smolgen bias;
 - layer norm.
 
-The matmul adds the bias, the activation and the residual before it writes its output, so none of these needs its own pass. In f16 mode, weights and activations are stored as f16. Each 16-wide slice of K is summed in f16 and added into an f32 total, and activation functions run in f32 because Mish overflows f16. When a batch is too small to fill the GPU, the matmul splits K across workgroups and a second kernel adds the parts.
+The matmul adds the bias, the activation and the residual before it writes its output, so none of these needs its own pass. Weights and activations are stored as f16, and the weights are uploaded once and stay on the GPU. Each 16-wide slice of K is summed in f16 and added into an f32 total, and activation functions run in f32 because Mish overflows f16.
 
 ### PMCTS on the GPU
 
@@ -86,7 +82,13 @@ Batched MCTS picks leaves one at a time. Each walk adds a virtual loss to its pa
 4. `evaluate` stores each leaf's priors and value.
 5. `backup` merges particles that ended at the same leaf, adding their weights, and updates every node on their paths with a weighted average.
 
-The tree, the chess positions and the network outputs all stay in GPU buffers. The CPU only queues each iteration and keeps one in flight, so the GPU always has work waiting. It reads nothing back until it picks the move.
+The CPU only queues each iteration and keeps one in flight, so the GPU always has work waiting.
+
+### Where the architecture and encoding come from
+
+- **Architecture:** the transformer design and smolgen are described in lc0's [Transformer Progress](https://lczero.org/blog/2024/02/transformer-progress/) post. The exact layer layout comes from the ONNX graph that lc0's [`leela2onnx`](https://github.com/LeelaChessZero/lc0/blob/v0.32.1/src/tools/leela2onnx.cc) converter produces. The weight loader looks up each tensor by the name the converter gives it and rejects any graph that doesn't match the architecture the kernels implement.
+- **Input encoding:** the input planes follow lc0's `INPUT_CLASSICAL_112_PLANE` format from [`encoder.cc`](https://github.com/LeelaChessZero/lc0/blob/v0.32.1/src/neural/encoder.cc), including the board flip when black is to move. The fifty-move plane is left unscaled because [lczero-training](https://github.com/LeelaChessZero/lczero-training) folds that scaling into the first layer's weights.
+- **Policy output:** the policy table is copied from the same `encoder.cc`.
 
 ## Performance Analysis
 
@@ -104,7 +106,7 @@ One caveat to note is that PMCTS counts a "node" for every particle trajectory, 
 
 ![Leela inference throughput at batch 32](docs/figures/inference-throughput.png)
 
-The custom kernels beat ORT WebGPU on every network we tried: about 1.8x on T1 and about 1.6x on the three larger nets. Bigger models are noticeably slower, but they're usually stronger too. A larger network is better at picking out good moves and at judging which side a position favors. So each evaluation is worth more, and that can make up for searching fewer positions.
+The custom kernels beat ORT WebGPU on every network we tried: about 1.8x on T1 and about 1.6x on the three larger nets. Bigger models are noticeably slower, but they're usually stronger. A larger network is better at picking out good moves and at judging which side a position favors. So each evaluation is worth more, and that can make up for searching fewer positions.
 
 ### Why is ORT GPU slower?
 
@@ -126,20 +128,17 @@ The bracket is not an objective measure of strength beacuse of its low time cont
 
 ## Known limitations
 
-- Threefold repetition and the fifty-move rule end the game without a claim, as in AlphaZero; FIDE Articles 9.2 and 9.3 require one.
-- Dead positions are detected only through insufficient material.
-- After a double pawn push next to an enemy pawn that cannot legally capture en passant, repetitions can be under-counted, as in chess.js.
-- A position loaded from FEN has no earlier history; pass the game with `ChessState.fromSnapshot` to keep repetitions.
 - PMCTS reports no W/D/L and rounds the node budget up to a multiple of 16.
-- No root noise, move-temperature sampling or tree reuse.
 - lc0 networks with a 64-dimensional attention head depth are not supported.
-- Needs a browser with WebGPU for the GPU paths. TODO: list the browsers we tested.
 
 ## References
 
 - D. Silver et al., "Mastering Chess and Shogi by Self-Play with a General Reinforcement Learning Algorithm," 2017.
 - Oren et al., "Particle Monte Carlo Tree Search," arXiv:2605.08982.
 - [Leela Chess Zero](https://lczero.org/) and its networks.
+- Leela Chess Zero, "[Transformer Progress](https://lczero.org/blog/2024/02/transformer-progress/)," 2024. The transformer architecture and smolgen.
+- [lc0](https://github.com/LeelaChessZero/lc0) v0.32.1: the [`leela2onnx`](https://github.com/LeelaChessZero/lc0/blob/v0.32.1/src/tools/leela2onnx.cc) converter, and the input encoding and policy table in [`encoder.cc`](https://github.com/LeelaChessZero/lc0/blob/v0.32.1/src/neural/encoder.cc).
+- [lczero-training](https://github.com/LeelaChessZero/lczero-training): the input scaling folded into the first layer.
 - [ONNX Runtime Web](https://onnxruntime.ai/), [chessground](https://github.com/lichess-org/chessground), [chess.js](https://github.com/jhlywa/chess.js).
 
 ## License
