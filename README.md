@@ -6,7 +6,7 @@
 
 Paralleela Chess Zero brings Leela Chess Zero (lc0) to the browser. lc0 is an open-source chess engine modeled on DeepMind's AlphaZero. An lc0 network guides Monte Carlo Tree Search, and WebGPU runs the network on the player's own GPU. With Particle Monte Carlo Tree Search the whole search runs on the GPU.
 
-**Try it yourself!** https://euikwang.com/Paralleela-Chess-Zero/
+**Try it yourself!** https://paralleela.com/
 
 
 https://github.com/user-attachments/assets/83661a13-0559-4d84-a32c-26c4f97868f6
@@ -14,7 +14,7 @@ https://github.com/user-attachments/assets/83661a13-0559-4d84-a32c-26c4f97868f6
 <details>
 <summary><b>For fun: Puzzles!</b></summary>
 
-Paste a FEN into the FEN box in the [live demo](https://euikwang.com/Paralleela-Chess-Zero/) and let the engine move. Try the same puzzle with different networks, search modes and time limits to see which configurations find the answer.
+Paste a FEN into the FEN box in the [live demo](https://paralleela.com/) and let the engine move. Try the same puzzle with different networks, search modes and time limits to see which configurations find the answer.
 
 > **Note:** PMCTS samples at random, so it sometimes stumbles onto a move the network rates poorly. A weak network can rate the winning move so low that it never finds it, however long it runs (puzzle 2 with T1 256x10).
 
