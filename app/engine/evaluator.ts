@@ -4,7 +4,7 @@ import { readAttentionNetwork } from '../../src/engine/lc0/attention-weights.js'
 import { acquireDevice, type GpuLike } from '../../src/gpu/device.js';
 import { F16_MIXED, F32 } from '../../src/gpu/lc0/kernels.wgsl.js';
 import { createWebGpuLc0Network } from '../../src/gpu/lc0/network.js';
-import type { ResidentNetwork } from '../../src/gpu/pmcts-search.js';
+import type { ResidentNetwork } from '../../src/gpu/pmcts/search.js';
 import type { Device } from '../models';
 
 // The page is cross-origin isolated, so the WASM backend can use threads

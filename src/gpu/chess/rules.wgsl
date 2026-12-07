@@ -47,7 +47,7 @@ struct Params {
   pad: u32,
 }
 
-@group(0) @binding(0) var<storage, read> positions: array<u32>;
+@group(0) @binding(0) var<storage, read_write> positions: array<u32>;
 @group(0) @binding(1) var<storage, read_write> moves: array<u32>;
 @group(0) @binding(2) var<uniform> params: Params;
 @group(0) @binding(3) var<storage, read> offsets: array<u32>;

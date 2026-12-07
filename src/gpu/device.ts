@@ -68,6 +68,7 @@ export interface GpuCommandEncoderLike {
 export interface GpuQueueLike {
   writeBuffer(buffer: GpuBufferLike, bufferOffset: number, data: Uint8Array): void;
   submit(commandBuffers: Iterable<unknown>): void;
+  onSubmittedWorkDone(): Promise<void>;
 }
 
 export interface GpuErrorLike {
@@ -222,21 +223,36 @@ export function upload(device: GpuDeviceLike, words: Uint32Array, label: string)
   return buffer;
 }
 
-// Waits for every earlier submission that writes buffer
-export async function readBuffer(device: GpuDeviceLike, buffer: GpuBufferLike, words: number): Promise<Uint32Array> {
-  const bytes = Math.max(4, words * 4);
-  const staging = createBuffer(device, bytes, 'pcz-staging', BUFFER_USAGE.MAP_READ | BUFFER_USAGE.COPY_DST);
+// The first words of each buffer, through one staging buffer and one map; waits for every earlier submission that writes them
+export async function readBuffers<const P extends readonly (readonly [GpuBufferLike, number])[]>(
+  device: GpuDeviceLike,
+  parts: P,
+): Promise<{ -readonly [K in keyof P]: Uint32Array }> {
+  const offsets: number[] = [];
+  let total = 0;
+  for (const [, words] of parts) {
+    offsets.push(total);
+    total += words;
+  }
+  const staging = createBuffer(device, total * 4, 'pcz-staging', BUFFER_USAGE.MAP_READ | BUFFER_USAGE.COPY_DST);
   try {
     const encoder = device.createCommandEncoder();
-    encoder.copyBufferToBuffer(buffer, 0, staging, 0, bytes);
+    parts.forEach(([buffer, words], i) => {
+      if (words > 0) encoder.copyBufferToBuffer(buffer, 0, staging, offsets[i]! * 4, words * 4);
+    });
     device.queue.submit([encoder.finish()]);
-    await staging.mapAsync(MAP_MODE_READ, 0, bytes);
-    const copy = new Uint32Array(staging.getMappedRange(0, bytes).slice(0), 0, words);
+    await staging.mapAsync(MAP_MODE_READ);
+    const copy = staging.getMappedRange().slice(0);
     staging.unmap();
-    return copy;
+    return parts.map(([, words], i) => new Uint32Array(copy, offsets[i]! * 4, words)) as unknown as { -readonly [K in keyof P]: Uint32Array };
   } finally {
     staging.destroy();
   }
+}
+
+export async function readBuffer(device: GpuDeviceLike, buffer: GpuBufferLike, words: number): Promise<Uint32Array> {
+  const [copy] = await readBuffers(device, [[buffer, words]]);
+  return copy;
 }
 
 // One compute pass over bind group 0, given as (binding, buffer) pairs

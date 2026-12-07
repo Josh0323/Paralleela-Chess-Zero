@@ -8,8 +8,7 @@ import {
   type SearchProgress,
   type SearchResult,
 } from '../../src/index.js';
-import { CHESS_PMCTS } from '../../src/gpu/chess/pmcts.js';
-import { createGpuPmctsSearch } from '../../src/gpu/pmcts-search.js';
+import { createGpuPmctsSearch } from '../../src/gpu/pmcts/search.js';
 import type { Device, EngineChoice, SearchMode } from '../models';
 import { createEvaluator, type EngineEvaluator } from './evaluator';
 import { errorMessage, type HostMessage, type PositionRequest, type WorkerRequest } from './host';
@@ -25,7 +24,7 @@ const scope = self as unknown as {
 const pmctsSearch: Search<ChessState> = (root, params, evaluator, options) => {
   const resident = (evaluator as EngineEvaluator).resident;
   if (!resident) throw new Error('PMCTS needs a GPU-resident network; this engine is running on the CPU');
-  return createGpuPmctsSearch(CHESS_PMCTS, resident)(root, params, evaluator, options);
+  return createGpuPmctsSearch(resident)(root, params, evaluator, options);
 };
 
 const searches: Record<SearchMode, Search<ChessState>> = { mcts: puctSearch, pmcts: pmctsSearch };
