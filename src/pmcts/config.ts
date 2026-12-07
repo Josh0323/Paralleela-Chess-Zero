@@ -9,6 +9,6 @@ export const RESCALE_EPSILON = 1e-8;
 /** Draws are u32 hashes >>> 8, in [0, 2^24) */
 export const THRESHOLD_RESOLUTION = 16_777_216;
 /** Particles per iteration, i.e. positions per network call */
-export const PMCTS_PARTICLES = 16;
+export const PMCTS_PARTICLES = 32;
 /** The longest particle path */
 export const PMCTS_MAX_DEPTH = 64;
