@@ -1,10 +1,10 @@
 {
   // NodeNext resolution requires explicit .js import suffixes, which run unchanged in Node ESM and in Vite bundles
-  // lib omits DOM and Node typings so the chess core cannot accidentally depend on either runtime
+  // DOM for the WebGPU types; no Node typings
   // skipLibCheck is false so the chess.js declarations the adapter relies on are type-checked too
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022"],
+    "lib": ["ES2022", "DOM"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "types": [],

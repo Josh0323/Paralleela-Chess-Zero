@@ -13,13 +13,12 @@ import {
   positionFens,
   type Lc0Network,
   type Lc0NetworkOutput,
-  type OrtSessionLike,
+  type OrtSession,
   type OrtTensorConstructor,
 } from '../../src/index.js';
 import { readAttentionNetwork } from '../../src/engine/lc0/attention-weights.js';
-import { acquireDevice, type AcquiredDevice, type GpuLike } from '../../src/gpu/device.js';
-import { F16_MIXED } from '../../src/gpu/lc0/kernels.wgsl.js';
-import { createWebGpuLc0Network, type WebGpuLc0Network } from '../../src/gpu/lc0/network.js';
+import { acquireDevice } from '../../src/gpu/device.js';
+import { F16_MIXED, createWebGpuLc0Network, type WebGpuLc0Network } from '../../src/gpu/lc0/network.js';
 import { LC0_REFERENCE_POSITIONS } from '../fixtures/lc0-reference.js';
 import { adapterFlags, loadDawn } from './harness.js';
 
@@ -29,7 +28,7 @@ interface NodeModules {
   fileURLToPath(url: URL): string;
 }
 interface OrtNode {
-  readonly InferenceSession: { create(path: string): Promise<OrtSessionLike> };
+  readonly InferenceSession: { create(path: string): Promise<OrtSession> };
   readonly Tensor: OrtTensorConstructor;
 }
 
@@ -38,7 +37,7 @@ const TOLERANCE = { policy: 1e-4, wdl: 1e-5, movesLeft: 2e-3 };
 // The app's f16 mode, measured on Apple M2: logits 2.1e-2, priors 0.49 points, W - L 1.6e-3, moves left 0.09; about 2.5x margin
 const F16_BOUNDS = { logit: 0.05, priorPoints: 1.2, value: 5e-3, movesLeft: 0.25 };
 
-let acquired: AcquiredDevice;
+let device: GPUDevice;
 let weightsBytes: Uint8Array;
 let network: WebGpuLc0Network;
 let reference: Lc0Network;
@@ -53,10 +52,10 @@ beforeAll(async () => {
     const ort = (await import('onnxruntime-' + 'node')) as OrtNode;
     reference = createOrtNetwork(await ort.InferenceSession.create(modelPath), ort.Tensor);
     const dawn = await loadDawn();
-    acquired = await acquireDevice(dawn.create(adapterFlags()) as unknown as GpuLike, { optionalFeatures: ['shader-f16'] });
+    device = await acquireDevice(dawn.create(adapterFlags()), { optionalFeatures: ['shader-f16'] });
     weightsBytes = readFileSync(modelPath);
     // A small first capacity, so growing the activation buffers is tested too
-    network = await createWebGpuLc0Network(acquired.device, readAttentionNetwork(weightsBytes), { initialCapacity: 4 });
+    network = await createWebGpuLc0Network(device, readAttentionNetwork(weightsBytes), { initialCapacity: 4 });
   } catch (error) {
     setupError = error;
   }
@@ -65,7 +64,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await network?.dispose();
   await reference?.dispose?.();
-  acquired?.device.destroy();
+  device?.destroy();
 });
 
 // Vitest reports tests as skipped when beforeAll throws, so every test rethrows the setup error
@@ -141,8 +140,8 @@ describe('WebGPU lc0 network', () => {
 
   it("stays within the measured error in the app's f16 mode and keeps every top move", async () => {
     ready();
-    expect(acquired.device.features?.has('shader-f16'), 'this adapter has no shader-f16').toBe(true);
-    const f16 = await createWebGpuLc0Network(acquired.device, readAttentionNetwork(weightsBytes), { precision: F16_MIXED });
+    expect(device.features.has('shader-f16'), 'this adapter has no shader-f16').toBe(true);
+    const f16 = await createWebGpuLc0Network(device, readAttentionNetwork(weightsBytes), { precision: F16_MIXED });
     try {
       const states = [
         ...LC0_REFERENCE_POSITIONS.map((p) => ChessState.fromSnapshot({ startFen: p.fen, moves: p.moves })),

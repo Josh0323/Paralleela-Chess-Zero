@@ -1,11 +1,16 @@
-import { ChessState, Connect4State, puctSearch, type Search, type SearchOptions, type SearchParams, type SearchProgress, type SearchResult } from '../../src/index.js';
-import type { GameState } from '../../src/engine/game.js';
-import { CHESS_PMCTS } from '../../src/gpu/chess/pmcts.js';
-import { CONNECT4_PMCTS } from '../../src/gpu/connect4/pmcts.js';
-import type { GpuPmctsGame } from '../../src/gpu/pmcts/kernels.js';
-import { createGpuPmctsSearch } from '../../src/gpu/pmcts-search.js';
-import type { AppModel, Device, EngineChoice, SearchMode } from '../models';
-import { createEvaluator, type EngineEvaluator, type LoadedEvaluator } from './evaluator';
+import {
+  ChessState,
+  puctSearch,
+  type ModelEntry,
+  type Search,
+  type SearchOptions,
+  type SearchParams,
+  type SearchProgress,
+  type SearchResult,
+} from '../../src/index.js';
+import { createGpuPmctsSearch } from '../../src/gpu/pmcts/search.js';
+import type { Device, EngineChoice, SearchMode } from '../models';
+import { createEvaluator, type EngineEvaluator } from './evaluator';
 import { errorMessage, type HostMessage, type PositionRequest, type WorkerRequest } from './host';
 import { loadModelBytes } from './model-cache';
 
@@ -14,32 +19,22 @@ const scope = self as unknown as {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
 };
 
-// PMCTS needs the network resident on the GPU (chess's custom kernels, or ONNX Runtime's WebGPU backend with a gpu-buffer
-// output for Connect 4); it never runs on the CPU, so it errors instead of quietly falling back to a CPU tree
-function pmctsSearch<S extends GameState>(game: GpuPmctsGame<S>): Search<S> {
-  return (root, params, evaluator, options) => {
-    const resident = (evaluator as EngineEvaluator<S>).resident;
-    if (!resident) throw new Error('PMCTS needs a GPU-resident network; this engine is running on the CPU');
-    return createGpuPmctsSearch(game, resident)(root, params, evaluator, options);
-  };
-}
+// PMCTS needs the network resident on the GPU (our custom kernels); it never runs on the CPU, so it errors instead of
+// quietly falling back to a CPU tree
+const pmctsSearch: Search<ChessState> = (root, params, evaluator, options) => {
+  const resident = (evaluator as EngineEvaluator).resident;
+  if (!resident) throw new Error('PMCTS needs a GPU-resident network; this engine is running on the CPU');
+  return createGpuPmctsSearch(resident)(root, params, evaluator, options);
+};
 
-const chessSearches: Record<SearchMode, Search<ChessState>> = { mcts: puctSearch, pmcts: pmctsSearch(CHESS_PMCTS) };
-const connect4Searches: Record<SearchMode, Search<Connect4State>> = { mcts: puctSearch, pmcts: pmctsSearch(CONNECT4_PMCTS) };
+const searches: Record<SearchMode, Search<ChessState>> = { mcts: puctSearch, pmcts: pmctsSearch };
 
 function search(position: PositionRequest, params: SearchParams, mode: SearchMode, options: SearchOptions): Promise<SearchResult> {
-  if (!loaded) throw new Error('Engine is not ready');
-  if (position.game !== loaded.game) throw new Error(`The loaded network plays ${loaded.game}, not ${position.game}`);
-  if (position.game === 'chess' && loaded.game === 'chess') {
-    return chessSearches[mode](ChessState.fromSnapshot(position.start), params, loaded.evaluator, options);
-  }
-  if (position.game === 'connect4' && loaded.game === 'connect4') {
-    return connect4Searches[mode](Connect4State.fromMoves(position.moves), params, loaded.evaluator, options);
-  }
-  throw new Error(`Unknown game ${position.game}`);
+  if (!evaluator) throw new Error('Engine is not ready');
+  return searches[mode](ChessState.fromSnapshot(position.start), params, evaluator, options);
 }
 
-let loaded: LoadedEvaluator | null = null;
+let evaluator: EngineEvaluator | null = null;
 let current: { requestId: number; flag: { aborted: boolean } } | null = null;
 
 // The network runs one inference at a time (ORT's WebGPU session rejects an overlapping run with "Session already started"),
@@ -73,10 +68,10 @@ async function init(engine: EngineChoice): Promise<void> {
   if (current) current.flag.aborted = true;
   await exclusive(async () => {
     try {
-      await loaded?.evaluator.dispose();
-      loaded = null;
+      await evaluator?.dispose();
+      evaluator = null;
       const next = await loadModel(engine.model, engine.device);
-      loaded = next.loaded;
+      evaluator = next.evaluator;
       scope.postMessage({ type: 'ready', device: next.device });
     } catch (error) {
       scope.postMessage({ type: 'error', message: errorMessage(error) });
@@ -84,7 +79,7 @@ async function init(engine: EngineChoice): Promise<void> {
   });
 }
 
-async function loadModel(model: AppModel, device: Device): Promise<{ loaded: LoadedEvaluator; device: Device }> {
+async function loadModel(model: ModelEntry, device: Device): Promise<{ evaluator: EngineEvaluator; device: Device }> {
   let lastPost = 0;
   const { bytes, fromCache } = await loadModelBytes(model, (loaded, total) => {
     const now = performance.now();
@@ -95,7 +90,7 @@ async function loadModel(model: AppModel, device: Device): Promise<{ loaded: Loa
   const size = `${(bytes.length / 1e6).toFixed(1)} MB`;
   scope.postMessage({ type: 'log', message: fromCache ? `${model.name} loaded from cache (${size})` : `Downloaded ${model.name} (${size})` });
   const log = (message: string) => scope.postMessage({ type: 'log', message });
-  return { loaded: await createEvaluator(model, bytes, device, log), device };
+  return { evaluator: await createEvaluator(model, bytes, device, log), device };
 }
 
 // Every search gets a reply, even one stopped before it started, because the host restarts a worker that leaves a stop unanswered

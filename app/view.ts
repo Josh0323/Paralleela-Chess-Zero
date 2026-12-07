@@ -1,20 +1,19 @@
 import type { Side } from '../src/index.js';
+import type { ModelEntry } from '../src/engine/contract.js';
 import { other, type GameState, type LastSearch, type PlayerKind, type Position } from './controller';
 import { el } from './dom';
 import { errorMessage } from './engine/host';
-import type { GameBoard, GameUi, PositionGameLoader, SingleLoader } from './game';
+import type { GameBoard, GameUi, PositionGameLoader } from './game';
 import {
+  COMPUTES,
   COMPUTE_DEVICE,
   COMPUTE_LABELS,
-  GAME_COMPUTES,
   GPU_TREE_COMPUTE,
   TREES,
   computeIdFor,
   searchOf,
   treeOf,
-  type AppModel,
   type ComputeId,
-  type Game,
 } from './models';
 import { percent, searchInfo, sideWdl, topMovesTable, type SideWdl } from './report';
 import { BATCH_SIZE_MAX, BATCH_SIZE_MIN, TIME_LIMIT_MAX, TIME_LIMIT_MIN, sanitizePlayer, type GameSettings, type PlayerSettings } from './settings';
@@ -38,7 +37,7 @@ export interface Actions<P extends Position> {
 export interface Frame<P extends Position> {
   readonly state: GameState<P>;
   readonly orientation: Side;
-  /** The search whose arrows (or column shares) the board shows */
+  /** The search whose arrows the board shows */
   readonly boardSearch: LastSearch<P> | null;
   /** The search the eval bar shows */
   readonly evalSearch: LastSearch<P> | null;
@@ -56,7 +55,7 @@ export interface PanelFrame<P extends Position> {
 export interface View<P extends Position> {
   readonly board: GameBoard<P>;
   render(frame: Frame<P>): void;
-  syncInputs(settings: GameSettings, models: readonly AppModel[]): void;
+  syncInputs(settings: GameSettings, models: readonly ModelEntry[]): void;
   /** The settings the inputs now show; invalid or empty entries keep prev's value */
   readSettings(prev: GameSettings): GameSettings;
   setModelStatus(text: string, isError?: boolean): void;
@@ -104,7 +103,7 @@ export function createView<P extends Position>(root: HTMLElement, ui: GameUi<P>,
     const ply = (event.target as HTMLElement).closest<HTMLButtonElement>('button:not(:disabled)')?.dataset['ply'];
     if (ply !== undefined) actions.goto(Number(ply));
   });
-  const loadBox = ui.loader.kind === 'single' ? singleLoadBox(ui.loader, actions) : positionGameLoadBox(ui.loader, actions);
+  const loadBox = positionGameLoadBox(ui.loader, actions);
   // In the board's grid column so it matches the board's width
   boardRow.append(loadBox.element);
 
@@ -133,7 +132,7 @@ export function createView<P extends Position>(root: HTMLElement, ui: GameUi<P>,
   settingsForm.addEventListener('submit', (event) => event.preventDefault());
   settingsForm.addEventListener('change', actions.settingsChanged);
 
-  root.replaceChildren(el('div', { class: `game ${ui.game}` }, el('div', { class: 'board-column' }, boardRow), settingsForm));
+  root.replaceChildren(el('div', { class: 'game' }, el('div', { class: 'board-column' }, boardRow), settingsForm));
   const board = ui.mountBoard(boardWrap, actions.humanMove);
 
   // Rebuilt only when the moves change, not on every progress tick
@@ -156,7 +155,7 @@ export function createView<P extends Position>(root: HTMLElement, ui: GameUi<P>,
     const start = ui.rules.rewind(state.position, 0);
     // Taken-back moves stay listed after the current one
     const all = [...state.labels, ...[...state.redo].reverse().flat().map((ply) => ply.label)];
-    loadBox.sync?.(state.position, all, start);
+    loadBox.sync(state.position, all, start);
     const result = state.turn.kind === 'over' ? ui.describe(state.turn.result) : '';
     const key = `${ui.firstMoveNumber(start)} ${start.sideToMove} ${state.labels.length} ${all.join(' ')} ${result}`;
     if (key !== shownMoves) {
@@ -212,10 +211,10 @@ export function createView<P extends Position>(root: HTMLElement, ui: GameUi<P>,
     board,
     render,
     syncInputs(settings, models) {
-      for (const side of SIDES) syncPanelInputs(panels[side], ui.game, settings[side], models);
+      for (const side of SIDES) syncPanelInputs(panels[side], settings[side], models);
     },
     readSettings(prev) {
-      return { w: readPanel(panels.w, ui.game, prev.w), b: readPanel(panels.b, ui.game, prev.b) };
+      return { w: readPanel(panels.w, prev.w), b: readPanel(panels.b, prev.b) };
     },
     setModelStatus(text, isError = false) {
       modelStatus.replaceChildren(isError ? el('span', { class: 'error' }, text) : text);
@@ -225,12 +224,12 @@ export function createView<P extends Position>(root: HTMLElement, ui: GameUi<P>,
 
 interface LoadBox<P extends Position> {
   readonly element: HTMLElement;
-  readonly sync?: (position: P, all: readonly string[], start: P) => void;
+  readonly sync: (position: P, all: readonly string[], start: P) => void;
   /** Clears load errors, so a synced box shows the game again */
   readonly reset: () => void;
 }
 
-function loadText<P extends Position>(loader: SingleLoader<P> | PositionGameLoader<P>, actions: Actions<P>, text: string, errorEl: HTMLElement): void {
+function loadText<P extends Position>(loader: PositionGameLoader<P>, actions: Actions<P>, text: string, errorEl: HTMLElement): void {
   let loaded;
   try {
     loaded = loader.parse(text);
@@ -242,20 +241,6 @@ function loadText<P extends Position>(loader: SingleLoader<P> | PositionGameLoad
   // Board clicks don't blur the box, which would otherwise stay frozen out of the live sync
   (document.activeElement as HTMLElement | null)?.blur();
   actions.loadGame(loaded.position, loaded.labels);
-}
-
-function singleLoadBox<P extends Position>(loader: SingleLoader<P>, actions: Actions<P>): LoadBox<P> {
-  const gameText = el('textarea', { name: 'game', rows: '6', spellcheck: 'false', placeholder: loader.placeholder });
-  const loadError = el('div', { class: 'error' });
-  const element = el(
-    'details',
-    { class: 'load' },
-    el('summary', {}, loader.summary),
-    gameText,
-    el('div', { class: 'row' }, button('Load', () => loadText(loader, actions, gameText.value, loadError)), loadError),
-    el('p', { class: 'muted' }, 'Opens for two human players at the final position. Click a move or use ← and → to go to a position.'),
-  );
-  return { element, reset: () => (loadError.textContent = '') };
 }
 
 function positionGameLoadBox<P extends Position>(loader: PositionGameLoader<P>, actions: Actions<P>): LoadBox<P> {
@@ -299,7 +284,7 @@ function createPanel<P extends Position>(ui: GameUi<P>, side: Side): Panel {
   const computeSelect = el(
     'select',
     { name: `compute-${side}` },
-    ...GAME_COMPUTES[ui.game].map((id) => el('option', { value: id, disabled: !HAS_WEBGPU && COMPUTE_DEVICE[id] !== 'cpu' }, COMPUTE_LABELS[id])),
+    ...COMPUTES.map((id) => el('option', { value: id, disabled: !HAS_WEBGPU && COMPUTE_DEVICE[id] !== 'cpu' }, COMPUTE_LABELS[id])),
   );
   const timeLimitInput = numberInput('timeLimitSeconds', TIME_LIMIT_MIN, TIME_LIMIT_MAX);
   const batchSizeInput = numberInput('batchSize', BATCH_SIZE_MIN, BATCH_SIZE_MAX);
@@ -379,14 +364,14 @@ function createPanel<P extends Position>(ui: GameUi<P>, side: Side): Panel {
   };
 }
 
-function syncPanelInputs(panel: Panel, game: Game, cfg: PlayerSettings, models: readonly AppModel[]): void {
+function syncPanelInputs(panel: Panel, cfg: PlayerSettings, models: readonly ModelEntry[]): void {
   for (const input of panel.kindInputs) input.checked = input.value === cfg.kind;
   const selected = models.some((model) => model.id === cfg.engineId) ? cfg.engineId : models[0]?.id;
   panel.engineList.replaceChildren(...models.map((model) => el('option', { value: model.id, selected: model.id === selected }, model.name)));
   const tree = treeOf(cfg.search);
   for (const input of panel.treeInputs) input.checked = input.value === tree;
-  // A GPU tree forces its game's one GPU-resident compute
-  panel.computeSelect.value = tree === 'gpu' ? GPU_TREE_COMPUTE[game] : computeIdFor(cfg.device);
+  // A GPU tree forces the one GPU-resident compute
+  panel.computeSelect.value = tree === 'gpu' ? GPU_TREE_COMPUTE : computeIdFor(cfg.device);
   panel.computeSelect.disabled = tree === 'gpu';
   panel.timeLimitInput.value = String(cfg.timeLimitSeconds);
   panel.batchSizeInput.value = String(cfg.batchSize);
@@ -394,9 +379,9 @@ function syncPanelInputs(panel: Panel, game: Game, cfg: PlayerSettings, models: 
   panel.autoPlayInput.checked = cfg.autoPlay;
 }
 
-function readPanel(panel: Panel, game: Game, prev: PlayerSettings): PlayerSettings {
+function readPanel(panel: Panel, prev: PlayerSettings): PlayerSettings {
   const tree = panel.treeInputs.find((input) => input.checked)?.value;
-  const compute = tree === 'gpu' ? GPU_TREE_COMPUTE[game] : (panel.computeSelect.value as ComputeId);
+  const compute = tree === 'gpu' ? GPU_TREE_COMPUTE : (panel.computeSelect.value as ComputeId);
   const number = (input: HTMLInputElement) => (input.value === '' ? undefined : Number(input.value));
   return sanitizePlayer(
     {

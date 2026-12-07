@@ -13,7 +13,9 @@ export type HostMessage =
   | { readonly type: 'progress'; readonly requestId: number; readonly report: EngineProgressReport }
   | { readonly type: 'log'; readonly message: string };
 
-export type PositionRequest = { readonly game: 'chess'; readonly start: ChessStateSnapshot } | { readonly game: 'connect4'; readonly moves: string };
+export interface PositionRequest {
+  readonly start: ChessStateSnapshot;
+}
 
 export type WorkerRequest =
   | { readonly type: 'init'; readonly engine: EngineChoice }

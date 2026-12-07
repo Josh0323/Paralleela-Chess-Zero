@@ -38,7 +38,7 @@ function isDistribution(probabilities: readonly number[]): boolean {
   return Math.abs(sum - 1) <= SUM_TOLERANCE;
 }
 
-// For the side to move: a decided game is lost (checkmate, four in a row); every draw is 0, claimable ones included
+// For the side to move: a decided game is lost (checkmate); every draw is 0, claimable ones included
 export function terminalValue(status: { readonly kind: string }): number {
   if (status.kind === 'ongoing') throw new Error('An ongoing game has no terminal value');
   return status.kind === 'draw' ? 0 : -1;

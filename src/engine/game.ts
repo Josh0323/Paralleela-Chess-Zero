@@ -1,4 +1,4 @@
-// What the searches need from a two-player game; ChessState and Connect4State implement it
+// What the searches need from a two-player game; ChessState implements it
 
 /** 'w' moves first */
 export type Side = 'w' | 'b';

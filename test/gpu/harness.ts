@@ -1,6 +1,6 @@
 // Device setup for the real-WebGPU suite; scripts/run-gpu-tests.mjs sets PCZ_GPU_ADAPTER and PCZ_GPU_BACKEND per adapter
 
-import { acquireDevice, type AcquiredDevice, type GpuLike } from '../../src/gpu/device.js';
+import { acquireDevice } from '../../src/gpu/device.js';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 export const ADAPTER = env['PCZ_GPU_ADAPTER'];
@@ -30,6 +30,6 @@ export function adapterFlags(): string[] {
   return [`adapter=${ADAPTER}`, `backend=${BACKEND}`];
 }
 
-export async function acquire(dawn: DawnModule): Promise<AcquiredDevice> {
-  return acquireDevice(dawn.create(adapterFlags()) as unknown as GpuLike);
+export async function acquire(dawn: DawnModule): Promise<GPUDevice> {
+  return acquireDevice(dawn.create(adapterFlags()));
 }

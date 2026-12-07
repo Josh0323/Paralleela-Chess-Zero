@@ -12,7 +12,7 @@ import {
   lc0PolicyIndex,
   positionFens,
   type Lc0Network,
-  type OrtSessionLike,
+  type OrtSession,
   type OrtTensorConstructor,
 } from '../src/index.js';
 import { LC0_REFERENCE_POSITIONS, type Lc0ReferencePosition } from './fixtures/lc0-reference.js';
@@ -93,7 +93,7 @@ const MODEL_PATH = fileURLToPath(new URL('../app/public/models/t1-256x10.onnx', 
 const hasModel = fs.existsSync(MODEL_PATH);
 // onnxruntime-node's typings need Node's Buffer, which tsconfig leaves out, so it is typed structurally
 const ort = (await import('onnxruntime-' + 'node')) as {
-  InferenceSession: { create(path: string): Promise<OrtSessionLike> };
+  InferenceSession: { create(path: string): Promise<OrtSession> };
   Tensor: OrtTensorConstructor;
 };
 

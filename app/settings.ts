@@ -1,6 +1,6 @@
 import type { Side } from '../src/index.js';
 import type { PlayerKind } from './controller';
-import { DEVICES, type Device, type Game, type SearchMode } from './models';
+import { DEVICES, type Device, type SearchMode } from './models';
 
 export interface PlayerSettings {
   readonly kind: PlayerKind;
@@ -29,7 +29,7 @@ const DEFAULT_PLAYER: PlayerSettings = {
   engineId: '',
   device: 'cpu',
   timeLimitSeconds: 5,
-  batchSize: 1,
+  batchSize: 32,
   search: 'mcts',
   autoPlay: true,
 };
@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   b: { ...DEFAULT_PLAYER, kind: 'engine' },
 };
 
-const storageKey = (game: Game) => `pcz.settings.${game}.v2`;
+const STORAGE_KEY = 'pcz.settings.chess.v2';
 
 /** Keeps fallback's value for anything missing or invalid, and clamps numbers */
 export function sanitizePlayer(value: unknown, fallback: PlayerSettings): PlayerSettings {
@@ -70,24 +70,24 @@ function sanitizeSettings(value: unknown): GameSettings {
 }
 
 // Without WebGPU, a setting saved on a browser that had it falls back to the CPU and its CPU tree
-export function loadSettings(game: Game, hasWebGpu: boolean): GameSettings {
-  const settings = readStored(game);
+export function loadSettings(hasWebGpu: boolean): GameSettings {
+  const settings = readStored();
   if (hasWebGpu) return settings;
   return { w: { ...settings.w, device: 'cpu', search: 'mcts' }, b: { ...settings.b, device: 'cpu', search: 'mcts' } };
 }
 
-function readStored(game: Game): GameSettings {
+function readStored(): GameSettings {
   try {
-    const raw = localStorage.getItem(storageKey(game));
+    const raw = localStorage.getItem(STORAGE_KEY);
     return raw === null ? DEFAULT_SETTINGS : sanitizeSettings(JSON.parse(raw));
   } catch {
     return DEFAULT_SETTINGS;
   }
 }
 
-export function saveSettings(game: Game, settings: GameSettings): void {
+export function saveSettings(settings: GameSettings): void {
   try {
-    localStorage.setItem(storageKey(game), JSON.stringify(settings));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   } catch {
     // Storage can be blocked (private mode, site settings); settings just won't persist
   }

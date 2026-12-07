@@ -6,7 +6,7 @@ import { STANDARD_START_FEN } from '../../chess/state.js';
 import { LC0_INPUT_PLANES, LC0_INPUT_SIZE } from '../../engine/lc0/encoding.js';
 import { LC0_POLICY_MOVES } from '../../engine/lc0/policy-table.js';
 import { LC0_POLICY_SIZE } from '../../engine/lc0/policy.js';
-import { compileKernels, createBuffer, f32Bits, readBuffer, upload, type GpuBufferLike, type GpuComputePipelineLike } from '../device.js';
+import { compileKernels, createBuffer, f32Bits, readBuffer, upload } from '../device.js';
 import { MAX_MOVES, MOVE_LIST_WORDS, POSITION_WORDS, packPosition } from './layout.js';
 import lc0Wgsl from './lc0.wgsl?raw';
 import { RULES_BINDINGS, RULES_CONSTANTS, RULES_WGSL, pack, runKernel, type GpuChessRules } from './rules.js';
@@ -41,14 +41,14 @@ export function lc0PolicyTable(): Int32Array {
   return table;
 }
 
-type Pipelines = Readonly<Record<'encode_planes' | 'policy_priors', GpuComputePipelineLike>>;
+type Pipelines = Readonly<Record<'encode_planes' | 'policy_priors', GPUComputePipeline>>;
 
 export class GpuLc0Codec {
   readonly rules: GpuChessRules;
   readonly #pipelines: Pipelines;
-  readonly #table: GpuBufferLike;
+  readonly #table: GPUBuffer;
 
-  private constructor(rules: GpuChessRules, pipelines: Pipelines, table: GpuBufferLike) {
+  private constructor(rules: GpuChessRules, pipelines: Pipelines, table: GPUBuffer) {
     this.rules = rules;
     this.#pipelines = pipelines;
     this.#table = table;
@@ -65,7 +65,7 @@ export class GpuLc0Codec {
   }
 
   /** Writes count × 112 × 64 floats, the network input for positions targets[0…count) */
-  async encode(positions: GpuBufferLike, targets: GpuBufferLike, count: number, planes: GpuBufferLike): Promise<void> {
+  async encode(positions: GPUBuffer, targets: GPUBuffer, count: number, planes: GPUBuffer): Promise<void> {
     await runKernel(this.rules.device, this.#pipelines.encode_planes, count * 8, [count, 0, 0, 0], [
       [RULES_BINDINGS.positions, positions],
       [LC0_BINDINGS.targets, targets],
@@ -75,12 +75,12 @@ export class GpuLc0Codec {
 
   // logits holds count × 1858 network outputs in target order; priors gets count × MAX_MOVES floats, in each move list's order
   async priors(
-    positions: GpuBufferLike,
-    moves: GpuBufferLike,
-    targets: GpuBufferLike,
+    positions: GPUBuffer,
+    moves: GPUBuffer,
+    targets: GPUBuffer,
     count: number,
-    logits: GpuBufferLike,
-    priors: GpuBufferLike,
+    logits: GPUBuffer,
+    priors: GPUBuffer,
     temperature = 1,
   ): Promise<void> {
     await runKernel(this.rules.device, this.#pipelines.policy_priors, count, [count, 1, MOVE_LIST_WORDS, f32Bits(temperature)], [

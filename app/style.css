@@ -21,7 +21,6 @@
 
 body {
   margin: 0 auto;
-  /* As wide as the game, so the nav above it lines up with the board's left edge */
   width: fit-content;
   max-width: 121.429rem;
   padding: 0.8571rem;
@@ -42,33 +41,6 @@ button {
 button:hover {
   background: var(--accent-weak);
   border-color: var(--accent);
-}
-
-.top-nav {
-  display: flex;
-  gap: 0.4286rem;
-  margin-bottom: 0.8571rem;
-}
-
-.top-nav a {
-  padding: 0.3571rem 1.1429rem;
-  border: 1px solid var(--border);
-  border-radius: 0.2143rem;
-  background: var(--bg-weak);
-  color: var(--text);
-  font-weight: 500;
-  text-decoration: none;
-}
-
-.top-nav a:hover {
-  background: var(--accent-weak);
-  border-color: var(--accent);
-}
-
-.top-nav a[aria-current='page'] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--current-move-text);
 }
 
 .choices {
@@ -468,7 +440,6 @@ input[type='number']::-webkit-inner-spin-button {
   gap: 0.5714rem;
 }
 
-.board-row > .load,
 .board-row > .fen-pgn {
   grid-column: 2;
   min-width: 0;
@@ -493,16 +464,6 @@ input[type='number']::-webkit-inner-spin-button {
 
 .eval-bar .b {
   background: #222;
-}
-
-.connect4 .eval-bar .w,
-.c4-cell.w {
-  background: #e23b3b;
-}
-
-.connect4 .eval-bar .b,
-.c4-cell.b {
-  background: #f5c93c;
 }
 
 .top-moves {
@@ -550,18 +511,6 @@ input[type='number']::-webkit-inner-spin-button {
 .top-moves tr.placeholder td {
   color: var(--text-muted);
   opacity: 0.6;
-}
-
-.load textarea {
-  box-sizing: border-box;
-  width: 100%;
-  margin: 0.4286rem 0;
-  padding: 0.4286rem;
-  background: var(--bg-box);
-  border: 1px solid var(--border);
-  border-radius: 0.2143rem;
-  color: var(--text);
-  font: 0.8571rem ui-monospace, monospace;
 }
 
 .fen-pgn {
@@ -643,61 +592,4 @@ textarea.fen-pgn-box {
   padding-top: 0.2857rem;
   text-align: center;
   font-weight: 600;
-}
-
-.c4 {
-  width: min(54.2857rem, 94vw, 82vh * 7 / 6);
-}
-
-.c4-shares {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  height: 1.6em;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.8;
-}
-
-.c4-share.best {
-  font-weight: 700;
-  opacity: 1;
-}
-
-.c4-board {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 1.5%;
-  padding: 2%;
-  aspect-ratio: 7 / 6;
-  border-radius: 0.8571rem;
-  background: #2457c5;
-}
-
-.c4-column {
-  display: flex;
-  flex-direction: column-reverse;
-  justify-content: space-evenly;
-  padding: 4%;
-  border: none;
-  border-radius: 0.5714rem;
-  background: none;
-  cursor: pointer;
-}
-
-.c4-column:disabled {
-  cursor: default;
-}
-
-.c4-column:not(:disabled):hover {
-  background: #fff2;
-}
-
-.c4-cell {
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: #12285e;
-}
-
-.c4-cell.last {
-  box-shadow: inset 0 0 0 0.2857rem #fff9;
 }

@@ -2,15 +2,15 @@
 // The last level only counts moves, so it needs no keys and no children
 
 import type { Position } from '../../chess/mailbox/position.js';
-import { createBuffer, readBuffer, upload, type GpuBufferLike } from '../device.js';
+import { createBuffer, readBuffer, upload } from '../device.js';
 import { MOVE_LIST_WORDS, POSITION_WORDS, packPositions } from './layout.js';
 import type { GpuChessRules } from './rules.js';
 
 export async function gpuPerft(rules: GpuChessRules, root: Position, depth: number): Promise<number> {
   if (depth === 0) return 1;
   const device = rules.device;
-  const owned: GpuBufferLike[] = [];
-  const own = (buffer: GpuBufferLike): GpuBufferLike => {
+  const owned: GPUBuffer[] = [];
+  const own = (buffer: GPUBuffer): GPUBuffer => {
     owned.push(buffer);
     return buffer;
   };
