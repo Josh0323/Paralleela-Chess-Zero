@@ -1,8 +1,8 @@
 # Paralleela Chess Zero
 
-* Gordon Kim: 
-* Josh Kim: 
-* Ethan Yang: 
+* Gordon Kim:
+* Josh Kim:
+* Ethan Yang:
 
 Paralleela Chess Zero brings Leela Chess Zero (lc0) to the browser. lc0 is an open-source chess engine modeled on DeepMind's AlphaZero. An lc0 network guides Monte Carlo Tree Search, and WebGPU runs the network on the player's own GPU. With Particle Monte Carlo Tree Search the whole search runs on the GPU.
 
@@ -68,28 +68,25 @@ AlphaZero replaces a handcrafted evaluation engine such as StockFish with a neur
 
 ### lc0 network in WGSL
 
-> **TODO (in progress, compute shader rewrite):** how the network runs as WGSL compute shaders: precision (f16 weights, accumulation), how a batch is laid out, which layers are fused, and what we learned tuning it. High level only, with no kernel listings.
+![One encoder block as 13 dispatches](docs/figures/network-encoder-block.svg)
 
-> **TODO (figure):** one transformer block as a sequence of dispatches.
+Our lc0 network runs as WGSL compute shaders, and a whole forward pass is one compute pass. Each square of each position is one row of the activation matrix, so a batch of 32 positions turns every layer into a 2,048-row matrix multiply. An encoder block is 13 dispatches of three kernels:
+- matmuls, for the QKV projection, the output projection, the two feed-forward layers and lc0's smolgen branch;
+- attention, which adds smolgen's per-position bias to the attention scores;
+- layer norm.
 
-### Chess rules and input encoding on the GPU
-
-> **TODO:** move generation and lc0's 112-plane input encoding written in WGSL, so that positions never go back to the CPU between search and evaluation. Mention GPU perft as the correctness check.
+The matmul adds the bias, the activation and the residual before it writes its output, so none of these needs its own pass. In f16 mode, weights and activations are stored as f16. Each 16-wide slice of K is summed in f16 and added into an f32 total, and activation functions run in f32 because Mish overflows f16. When a batch is too small to fill the GPU, the matmul splits K across workgroups and a second kernel adds the parts.
 
 ### PMCTS on the GPU
 
-> **TODO:** one PMCTS iteration step by step (sample particles → encode → evaluate → importance weights → backup), which parts are parallel, and why keeping the whole loop on the GPU avoids CPU↔GPU round trips.
+Batched MCTS picks leaves one at a time. Each walk adds a virtual loss to its path so the next walk goes somewhere else, which means every walk depends on the one before. Particle MCTS instead samples all N particles independently, from a flattened version of the improved policy. It then corrects for the flattening with importance weights (target probability ÷ sampling probability), so each particle can be its own GPU thread. One iteration has five steps:
+1. `select_paths` walks each particle from the root until it reaches a new leaf or the end of the game.
+2. `expand` gives particles that reached the same leaf one shared new node, with its legal moves.
+3. `encode_planes` and then the network evaluate all new leaves in one batch.
+4. `evaluate` stores each leaf's priors and value.
+5. `backup` merges particles that ended at the same leaf, adding their weights, and updates every node on their paths with a weighted average.
 
-> **TODO (figure):** a diagram of one PMCTS iteration showing particles, dispatches and buffers.
-
-## Correctness and testing
-
-> **TODO:** short summary:
-> - The float64 CPU PMCTS is the reference the GPU version is checked against.
-> - lc0 outputs are checked against reference positions within lc0's cross-backend tolerance.
-> - GPU perft checks the WGSL move generator.
-> - `test/search.test.ts` snapshots every search's root statistics on fixed positions, so a change in search behaviour fails there.
-> - GPU tests run on real WebGPU through dawn.node.
+The tree, the chess positions and the network outputs all stay in GPU buffers. The CPU only queues each iteration and keeps one in flight, so the GPU always has work waiting. It reads nothing back until it picks the move.
 
 ## Performance Analysis
 
