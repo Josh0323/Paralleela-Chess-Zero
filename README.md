@@ -17,16 +17,14 @@ lc0 leela2onnx --input=t1-256x10-distilled-swa-2432500.pb.gz --output=app/public
 npm run dev
 ```
 
-Then open http://localhost:5173 and pick a game. Another chess network needs `Input: INPUT_CLASSICAL_112_PLANE` (check with `lc0 describenet`) and an entry in `app/public/models.json` with its `bytes` and `sha256`.
-
-Connect 4 plays with our own self-play network: download `connect4.onnx` from the [Model weights release](https://github.com/Josh0323/Paralleela-Chess-Zero/releases/tag/models-v1) into `app/public/models/`. A newly trained one also needs its `bytes` and `sha256` in the `"game": "connect4"` entry of `models.json`, and the release's copy replaced, since the site's deploy downloads it from there.
+Then open http://localhost:5173. Another chess network needs `Input: INPUT_CLASSICAL_112_PLANE` (check with `lc0 describenet`) and an entry in `app/public/models.json` with its `bytes` and `sha256`.
 
 ## Search modes
 
 | Mode | What it does |
 |---|---|
 | MCTS | PUCT tree search. Batch size 1 is serial, one network call per simulation; a larger batch sends up to that many leaves per network call, with virtual loss |
-| PMCTS | PMCTS v4: 16 particles per iteration sample from an improved policy, with importance weights. Every step runs on the GPU when the network does (chess's custom WebGPU kernels, or ONNX Runtime's WebGPU backend for Connect 4); otherwise it runs on the CPU |
+| PMCTS | PMCTS v4: 16 particles per iteration sample from an improved policy, with importance weights. Every step runs on the GPU, with the network on our custom WebGPU kernels |
 
 Each move stops at the node cap or the time limit, whichever comes first. "Network runs on" picks the device for the network: the CPU runs ONNX Runtime on WebAssembly; the GPU runs our WGSL lc0 network, falling back to ONNX Runtime's WebGPU backend, then to the CPU.
 
@@ -35,13 +33,12 @@ Each move stops at the node cap or the time limit, whichever comes first. "Netwo
 ```
 src/
   chess/          ChessState: mailbox move generator, FEN, game status and history (chess.js only validates FENs and writes SAN)
-  connect4/       Connect4State, and Connect4Evaluator for the self-play network
   engine/         contract.ts (Search, Evaluator), search.ts (the search loop every mode shares), evaluator checks, seeded RNG
   engine/lc0/     lc0 input encoding, policy mapping, ONNX Runtime network, Lc0Evaluator
   puct/           the PUCT tree; batch size 1 is serial PUCT
   pmcts/          ParticleMcts: PMCTS v4 on the CPU in float64, the reference for the GPU version
-  gpu/            device helpers; chess/ WGSL chess rules and lc0 encoder; connect4/ WGSL Connect 4; lc0/ the WebGPU lc0 network; pmcts/ PMCTS on the GPU for either game
-app/              browser UI (Vite): game picker, one page shared by both games (chess.ts and connect4.ts hold the boards), the engine in a Web Worker
+  gpu/            device helpers; chess/ WGSL chess rules and lc0 encoder; lc0/ the WebGPU lc0 network; pmcts/ PMCTS on the GPU
+app/              browser UI (Vite): the game page (chess.ts holds the board), settings and the engine in a Web Worker
 test/             Vitest suites; test/gpu/*.gpu-test.ts run on real WebGPU through dawn.node
 scripts/          run-gpu-tests, generate-lc0-reference
 docs/benchmarks/  raw benchmark reports and figures from milestones 2 and 3

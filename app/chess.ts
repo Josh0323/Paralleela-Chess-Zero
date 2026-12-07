@@ -29,12 +29,11 @@ const DRAW_REASONS: Readonly<Record<DrawReason, string>> = {
 
 export function chessUi(start?: ChessState): GameUi<ChessState> {
   return {
-    game: 'chess',
     rules,
     sides: SIDES,
     ...(start ? { start } : {}),
     flippable: true,
-    request: (position) => ({ game: 'chess', start: position.snapshot() }),
+    request: (position) => ({ start: position.snapshot() }),
     mountBoard,
     firstMoveNumber,
     describe(result) {
@@ -42,7 +41,6 @@ export function chessUi(start?: ChessState): GameUi<ChessState> {
       return result.kind === 'draw' ? `Draw by ${result.reasons.map((reason) => DRAW_REASONS[reason]).join(', ')} (½-½)` : '';
     },
     loader: {
-      kind: 'position-game',
       positionLabel: 'FEN',
       positionPlaceholder: 'Paste a FEN',
       gameLabel: 'PGN',

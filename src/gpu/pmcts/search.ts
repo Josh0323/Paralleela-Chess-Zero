@@ -26,7 +26,7 @@ export interface GpuPmctsOptions {
   readonly iterations: number;
   readonly seed: number;
   readonly maxDepth?: number;
-  /** The evaluator's policy temperature (Lc0Evaluator's policyTemperature, 1 for Connect4Evaluator) */
+  /** The evaluator's policy temperature (Lc0Evaluator's policyTemperature) */
   readonly policyTemperature?: number;
 }
 

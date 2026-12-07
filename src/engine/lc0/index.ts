@@ -5,7 +5,6 @@ export {
   createOrtNetwork,
   type Lc0Network,
   type Lc0NetworkOutput,
-  type NetworkShape,
   type OrtSessionLike,
   type OrtTensorConstructor,
 } from './network.js';

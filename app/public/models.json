@@ -7,14 +7,6 @@
       "bytes": 80896300,
       "sha256": "ccb65b20eb1419e35b5dac2b83c411bd01fd1ac1a05a6c5e4ec7a44ac4c98752",
       "options": { "inputFormat": "classical-112", "policyTemperature": 1 }
-    },
-    {
-      "id": "connect4-self-play",
-      "name": "Connect 4 self-play",
-      "game": "connect4",
-      "url": "models/connect4.onnx",
-      "bytes": 3169106,
-      "sha256": "9bb41f4069b4a727e904cdae466d9d72237e6f07e2a91471dd8e57454e55214c"
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { MUZERO_EXPLORATION, hash32, type Side } from '../src/index.js';
-import type { SearchParams } from '../src/engine/contract.js';
+import type { ModelEntry, SearchParams } from '../src/engine/contract.js';
 import {
   createGame,
   currentProgress,
@@ -18,7 +18,7 @@ import {
 import { log } from './dom';
 import { errorMessage, type EngineHost, type HostMessage, type PositionRequest } from './engine/host';
 import { createWorkerHost } from './engine/worker-host';
-import { DEVICES, GAMES, loadManifest, type AppModel, type EngineChoice, type Game } from './models';
+import { DEVICES, loadManifest, type EngineChoice } from './models';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type GameSettings } from './settings';
 import { HAS_WEBGPU, createView, type Frame, type PanelFrame } from './view';
 
@@ -30,7 +30,6 @@ const MCTS_NODE_CAP = 1_000_000;
 const SIDES: readonly Side[] = ['w', 'b'];
 
 export interface GameUi<P extends Position> {
-  readonly game: Game;
   readonly rules: Rules<P>;
   readonly sides: Readonly<Record<Side, string>>;
   readonly start?: P;
@@ -40,20 +39,11 @@ export interface GameUi<P extends Position> {
   firstMoveNumber(position: P): number;
   /** The line shown under the moves once the game is over */
   describe(result: GameResult<P>): string;
-  readonly loader: Loader<P>;
-}
-
-// One collapsed box, for a game with one load format (Connect 4's column list)
-export interface SingleLoader<P extends Position> {
-  readonly kind: 'single';
-  readonly summary: string;
-  readonly placeholder: string;
-  parse(text: string): { readonly position: P; readonly labels: readonly string[] };
+  readonly loader: PositionGameLoader<P>;
 }
 
 // Live-synced position (FEN) and game (PGN) boxes, like lichess's analysis board; either box accepts either format
 export interface PositionGameLoader<P extends Position> {
-  readonly kind: 'position-game';
   readonly positionLabel: string;
   readonly positionPlaceholder: string;
   readonly gameLabel: string;
@@ -63,8 +53,6 @@ export interface PositionGameLoader<P extends Position> {
   serializeGame(labels: readonly string[], start: P): string;
   parse(text: string): { readonly position: P; readonly labels: readonly string[] };
 }
-
-export type Loader<P extends Position> = SingleLoader<P> | PositionGameLoader<P>;
 
 export interface GameBoard<P extends Position> {
   /** bottom is the side drawn nearest the player */
@@ -81,9 +69,9 @@ interface SideEngine {
 // Every change goes through dispatch(): reduce() applies the event, syncEngines() starts or stops searches to match, render() redraws
 export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>): () => void {
   let disposed = false;
-  let settings = loadSettings(ui.game, HAS_WEBGPU);
+  let settings = loadSettings(HAS_WEBGPU);
   let state = createGame(ui.rules, playersOf(settings), ui.start);
-  let models: readonly AppModel[] = [];
+  let models: readonly ModelEntry[] = [];
   let manifestLoaded = false;
   let orientation: Side = 'w';
   let gameSeed = randomSeed();
@@ -160,7 +148,7 @@ export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>)
     if (!manifestLoaded || cfg.kind !== 'engine') return;
     const first = models[0];
     if (!first) {
-      dispatch({ type: 'engineError', side, message: `No ${GAMES[ui.game]} models in models.json; see the README` });
+      dispatch({ type: 'engineError', side, message: 'No models in models.json; see the README' });
       return;
     }
     let model = models.find((entry) => entry.id === cfg.engineId);
@@ -235,8 +223,8 @@ export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>)
   async function loadModels(): Promise<void> {
     view.setModelStatus('Loading models.json…');
     try {
-      models = (await loadManifest()).filter((model) => model.game === ui.game);
-      view.setModelStatus(models.length === 0 ? `No ${GAMES[ui.game]} models listed in models.json yet.` : '');
+      models = await loadManifest();
+      view.setModelStatus(models.length === 0 ? 'No models listed in models.json yet.' : '');
     } catch (error) {
       models = [];
       const message = errorMessage(error);
@@ -299,7 +287,7 @@ export function renderGame<P extends Position>(root: HTMLElement, ui: GameUi<P>)
   function applySettings(next: GameSettings): void {
     const prev = settings;
     settings = next;
-    saveSettings(ui.game, settings);
+    saveSettings(settings);
     for (const side of SIDES) {
       if (settings[side].kind === 'engine') loadEngine(side);
       else if (prev[side].kind === 'engine') unloadEngine(side);

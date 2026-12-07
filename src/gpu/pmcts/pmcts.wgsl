@@ -1,5 +1,5 @@
 // PMCTS v4 Algorithm 2 on the GPU, kernel by kernel, mirroring src/pmcts/particle.ts in float32 where the CPU uses float64
-// Appended to a game's kernels (chess/pmcts.wgsl, connect4/pmcts.wgsl), which provide WORKGROUP_SIZE, RECORD, MOVE_LIST,
+// Appended to the chess kernels (chess/pmcts.wgsl), which provide WORKGROUP_SIZE, RECORD, MOVE_LIST,
 // Params, the positions, moves, children, planes, logits and targets bindings, hash32, load_position, make_child,
 // expand_node, policy_index and the encode_planes entry point; same single-exit style (see chess/rules.wgsl)
 // The batch buffer carries the counts between kernels, so the host never reads them back during a search
