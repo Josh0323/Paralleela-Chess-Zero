@@ -1,15 +1,29 @@
 # Paralleela Chess Zero
 
-Paralleela Chess Zero brings Leela Chess Zero (lc0), the open-source engine based on Google Deepmind's reinforcement learning models such as AlphaGo and AlphaZero, to the browser. An lc0 network guides Monte Carlo Tree Search, and WebGPU runs the network on the player's own GPU. With Particle Monte Carlo Tree Search the whole search runs on the GPU.
+* Gordon Kim: 
+* Josh Kim: 
+* Ethan Yang: 
 
-Gordon Kim, Josh Kim, Ethan Yang
+Paralleela Chess Zero brings Leela Chess Zero (lc0) to the browser. lc0 is an open-source chess engine modeled on DeepMind's AlphaZero. An lc0 network guides Monte Carlo Tree Search, and WebGPU runs the network on the player's own GPU. With Particle Monte Carlo Tree Search the whole search runs on the GPU.
 
 **Try it yourself!** https://euikwang.com/Paralleela-Chess-Zero/
 
 
-
 https://github.com/user-attachments/assets/83661a13-0559-4d84-a32c-26c4f97868f6
 
+<details>
+<summary><b>For fun: Puzzles!</b></summary>
+
+Paste a FEN into the FEN box in the [live demo](https://euikwang.com/Paralleela-Chess-Zero/) and let the engine move. Try the same puzzle with different networks, search modes and time limits to see which configurations find the answer.
+
+> **Note:** PMCTS samples at random, so it sometimes stumbles onto a move the network rates poorly. A weak network can rate the winning move so low that it never finds it, however long it runs (puzzle 2 with T1 256x10).
+
+| # | FEN | Solution |
+|---|---|---|
+| 1 | `r3r1kb/5p1p/2p1qPp1/1p1n2R1/6N1/2P2N2/pP3KPQ/2R5 w - - 0 1` | Rxg6 |
+| 2 | `2krr3/1p5p/p4p2/2B3p1/PP2q3/6Q1/2R2PPP/4R2K w - - 2 2` | Qg4+ |
+
+</details>
 
 
 ## Features
@@ -49,36 +63,6 @@ AlphaZero replaces a handcrafted evaluation engine such as StockFish with a neur
 | T3 512x15x16h distilled | 342 MB |
 | T82 768x15x24h | 379 MB |
 | BT3 768x15x24h | 410 MB |
-
-## For fun: Puzzles!
-
-Paste a FEN into the FEN box in the [live demo](https://euikwang.com/Paralleela-Chess-Zero/) and let the engine move. Try the same puzzle with different networks, search modes and time limits to see which configurations find the answer.
-
-> **Note:** PMCTS samples at random, so it sometimes stumbles onto a move the network rates poorly. A weak network can rate the winning move so low that it never finds it, however long it runs (puzzle 2 with T1 256x10).
-
-| # | FEN | Solution |
-|---|---|---|
-| 1 | `r3r1kb/5p1p/2p1qPp1/1p1n2R1/6N1/2P2N2/pP3KPQ/2R5 w - - 0 1` | Rxg6 |
-| 2 | `2krr3/1p5p/p4p2/2B3p1/PP2q3/6Q1/2R2PPP/4R2K w - - 2 2` | Qg4+ |
-
-## Architecture
-
-> **TODO (figure):** block diagram: UI (main thread) ↔ Web Worker ↔ Search (MCTS / PMCTS) ↔ Evaluator ↔ {WGSL lc0 kernels | ONNX Runtime WebGPU | ONNX Runtime WASM}. Mark which boxes live on the GPU. Suggested path: `docs/figures/architecture.svg`.
-
-The engine contract keeps the UI, the searches and the evaluator apart: a `Search` takes the game so far, the search parameters and an `Evaluator`, and returns the move with per-move visits, Q and prior at the root. Values are always from the side to move. This is what lets any search run against any backend.
-
-```
-src/
-  chess/          ChessState: mailbox move generator, FEN, game status and history
-  engine/         the Search and Evaluator contract, the search loop every mode shares
-  engine/lc0/     lc0 input encoding, policy mapping, ONNX Runtime network
-  puct/           the PUCT tree; batch size 1 is serial PUCT
-  pmcts/          PMCTS on the CPU in float64, the reference for the GPU version
-  gpu/            WGSL chess rules and lc0 encoder, the WebGPU lc0 network, PMCTS on the GPU
-app/              browser UI (Vite); the engine runs in a Web Worker
-test/             Vitest suites; test/gpu/ runs on real WebGPU through dawn.node
-docs/benchmarks/  benchmark reports and figures
-```
 
 ## GPU implementation
 
