@@ -19,7 +19,7 @@ export interface Lc0Network {
 }
 
 /** The parts of an onnxruntime InferenceSession this adapter uses */
-export interface OrtSessionLike {
+export interface OrtSession {
   readonly inputNames: readonly string[];
   readonly outputNames: readonly string[];
   run(feeds: Record<string, unknown>): Promise<Readonly<Record<string, { readonly data: unknown }>>>;
@@ -30,7 +30,7 @@ export type OrtTensorConstructor = new (type: 'float32', data: Float32Array, dim
 
 // For models converted with `lc0 leela2onnx`, whose outputs are /output/policy, /output/wdl and /output/mlh
 // Outputs are found by substring so renamed exports still work; a missing policy or WDL output fails at creation
-export function createOrtNetwork(session: OrtSessionLike, Tensor: OrtTensorConstructor): Lc0Network {
+export function createOrtNetwork(session: OrtSession, Tensor: OrtTensorConstructor): Lc0Network {
   const input = session.inputNames[0];
   const find = (part: string): string | undefined => session.outputNames.find((name) => name.includes(part));
   const policyName = find('policy');

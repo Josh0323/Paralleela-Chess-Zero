@@ -1,16 +1,6 @@
 // Host side of the WGSL chess rules: compiles the kernels once and dispatches them on caller-owned buffers
 
-import {
-  BUFFER_USAGE,
-  compileKernels,
-  createBuffer,
-  dispatch,
-  readBuffer,
-  upload,
-  type GpuBufferLike,
-  type GpuComputePipelineLike,
-  type GpuDeviceLike,
-} from '../device.js';
+import { BUFFER_USAGE, compileKernels, createBuffer, dispatch, readBuffer, upload } from '../device.js';
 import { CASTLING_KEY_BASE, EP_KEY_BASE, KEY_SALT, SIDE_KEY } from '../../chess/mailbox/position.js';
 import { MAX_MOVES, MOVE_LIST_WORDS, NONE, POSITION_WORDS } from './layout.js';
 import rulesWgsl from './rules.wgsl?raw';
@@ -52,40 +42,40 @@ export const RULES_CONSTANTS: Readonly<Record<string, number>> = Object.freeze({
   STATUS_FIFTY_MOVE: STATUS.fiftyMove,
 });
 
-type Pipelines = Readonly<Record<'legal_moves' | 'expand_all' | 'make_moves' | 'game_status', GpuComputePipelineLike>>;
+type Pipelines = Readonly<Record<'legal_moves' | 'expand_all' | 'make_moves' | 'game_status', GPUComputePipeline>>;
 
 // For every kernel built on the rules prelude (chess, lc0 and PMCTS): params is its four-word uniform, and invocations are
 // rounded up to whole workgroups
 export async function runKernel(
-  device: GpuDeviceLike,
-  pipeline: GpuComputePipelineLike,
+  device: GPUDevice,
+  pipeline: GPUComputePipeline,
   invocations: number,
   params: readonly number[],
-  bindings: readonly (readonly [number, GpuBufferLike])[],
+  bindings: readonly (readonly [number, GPUBuffer])[],
 ): Promise<void> {
   if (invocations === 0) return;
   const paramBuffer = createBuffer(device, 16, 'pcz-params', BUFFER_USAGE.UNIFORM | BUFFER_USAGE.COPY_DST);
-  device.queue.writeBuffer(paramBuffer, 0, new Uint8Array(Uint32Array.from(params).buffer));
+  device.queue.writeBuffer(paramBuffer, 0, Uint32Array.from(params));
   await dispatch(device, pipeline, Math.ceil(invocations / RULES_WORKGROUP_SIZE), [[RULES_BINDINGS.params, paramBuffer], ...bindings]);
   // WebGPU keeps a destroyed buffer alive for work already submitted
   paramBuffer.destroy();
 }
 
 export class GpuChessRules {
-  readonly device: GpuDeviceLike;
+  readonly device: GPUDevice;
   readonly #pipelines: Pipelines;
 
-  private constructor(device: GpuDeviceLike, pipelines: Pipelines) {
+  private constructor(device: GPUDevice, pipelines: Pipelines) {
     this.device = device;
     this.#pipelines = pipelines;
   }
 
-  static async create(device: GpuDeviceLike): Promise<GpuChessRules> {
+  static async create(device: GPUDevice): Promise<GpuChessRules> {
     return new GpuChessRules(device, await compileKernels(device, RULES_WGSL, 'pcz-chess', ['legal_moves', 'expand_all', 'make_moves', 'game_status'], RULES_CONSTANTS));
   }
 
   /** Writes [count, flags, keys…] per position at stride words; keys are written only when stride is MOVE_LIST_WORDS */
-  async legalMoves(positions: GpuBufferLike, count: number, moves: GpuBufferLike, stride: number = MOVE_LIST_WORDS): Promise<void> {
+  async legalMoves(positions: GPUBuffer, count: number, moves: GPUBuffer, stride: number = MOVE_LIST_WORDS): Promise<void> {
     await runKernel(this.device, this.#pipelines.legal_moves, count, [count, stride === MOVE_LIST_WORDS ? 1 : 0, stride, 0], [
       [RULES_BINDINGS.positions, positions],
       [RULES_BINDINGS.moves, moves],
@@ -93,7 +83,7 @@ export class GpuChessRules {
   }
 
   /** Writes every legal child of position p at offsets[p] onward, from move lists written with keys */
-  async expandAll(positions: GpuBufferLike, count: number, moves: GpuBufferLike, offsets: GpuBufferLike, children: GpuBufferLike): Promise<void> {
+  async expandAll(positions: GPUBuffer, count: number, moves: GPUBuffer, offsets: GPUBuffer, children: GPUBuffer): Promise<void> {
     await runKernel(this.device, this.#pipelines.expand_all, count, [count, 1, MOVE_LIST_WORDS, 0], [
       [RULES_BINDINGS.positions, positions],
       [RULES_BINDINGS.moves, moves],
@@ -103,7 +93,7 @@ export class GpuChessRules {
   }
 
   /** requests holds (parent index, move key) pairs; child i is written at i · POSITION_WORDS with its parent recorded */
-  async makeMoves(positions: GpuBufferLike, requests: GpuBufferLike, count: number, children: GpuBufferLike): Promise<void> {
+  async makeMoves(positions: GPUBuffer, requests: GPUBuffer, count: number, children: GPUBuffer): Promise<void> {
     await runKernel(this.device, this.#pipelines.make_moves, count, [count, 0, 0, 0], [
       [RULES_BINDINGS.positions, positions],
       [RULES_BINDINGS.requests, requests],
@@ -112,7 +102,7 @@ export class GpuChessRules {
   }
 
   /** One status word per position (see STATUS), from move lists of the same positions; parent links index positions */
-  async gameStatus(positions: GpuBufferLike, count: number, moves: GpuBufferLike, statuses: GpuBufferLike): Promise<void> {
+  async gameStatus(positions: GPUBuffer, count: number, moves: GPUBuffer, statuses: GPUBuffer): Promise<void> {
     await runKernel(this.device, this.#pipelines.game_status, count, [count, 1, MOVE_LIST_WORDS, 0], [
       [RULES_BINDINGS.positions, positions],
       [RULES_BINDINGS.moves, moves],

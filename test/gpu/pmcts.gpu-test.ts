@@ -4,9 +4,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { readAttentionNetwork } from '../../src/engine/lc0/attention-weights.js';
-import { acquireDevice, type AcquiredDevice, type GpuLike } from '../../src/gpu/device.js';
-import { F16_MIXED, F32 } from '../../src/gpu/lc0/kernels.wgsl.js';
-import { createWebGpuLc0Network, type WebGpuLc0Network } from '../../src/gpu/lc0/network.js';
+import { acquireDevice } from '../../src/gpu/device.js';
+import { F16_MIXED, F32, createWebGpuLc0Network, type WebGpuLc0Network } from '../../src/gpu/lc0/network.js';
 import { GpuPmcts, createGpuPmctsSearch, type GpuPmctsNetwork } from '../../src/gpu/pmcts/search.js';
 import { ChessState, Lc0Evaluator, MUZERO_EXPLORATION, type SearchParams } from '../../src/index.js';
 import { ParticleMcts, type PmctsNodeView } from '../../src/pmcts/particle.js';
@@ -14,7 +13,7 @@ import { createCpuPmctsSearch } from '../../src/pmcts/search.js';
 import { fakeCpuNetwork, fakeGpuNetwork } from './fake-network.js';
 import { adapterFlags, loadDawn } from './harness.js';
 
-let acquired: AcquiredDevice;
+let device: GPUDevice;
 let network16: WebGpuLc0Network;
 let network32: WebGpuLc0Network;
 let setupError: unknown = null;
@@ -24,9 +23,9 @@ beforeAll(async () => {
     const { readFileSync } = (await import('node:' + 'fs')) as { readFileSync(path: string): Uint8Array };
     const { fileURLToPath } = (await import('node:' + 'url')) as { fileURLToPath(url: URL): string };
     const weights = readAttentionNetwork(readFileSync(fileURLToPath(new URL('../../app/public/models/t1-256x10.onnx', import.meta.url))));
-    acquired = await acquireDevice((await loadDawn()).create(adapterFlags()) as unknown as GpuLike, { optionalFeatures: ['shader-f16'] });
-    network16 = await createWebGpuLc0Network(acquired.device, weights, { precision: F16_MIXED });
-    network32 = await createWebGpuLc0Network(acquired.device, weights, { precision: F32 });
+    device = await acquireDevice((await loadDawn()).create(adapterFlags()), { optionalFeatures: ['shader-f16'] });
+    network16 = await createWebGpuLc0Network(device, weights, { precision: F16_MIXED });
+    network32 = await createWebGpuLc0Network(device, weights, { precision: F32 });
   } catch (error) {
     setupError = error;
   }
@@ -35,7 +34,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await network16?.dispose();
   await network32?.dispose();
-  acquired?.device.destroy();
+  device?.destroy();
 });
 
 function ready(): void {
@@ -76,8 +75,8 @@ describe('GpuPmcts builds the same tree as ParticleMcts', () => {
         ready();
         const options = { particles, iterations: 6, seed: 565, maxDepth: 64 };
         const cpu = await ParticleMcts.create(root(), new Lc0Evaluator(fakeCpuNetwork()), options);
-        const network = await fakeGpuNetwork(acquired.device, particles);
-        const gpu = await GpuPmcts.create(acquired.device, root(), network, options);
+        const network = await fakeGpuNetwork(device, particles);
+        const gpu = await GpuPmcts.create(device, root(), network, options);
         try {
           for (let i = 0; i < options.iterations; i++) {
             await cpu.runIteration();
@@ -97,7 +96,7 @@ describe('GpuPmcts builds the same tree as ParticleMcts', () => {
     ready();
     const options = { particles: 16, iterations: 12, seed: 565, maxDepth: 64 };
     const cpu = await ParticleMcts.create(HISTORY(), new Lc0Evaluator(network32), options);
-    const gpu = await GpuPmcts.create(acquired.device, HISTORY(), resident(network32), options);
+    const gpu = await GpuPmcts.create(device, HISTORY(), resident(network32), options);
     try {
       for (let i = 0; i < options.iterations; i++) {
         await cpu.runIteration();
@@ -115,7 +114,7 @@ describe("the app's PMCTS searches on the f16 network", () => {
   // f16 batch-size noise eventually flips a particle draw, so GPU and CPU are compared by move and visit share
   it('agree on the move, with root visits within 0.03 total variation', async () => {
     ready();
-    const gpuSearch = createGpuPmctsSearch({ device: acquired.device, network: resident(network16), policyTemperature: 1 });
+    const gpuSearch = createGpuPmctsSearch({ device: device, network: resident(network16), policyTemperature: 1 });
     for (const fen of [START, 'r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ - 0 9', BACK_RANK]) {
       const start = ChessState.fromFen(fen);
       const gpu = await gpuSearch(start, PARAMS, new Lc0Evaluator(network16));
@@ -131,7 +130,7 @@ describe("the app's PMCTS searches on the f16 network", () => {
     ready();
     const signal = { aborted: false };
     let yields = 0;
-    const search = createGpuPmctsSearch({ device: acquired.device, network: resident(network16), policyTemperature: 1 });
+    const search = createGpuPmctsSearch({ device: device, network: resident(network16), policyTemperature: 1 });
     const result = await search(ChessState.initial(), { ...PARAMS, nodes: 800 }, new Lc0Evaluator(network16), {
       signal,
       yieldNow: async () => void (++yields > 3 && (signal.aborted = true)),

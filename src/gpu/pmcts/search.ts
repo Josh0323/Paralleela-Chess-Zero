@@ -1,5 +1,5 @@
-// PMCTS v4 Algorithm 2 with every step on the GPU (pmcts.wgsl): the host queues each iteration and reads back only what it
-// reports. ParticleMcts (src/pmcts/particle.ts) is the float64 reference: same tree, node order and draws, values in float32
+// The host for pmcts.wgsl: queues each iteration and reads back only what it reports. ParticleMcts (src/pmcts/particle.ts)
+// is the float64 reference, with the same tree, node order and draws
 
 import { legalMoveKeys, makeMove } from '../../chess/mailbox/movegen.js';
 import { positionFromFen, type Position } from '../../chess/mailbox/position.js';
@@ -12,18 +12,7 @@ import { PMCTS_C_SCALE, PMCTS_C_VISIT, PMCTS_ETA, PMCTS_MAX_DEPTH, PMCTS_PARTICL
 import { pmctsRootOutput, type PmctsNodeView, type PmctsRootOutput } from '../../pmcts/particle.js';
 import { pmctsIterations, pmctsTree } from '../../pmcts/search.js';
 import { assertCounterRange } from '../../pmcts/thresholds.js';
-import {
-  BUFFER_USAGE,
-  compileKernels,
-  createBuffer,
-  f32Bits,
-  readBuffers,
-  upload,
-  withErrorScopes,
-  type GpuBufferLike,
-  type GpuComputePipelineLike,
-  type GpuDeviceLike,
-} from '../device.js';
+import { BUFFER_USAGE, compileKernels, createBuffer, f32Bits, readBuffers, upload, withErrorScopes } from '../device.js';
 import { FIELD, MAX_MOVES, MOVE_LIST_WORDS, NONE, POSITION_WORDS, packPosition } from '../chess/layout.js';
 import { LC0_BINDINGS, LC0_CONSTANTS, LC0_WGSL, lc0PolicyTable } from '../chess/lc0.js';
 import { RULES_BINDINGS, RULES_WORKGROUP_SIZE } from '../chess/rules.js';
@@ -31,13 +20,13 @@ import pmctsWgsl from './pmcts.wgsl?raw';
 
 export interface GpuPmctsNetwork {
   /** Runs on batch positions' planes, written by encode_planes, already on the GPU; the policy logits and WDL stay on the GPU */
-  run(planes: GpuBufferLike, batch: number): Promise<NetworkOutput>;
+  run(planes: GPUBuffer, batch: number): Promise<NetworkOutput>;
   dispose?(): void;
 }
 
 interface NetworkOutput {
-  readonly policy: GpuBufferLike;
-  readonly wdl: GpuBufferLike;
+  readonly policy: GPUBuffer;
+  readonly wdl: GPUBuffer;
 }
 
 export interface GpuPmctsOptions {
@@ -52,7 +41,7 @@ export interface GpuPmctsOptions {
 
 /** A network on the GPU that GpuPmcts can feed directly, and the device it runs on */
 export interface ResidentNetwork {
-  readonly device: GpuDeviceLike;
+  readonly device: GPUDevice;
   readonly network: GpuPmctsNetwork;
   /** The evaluator's policy temperature for this model */
   readonly policyTemperature: number;
@@ -77,14 +66,14 @@ const KERNELS = ['select_paths', 'expand', 'encode_planes', 'evaluate', 'backup'
 type Kernel = (typeof KERNELS)[number];
 
 interface Kernels {
-  readonly pipelines: Readonly<Record<Kernel, GpuComputePipelineLike>>;
-  readonly policyTable: GpuBufferLike;
+  readonly pipelines: Readonly<Record<Kernel, GPUComputePipeline>>;
+  readonly policyTable: GPUBuffer;
 }
 
 // Compiled once per device, with the lc0 policy table they read
-const kernelCache = new WeakMap<GpuDeviceLike, Promise<Kernels>>();
+const kernelCache = new WeakMap<GPUDevice, Promise<Kernels>>();
 
-function kernelsFor(device: GpuDeviceLike): Promise<Kernels> {
+function kernelsFor(device: GPUDevice): Promise<Kernels> {
   let kernels = kernelCache.get(device);
   if (kernels === undefined) {
     kernels = compile(device);
@@ -94,7 +83,7 @@ function kernelsFor(device: GpuDeviceLike): Promise<Kernels> {
   return kernels;
 }
 
-async function compile(device: GpuDeviceLike): Promise<Kernels> {
+async function compile(device: GPUDevice): Promise<Kernels> {
   // A particle's path is a fixed-size array, so its length must be a WGSL constant rather than an override
   const code = `const MAX_DEPTH: u32 = ${PMCTS_MAX_DEPTH}u;\n${LC0_WGSL}${pmctsWgsl}`;
   const constants = {
@@ -140,25 +129,25 @@ export class GpuPmcts {
   readonly particles: number;
   readonly iterationBudget: number;
   readonly nodeCapacity: number;
-  readonly #device: GpuDeviceLike;
+  readonly #device: GPUDevice;
   readonly #network: GpuPmctsNetwork;
   readonly #kernels: Kernels;
-  readonly #owned: readonly GpuBufferLike[];
-  readonly #pmcts: GpuBufferLike;
-  readonly #planes: GpuBufferLike;
-  readonly #nodes: GpuBufferLike;
-  readonly #edges: GpuBufferLike;
-  readonly #positions: GpuBufferLike;
-  readonly #targets: GpuBufferLike;
-  readonly #search: GpuBufferLike;
-  readonly #rootChildren: GpuBufferLike;
-  readonly #groups: Partial<Record<Kernel, unknown>>;
+  readonly #owned: readonly GPUBuffer[];
+  readonly #pmcts: GPUBuffer;
+  readonly #planes: GPUBuffer;
+  readonly #nodes: GPUBuffer;
+  readonly #edges: GPUBuffer;
+  readonly #positions: GPUBuffer;
+  readonly #targets: GPUBuffer;
+  readonly #search: GPUBuffer;
+  readonly #rootChildren: GPUBuffer;
+  readonly #groups: Partial<Record<Kernel, GPUBindGroup>>;
   readonly #workgroups: Readonly<Record<Kernel, number>>;
   #output: NetworkOutput | null = null;
   #previous: Promise<void> = Promise.resolve();
   #iteration = 0;
 
-  private constructor(device: GpuDeviceLike, network: GpuPmctsNetwork, kernels: Kernels, root: ChessState, options: Required<GpuPmctsOptions>, owned: GpuBufferLike[]) {
+  private constructor(device: GPUDevice, network: GpuPmctsNetwork, kernels: Kernels, root: ChessState, options: Required<GpuPmctsOptions>, owned: GPUBuffer[]) {
     const N = options.particles;
     this.particles = N;
     this.iterationBudget = options.iterations;
@@ -168,10 +157,10 @@ export class GpuPmcts {
     this.#kernels = kernels;
     this.#owned = owned;
 
-    const buffer = (words: number, label: string, initial?: Uint32Array, usage?: number): GpuBufferLike => {
+    const buffer = (words: number, label: string, initial?: Uint32Array, usage?: number): GPUBuffer => {
       const created = createBuffer(device, words * 4, label, usage);
       owned.push(created);
-      if (initial !== undefined) device.queue.writeBuffer(created, 0, new Uint8Array(initial.buffer, initial.byteOffset, initial.byteLength));
+      if (initial !== undefined) device.queue.writeBuffer(created, 0, initial);
       return created;
     };
     const uniform = BUFFER_USAGE.UNIFORM | BUFFER_USAGE.COPY_DST;
@@ -226,9 +215,8 @@ export class GpuPmcts {
     this.#workgroups = { select_paths: perParticle, expand: 1, encode_planes: Math.ceil((8 * N) / RULES_WORKGROUP_SIZE), evaluate: perParticle, backup: 1 };
   }
 
-  // Uploads the root and its game history, then evaluates it alone (Alg. 2 step 2); backup then sees no particles and only
-  // gives the root its first thresholds
-  static async create(device: GpuDeviceLike, root: ChessState, network: GpuPmctsNetwork, options: GpuPmctsOptions): Promise<GpuPmcts> {
+  // Uploads the root and its history and evaluates it alone (Alg. 2 step 2); backup, with no particles, sets its thresholds
+  static async create(device: GPUDevice, root: ChessState, network: GpuPmctsNetwork, options: GpuPmctsOptions): Promise<GpuPmcts> {
     const resolved: Required<GpuPmctsOptions> = { policyTemperature: 1, ...options };
     const { particles, iterations, seed } = resolved;
     if (!Number.isSafeInteger(particles) || particles < 1 || particles > PMCTS_PARTICLE_LIMIT) {
@@ -240,7 +228,7 @@ export class GpuPmcts {
     if (root.status().kind !== 'ongoing') throw new Error(`Cannot search a finished game (${root})`);
 
     const kernels = await kernelsFor(device);
-    const owned: GpuBufferLike[] = [];
+    const owned: GPUBuffer[] = [];
     try {
       const search = await withErrorScopes(device, 'GPU PMCTS setup', () => {
         const created = new GpuPmcts(device, network, kernels, root, resolved, owned);
@@ -264,12 +252,11 @@ export class GpuPmcts {
       throw new Error(`All ${this.iterationBudget} iterations of the tree's capacity have run`);
     }
     const queue = this.#device.queue;
-    queue.writeBuffer(this.#pmcts, 4, new Uint8Array(Uint32Array.of(this.#iteration).buffer));
+    queue.writeBuffer(this.#pmcts, 4, Uint32Array.of(this.#iteration));
     this.#submit(['select_paths', 'expand', 'encode_planes']);
     this.#bindOutput(await this.#network.run(this.#planes, this.particles));
     this.#submit(['evaluate', 'backup']);
-    // At most one iteration stays in flight: the GPU always has the next one queued, and the time limit and abort, checked
-    // between iterations, overshoot by at most one
+    // One iteration stays in flight, so the GPU always has work queued and the time limit and abort overshoot by at most one
     const done = queue.onSubmittedWorkDone();
     await this.#previous;
     this.#previous = done;
@@ -332,7 +319,7 @@ export class GpuPmcts {
     for (const buffer of this.#owned) buffer.destroy();
   }
 
-  #bindGroup(kernel: Kernel, entries: readonly (readonly [number, GpuBufferLike])[]): unknown {
+  #bindGroup(kernel: Kernel, entries: readonly (readonly [number, GPUBuffer])[]): GPUBindGroup {
     return this.#device.createBindGroup({
       layout: this.#kernels.pipelines[kernel].getBindGroupLayout(0),
       entries: entries.map(([binding, buffer]) => ({ binding, resource: { buffer } })),
@@ -362,7 +349,7 @@ export class GpuPmcts {
     const pass = encoder.beginComputePass();
     for (const kernel of kernels) {
       pass.setPipeline(this.#kernels.pipelines[kernel]);
-      pass.setBindGroup(0, this.#groups[kernel]);
+      pass.setBindGroup(0, this.#groups[kernel]!);
       pass.dispatchWorkgroups(this.#workgroups[kernel]);
     }
     pass.end();
@@ -370,7 +357,7 @@ export class GpuPmcts {
   }
 }
 
-// Every step runs on the GPU; the evaluator argument is unused, since the network is fed on the GPU
+// The evaluator argument is unused: the network is fed on the GPU
 export function createGpuPmctsSearch(resident: ResidentNetwork, particles = PMCTS_PARTICLES): Search<ChessState> {
   return treeSearch<ChessState>(async (root, params) => {
     const iterations = pmctsIterations(params.nodes, particles);

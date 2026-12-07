@@ -1,9 +1,8 @@
 import * as ort from 'onnxruntime-web';
 import { Lc0Evaluator, createOrtNetwork, parseLc0Options, type ChessState, type Evaluator, type Lc0Network, type ModelEntry } from '../../src/index.js';
 import { readAttentionNetwork } from '../../src/engine/lc0/attention-weights.js';
-import { acquireDevice, type GpuLike } from '../../src/gpu/device.js';
-import { F16_MIXED, F32 } from '../../src/gpu/lc0/kernels.wgsl.js';
-import { createWebGpuLc0Network } from '../../src/gpu/lc0/network.js';
+import { acquireDevice } from '../../src/gpu/device.js';
+import { F16_MIXED, F32, createWebGpuLc0Network } from '../../src/gpu/lc0/network.js';
 import type { ResidentNetwork } from '../../src/gpu/pmcts/search.js';
 import type { Device } from '../models';
 
@@ -32,10 +31,9 @@ export async function createEvaluator(model: ModelEntry, bytes: Uint8Array, devi
 // f16 keeps every top move on the reference positions at about half f32's memory traffic
 async function createKernelNetwork(bytes: Uint8Array): Promise<{ network: Lc0Network; resident: Omit<ResidentNetwork, 'policyTemperature'>; precision: string }> {
   const weights = readAttentionNetwork(bytes);
-  const gpu = (navigator as Navigator & { gpu?: GpuLike }).gpu as GpuLike;
-  const { device } = await acquireDevice(gpu, { powerPreference: 'high-performance', optionalFeatures: ['shader-f16'] });
+  const device = await acquireDevice(navigator.gpu, { powerPreference: 'high-performance', optionalFeatures: ['shader-f16'] });
   try {
-    const f16 = device.features?.has('shader-f16') === true;
+    const f16 = device.features.has('shader-f16');
     const network = await createWebGpuLc0Network(device, weights, { precision: f16 ? F16_MIXED : F32 });
     return {
       network: {

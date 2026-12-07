@@ -7,6 +7,7 @@
 
 import {
   LC0_DENSE_POSITION_PLANES,
+  type Activation,
   type AttentionNetworkWeights,
   type Dense,
   type FfnWeights,
@@ -16,34 +17,23 @@ import { LC0_INPUT_PLANES, LC0_INPUT_SIZE } from '../../engine/lc0/encoding.js';
 import type { Lc0Network, Lc0NetworkOutput } from '../../engine/lc0/network.js';
 import { LC0_POLICY_SIZE } from '../../engine/lc0/policy.js';
 import { toHalf } from './half.js';
-import {
-  BUFFER_USAGE,
-  MAP_MODE_READ,
-  maxStorageBytes,
-  withErrorScopes,
-  type GpuBufferLike,
-  type GpuComputePipelineLike,
-  type GpuDeviceLike,
-} from '../device.js';
-import {
-  F32,
-  LINEAR_WORKGROUP,
-  DEFAULT_TILING,
-  attentionWgsl,
-  embedInputWgsl,
-  gridFor,
-  headsWgsl,
-  layerNormWgsl,
-  matmulReduceWgsl,
-  matmulWgsl,
-  planeSliceWgsl,
-  policyWgsl,
-  type Activation,
-  type MatmulTiling,
-  type MatmulVariant,
-  type Precision,
-  storageBytes,
-} from './kernels.wgsl.js';
+import { BUFFER_USAGE, MAP_MODE_READ, maxStorageBytes, withErrorScopes } from '../device.js';
+import attentionWgsl from './attention.wgsl?raw';
+import headsWgsl from './heads.wgsl?raw';
+import inputWgsl from './input.wgsl?raw';
+import layerNormWgsl from './layer-norm.wgsl?raw';
+import matmulWgsl from './matmul.wgsl?raw';
+
+/** 'f16': f16 weights and activations, with each matmul K tile summed in f16 and added into f32 */
+export type Precision = 'f32' | 'f16';
+export const F32: Precision = 'f32';
+export const F16_MIXED: Precision = 'f16';
+
+export interface MatmulTiling {
+  readonly tileM: number;
+  readonly tileN: number;
+  readonly tileK: number;
+}
 
 export interface WebGpuLc0NetworkOptions {
   /** Default 64; larger batches grow the buffers */
@@ -58,26 +48,19 @@ export interface StepTiming {
   readonly ms: number;
 }
 
-interface TimestampDeviceLike {
-  readonly features: { has(name: string): boolean };
-  createQuerySet(descriptor: { type: 'timestamp'; count: number }): { destroy(): void };
-  createCommandEncoder(): {
-    beginComputePass(descriptor: {
-      timestampWrites: { querySet: unknown; beginningOfPassWriteIndex: number; endOfPassWriteIndex: number };
-    }): ReturnType<ReturnType<GpuDeviceLike['createCommandEncoder']>['beginComputePass']>;
-    resolveQuerySet(querySet: unknown, first: number, count: number, destination: GpuBufferLike, offset: number): void;
-    copyBufferToBuffer(source: GpuBufferLike, sourceOffset: number, destination: GpuBufferLike, destinationOffset: number, size: number): void;
-    finish(): unknown;
-  };
-}
-
 /** Output buffer layout: all policies, then all WDLs, then all moves-left */
 const OUTPUTS_PER_POSITION = LC0_POLICY_SIZE + 3 + 1;
-const PARAMS_BYTES = 16;
+const PARAMS_BYTES = 32;
 const NO_DISPATCH: readonly [number, number, number] = [0, 0, 0];
+const LINEAR_WORKGROUP = 256;
 
-const SKINNY_TILING: MatmulTiling = { tileM: 8, tileN: 128, threadM: 4, threadN: 4, tileK: 16 };
+const DEFAULT_TILING: MatmulTiling = { tileM: 64, tileN: 64, tileK: 16 };
+const SKINNY_TILING: MatmulTiling = { tileM: 8, tileN: 128, tileK: 16 };
 const SKINNY_MAX_ROWS = 32;
+
+// matmul.wgsl's ACTIVATION and EPILOGUE values
+const ACTIVATIONS: Record<Activation, number> = { none: 0, mish: 1, swish: 2, sqrrelu: 3, relu: 4 };
+const EPILOGUES = { none: 0, residual: 1, gate: 2 } as const;
 
 const PARTIALS_FLOATS = 1 << 21;
 /** Matmuls with fewer threads than this are split along K (about four workgroups per core on an 8-core M2) */
@@ -86,24 +69,34 @@ const MIN_SPLIT_K = 128;
 
 /** Splits along K only when the output tiles alone cannot fill the GPU */
 export function splitPlan(m: number, n: number, k: number, tiling: MatmulTiling): { readonly splits: number; readonly chunk: number } {
-  const threads = Math.ceil(m / tiling.tileM) * Math.ceil(n / tiling.tileN) * (tiling.tileM / tiling.threadM) * (tiling.tileN / tiling.threadN);
+  const threads = Math.ceil(m / tiling.tileM) * Math.ceil(n / tiling.tileN) * (tiling.tileM / 4) * (tiling.tileN / 4);
   const wanted = Math.min(Math.ceil(SPLIT_TARGET_THREADS / threads), Math.floor(k / MIN_SPLIT_K), Math.floor(PARTIALS_FLOATS / (m * n)));
   if (wanted <= 1) return { splits: 1, chunk: k };
   const chunk = Math.ceil(k / wanted / tiling.tileK) * tiling.tileK;
   return { splits: Math.ceil(k / chunk), chunk };
 }
 
+/** Splits n workgroups into a 2D grid when it exceeds the 65535 per-dimension limit */
+function gridFor(n: number): readonly [number, number] {
+  const max = 65535;
+  return n <= max ? [Math.max(n, 1), 1] : [max, Math.ceil(n / max)];
+}
+
+function storageBytes(precision: Precision): number {
+  return precision === 'f16' ? 2 : 4;
+}
+
 interface GpuDense {
   readonly inputs: number;
   readonly outputs: number;
-  readonly weights: GpuBufferLike;
-  readonly bias: GpuBufferLike | undefined;
+  readonly weights: GPUBuffer;
+  readonly bias: GPUBuffer | undefined;
 }
 
 interface GpuLayerNorm {
   readonly size: number;
-  readonly gamma: GpuBufferLike;
-  readonly beta: GpuBufferLike;
+  readonly gamma: GPUBuffer;
+  readonly beta: GPUBuffer;
   readonly epsilon: number;
 }
 
@@ -117,9 +110,9 @@ interface GpuFfn {
 
 interface Step {
   readonly label: string;
-  readonly pipeline: GpuComputePipelineLike;
-  readonly bindGroup: unknown;
-  readonly params: GpuBufferLike;
+  readonly pipeline: GPUComputePipeline;
+  readonly bindGroup: GPUBindGroup;
+  readonly params: GPUBuffer;
   readonly paramsFor: (batch: number) => ArrayBuffer;
   /** x = 0 skips the dispatch for that batch size */
   readonly gridFor: (batch: number) => readonly [number, number, number];
@@ -127,18 +120,18 @@ interface Step {
 
 interface Activations {
   readonly capacity: number;
-  readonly buffers: readonly GpuBufferLike[];
-  readonly output: GpuBufferLike;
-  readonly staging: GpuBufferLike;
-  readonly input: GpuBufferLike;
-  readonly residentPolicy: GpuBufferLike;
-  readonly residentWdl: GpuBufferLike;
+  readonly buffers: readonly GPUBuffer[];
+  readonly output: GPUBuffer;
+  readonly staging: GPUBuffer;
+  readonly input: GPUBuffer;
+  readonly residentPolicy: GPUBuffer;
+  readonly residentWdl: GPUBuffer;
   readonly steps: readonly Step[];
 }
 
 /** The caller keeps ownership of the device; dispose() frees only this network's buffers */
 export async function createWebGpuLc0Network(
-  device: GpuDeviceLike,
+  device: GPUDevice,
   weights: AttentionNetworkWeights,
   options: WebGpuLc0NetworkOptions = {},
 ): Promise<WebGpuLc0Network> {
@@ -148,23 +141,34 @@ export async function createWebGpuLc0Network(
   return network;
 }
 
-function checkPrecision(device: GpuDeviceLike, precision: Precision): void {
-  if ((precision.storage === 'f16' || precision.accumulate !== 'f32') && device.features?.has('shader-f16') !== true) {
+function checkPrecision(device: GPUDevice, precision: Precision): void {
+  if (precision === 'f16' && !device.features.has('shader-f16')) {
     throw new Error("f16 precision needs a device created with the 'shader-f16' feature");
   }
 }
 
+function checkTiling(tiling: MatmulTiling): void {
+  const { tileM, tileN, tileK } = tiling;
+  if (![tileM, tileN, tileK].every((x) => x % 4 === 0) || ((tileK * tileN) / 4) % ((tileM / 4) * (tileN / 4)) !== 0) {
+    throw new Error(`Unsupported matmul tiling ${JSON.stringify(tiling)}`);
+  }
+}
+
 export class WebGpuLc0Network implements Lc0Network {
-  readonly #device: GpuDeviceLike;
+  readonly #device: GPUDevice;
   readonly #weights: AttentionNetworkWeights;
-  readonly #weightBuffers: GpuBufferLike[] = [];
-  readonly #pipelines = new Map<string, GpuComputePipelineLike>();
+  readonly #weightBuffers: GPUBuffer[] = [];
+  readonly #modules = new Map<string, GPUShaderModule>();
+  readonly #pipelines = new Map<string, GPUComputePipeline>();
+  /** Bound for a missing bias and unused kernel inputs */
+  readonly #zeros: GPUBuffer;
+  #widestDense = 0;
   readonly #gpu: {
-    readonly position: { readonly kind: 'table'; readonly table: GpuBufferLike } | { readonly kind: 'dense'; readonly dense: GpuDense };
+    readonly position: { readonly kind: 'table'; readonly table: GPUBuffer } | { readonly kind: 'dense'; readonly dense: GpuDense };
     readonly inputEmbedding: GpuDense;
     readonly inputLn: GpuLayerNorm | undefined;
-    readonly gateMul: GpuBufferLike;
-    readonly gateAdd: GpuBufferLike;
+    readonly gateMul: GPUBuffer;
+    readonly gateAdd: GPUBuffer;
     readonly inputFfn: GpuFfn | undefined;
     readonly generator: GpuDense;
     readonly encoders: readonly {
@@ -183,8 +187,8 @@ export class WebGpuLc0Network implements Lc0Network {
     }[];
     readonly policyDense1: GpuDense;
     readonly policyQk: GpuDense;
-    readonly promotion: GpuBufferLike;
-    readonly mapping: GpuBufferLike;
+    readonly promotion: GPUBuffer;
+    readonly mapping: GPUBuffer;
     readonly valueEmbed: GpuDense;
     readonly valueDense1: GpuDense;
     readonly valueDense2: GpuDense;
@@ -199,11 +203,12 @@ export class WebGpuLc0Network implements Lc0Network {
   #queue: Promise<unknown> = Promise.resolve();
   #disposed = false;
 
-  constructor(device: GpuDeviceLike, weights: AttentionNetworkWeights, tiling: MatmulTiling = DEFAULT_TILING, precision: Precision = F32) {
+  constructor(device: GPUDevice, weights: AttentionNetworkWeights, tiling: MatmulTiling = DEFAULT_TILING, precision: Precision = F32) {
     this.#device = device;
     this.#tiling = tiling;
     this.#precision = precision;
     checkPrecision(device, precision);
+    checkTiling(tiling);
     this.#weights = weights;
     const w = weights;
     this.#gpu = {
@@ -242,6 +247,8 @@ export class WebGpuLc0Network implements Lc0Network {
       mlhDense1: this.#dense('mlh dense1', w.movesLeft.dense1),
       mlhDense2: this.#dense('mlh dense2', w.movesLeft.dense2),
     };
+    this.#zeros = device.createBuffer({ label: 'zeros', size: Math.max(16, this.#widestDense * 4), usage: BUFFER_USAGE.STORAGE });
+    this.#weightBuffers.push(this.#zeros);
   }
 
   get capacity(): number {
@@ -270,7 +277,7 @@ export class WebGpuLc0Network implements Lc0Network {
    * Forward pass on planes already on this device, without reading back
    * The returned buffers are valid until the next run; planes needs COPY_SRC usage
    */
-  runResident(planes: GpuBufferLike, batch: number): Promise<{ readonly policy: GpuBufferLike; readonly wdl: GpuBufferLike }> {
+  runResident(planes: GPUBuffer, batch: number): Promise<{ readonly policy: GPUBuffer; readonly wdl: GPUBuffer }> {
     const result = this.#queue.then(() => this.#runResident(planes, batch));
     this.#queue = result.catch(() => undefined);
     return result;
@@ -302,7 +309,7 @@ export class WebGpuLc0Network implements Lc0Network {
     const bytes = batch * OUTPUTS_PER_POSITION * 4;
 
     await this.#submit(batch, (encoder) => encoder.copyBufferToBuffer(act.output, 0, act.staging, 0, bytes), () => {
-      this.#device.queue.writeBuffer(act.input, 0, new Uint8Array(planes.buffer, planes.byteOffset, planes.byteLength));
+      this.#device.queue.writeBuffer(act.input, 0, planes);
     });
 
     await act.staging.mapAsync(MAP_MODE_READ, 0, bytes);
@@ -316,7 +323,7 @@ export class WebGpuLc0Network implements Lc0Network {
     };
   }
 
-  async #runResident(planes: GpuBufferLike, batch: number): Promise<{ readonly policy: GpuBufferLike; readonly wdl: GpuBufferLike }> {
+  async #runResident(planes: GPUBuffer, batch: number): Promise<{ readonly policy: GPUBuffer; readonly wdl: GPUBuffer }> {
     if (this.#disposed) throw new Error('The network has been disposed');
     const inputBytes = batch * LC0_INPUT_SIZE * 4;
     if (!Number.isInteger(batch) || batch < 1 || planes.size < inputBytes) {
@@ -334,14 +341,14 @@ export class WebGpuLc0Network implements Lc0Network {
 
   async #submit(
     batch: number,
-    after: (encoder: ReturnType<GpuDeviceLike['createCommandEncoder']>) => void,
-    load: (encoder: ReturnType<GpuDeviceLike['createCommandEncoder']>) => void,
+    after: (encoder: GPUCommandEncoder) => void,
+    load: (encoder: GPUCommandEncoder) => void,
   ): Promise<void> {
     const act = this.#activations!;
     const device = this.#device;
     await withErrorScopes(device, 'lc0 network run', () => {
       if (this.#paramsBatch !== batch) {
-        for (const step of act.steps) device.queue.writeBuffer(step.params, 0, new Uint8Array(step.paramsFor(batch)));
+        for (const step of act.steps) device.queue.writeBuffer(step.params, 0, step.paramsFor(batch));
         this.#paramsBatch = batch;
       }
       const encoder = device.createCommandEncoder();
@@ -361,19 +368,18 @@ export class WebGpuLc0Network implements Lc0Network {
 
   async #profile(planes: Float32Array, batch: number): Promise<readonly StepTiming[]> {
     const device = this.#device;
-    const timestamps = this.#device as unknown as TimestampDeviceLike;
-    if (typeof timestamps.features?.has !== 'function' || !timestamps.features.has('timestamp-query')) {
+    if (!device.features.has('timestamp-query')) {
       throw new Error("profile() needs a device created with the 'timestamp-query' feature");
     }
     await this.#run(planes, batch);
     const steps = this.#activations!.steps;
     const count = 2 * steps.length;
-    const querySet = timestamps.createQuerySet({ type: 'timestamp', count });
+    const querySet = device.createQuerySet({ type: 'timestamp', count });
     const resolved = device.createBuffer({ size: count * 8, usage: BUFFER_USAGE.QUERY_RESOLVE | BUFFER_USAGE.COPY_SRC });
     const staging = device.createBuffer({ size: count * 8, usage: BUFFER_USAGE.MAP_READ | BUFFER_USAGE.COPY_DST });
     try {
       await withErrorScopes(device, 'lc0 network profile', () => {
-        const encoder = timestamps.createCommandEncoder();
+        const encoder = device.createCommandEncoder();
         steps.forEach((step, i) => {
           const pass = encoder.beginComputePass({ timestampWrites: { querySet, beginningOfPassWriteIndex: 2 * i, endOfPassWriteIndex: 2 * i + 1 } });
           pass.setPipeline(step.pipeline);
@@ -418,10 +424,10 @@ export class WebGpuLc0Network implements Lc0Network {
     const g = this.#gpu;
     const d = w.embedding;
     const rows = capacity * 64;
-    const buffers: GpuBufferLike[] = [];
+    const buffers: GPUBuffer[] = [];
     const precision = this.#precision;
     const elementBytes = storageBytes(precision);
-    const storage = (label: string, values: number, f32 = false): GpuBufferLike => {
+    const storage = (label: string, values: number, f32 = false): GPUBuffer => {
       const buffer = this.#device.createBuffer({
         label,
         size: Math.max(16, Math.ceil((values * (f32 ? 4 : elementBytes)) / 16) * 16),
@@ -462,6 +468,10 @@ export class WebGpuLc0Network implements Lc0Network {
     buffers.push(staging);
     const residentPolicy = storage('resident policy', capacity * LC0_POLICY_SIZE, true);
     const residentWdl = storage('resident wdl', capacity * 3, true);
+    const zeros = this.#zeros;
+    const types = precision === 'f16' ? 'enable f16;\nalias S = f16;\n' : 'alias S = f32;\n';
+    const matmulCode = types + matmulWgsl;
+    const mixed = precision === 'f16' ? 1 : 0;
 
     const steps: Step[] = [];
     const params = (values: readonly (readonly ['u32' | 'f32', number])[]): ArrayBuffer => {
@@ -472,12 +482,11 @@ export class WebGpuLc0Network implements Lc0Network {
     };
     const step = (
       label: string,
-      source: string,
-      bindings: readonly (GpuBufferLike | undefined)[],
+      pipeline: GPUComputePipeline,
+      bindings: readonly (GPUBuffer | undefined)[],
       paramsFor: Step['paramsFor'],
       grid: Step['gridFor'],
     ): void => {
-      const pipeline = this.#pipeline(source);
       const uniform = this.#device.createBuffer({ label: `${label} params`, size: PARAMS_BYTES, usage: BUFFER_USAGE.UNIFORM | BUFFER_USAGE.COPY_DST });
       buffers.push(uniform);
       const entries = [{ binding: 0, resource: { buffer: uniform } }];
@@ -491,61 +500,64 @@ export class WebGpuLc0Network implements Lc0Network {
     /** rowsPer: rows of A per position (64 per-square, 1 per-position, heads for the smolgen generator) */
     const matmul = (
       label: string,
-      a: GpuBufferLike,
+      a: GPUBuffer,
       dense: GpuDense,
-      c: GpuBufferLike,
+      c: GPUBuffer,
       rowsPer: number,
       activation: Activation,
-      epilogue: { readonly residual: GpuBufferLike; readonly alpha: number } | { readonly gate: true } | undefined = undefined,
+      epilogue: { readonly residual: GPUBuffer; readonly alpha: number } | { readonly gate: true } | undefined = undefined,
     ): void => {
       if (dense.inputs % 4 !== 0 || dense.outputs % 4 !== 0) {
         throw new Error(`${label}: the matmul kernel needs inputs and outputs divisible by 4, got ${dense.inputs} × ${dense.outputs}`);
       }
-      const variant: MatmulVariant = {
-        activation,
-        epilogue: epilogue === undefined ? 'none' : 'gate' in epilogue ? 'gate' : 'residual',
-        bias: dense.bias !== undefined,
-      };
+      const gate = epilogue !== undefined && 'gate' in epilogue;
+      const residual = epilogue !== undefined && 'residual' in epilogue ? epilogue.residual : undefined;
+      const finish = { ACTIVATION: ACTIVATIONS[activation], EPILOGUE: EPILOGUES[gate ? 'gate' : residual === undefined ? 'none' : 'residual'] };
       const alpha = epilogue !== undefined && 'alpha' in epilogue ? epilogue.alpha : 1;
-      const extra = epilogue === undefined ? [] : 'gate' in epilogue ? [g.gateMul, g.gateAdd] : [epilogue.residual];
+      // Bindings 3 to 8: bias, C, R, G, H and the split-K partials
+      const outputs = [dense.bias ?? zeros, c, residual ?? zeros, gate ? g.gateMul : zeros, gate ? g.gateAdd : zeros, partials];
+      const reduce = this.#pipeline(matmulCode, 'matmul_reduce', finish);
       // Per-position layers can have very few rows, so they also get a skinny tiling
       const tilings = rowsPer < 64 ? [tiling, SKINNY_TILING] : [tiling];
       const choose = (batch: number): MatmulTiling => (tilings.length > 1 && batch * rowsPer <= SKINNY_MAX_ROWS ? SKINNY_TILING : tiling);
       for (const t of tilings) {
+        const tile = { MIXED: mixed, TILE_M: t.tileM, TILE_N: t.tileN, TILE_K: t.tileK };
         const suffix = t === tiling ? '' : ' (skinny)';
         const plan = (batch: number) => splitPlan(batch * rowsPer, dense.outputs, dense.inputs, t);
         const active = (batch: number, split: boolean): boolean => choose(batch) === t && plan(batch).splits > 1 === split;
         const tiles = (batch: number): readonly [number, number] => [Math.ceil(dense.outputs / t.tileN), Math.ceil((batch * rowsPer) / t.tileM)];
+        const paramsFor = (batch: number): ArrayBuffer =>
+          params([['u32', batch * rowsPer], ['u32', dense.outputs], ['u32', dense.inputs], ['u32', plan(batch).chunk], ['f32', alpha]]);
         // For each batch size exactly one runs: the fused matmul or the split pair
         step(
           `${label}${suffix}`,
-          matmulWgsl(variant, t, false, precision),
-          [a, dense.weights, dense.bias, c, ...extra],
-          (batch) => params([['u32', batch * rowsPer], ['u32', dense.outputs], ['u32', dense.inputs], ['f32', alpha]]),
+          this.#pipeline(matmulCode, 'matmul', { ...finish, ...tile }),
+          [a, dense.weights, ...outputs],
+          paramsFor,
           (batch) => (active(batch, false) ? [...tiles(batch), 1] : NO_DISPATCH),
         );
         step(
           `${label}${suffix} split-k`,
-          matmulWgsl(variant, t, true, precision),
-          [a, dense.weights, undefined, partials],
-          (batch) => params([['u32', batch * rowsPer], ['u32', dense.outputs], ['u32', dense.inputs], ['u32', plan(batch).chunk]]),
+          this.#pipeline(matmulCode, 'matmul', { ...tile, SPLIT: 1 }),
+          [a, dense.weights, ...outputs],
+          paramsFor,
           (batch) => (active(batch, true) ? [...tiles(batch), plan(batch).splits] : NO_DISPATCH),
         );
         step(
           `${label}${suffix} split-k reduce`,
-          matmulReduceWgsl(variant, precision),
-          [partials, undefined, dense.bias, c, ...extra],
-          (batch) => params([['u32', batch * rowsPer], ['u32', dense.outputs], ['u32', plan(batch).splits], ['f32', alpha]]),
+          reduce,
+          [undefined, undefined, ...outputs],
+          paramsFor,
           (batch) =>
             active(batch, true) ? [...gridFor(Math.ceil((batch * rowsPer * dense.outputs) / 4 / LINEAR_WORKGROUP)), 1] : NO_DISPATCH,
         );
       }
     };
-    const layerNorm = (label: string, buffer: GpuBufferLike, ln: GpuLayerNorm, rowsPer: number, gate = false): void =>
+    const layerNorm = (label: string, buffer: GPUBuffer, ln: GpuLayerNorm, rowsPer: number, gate = false): void =>
       step(
         label,
-        layerNormWgsl(precision, gate),
-        gate ? [buffer, ln.gamma, ln.beta, g.gateMul, g.gateAdd] : [buffer, ln.gamma, ln.beta],
+        this.#pipeline(types + layerNormWgsl, 'layer_norm', { GATE: gate ? 1 : 0 }),
+        [buffer, ln.gamma, ln.beta, gate ? g.gateMul : zeros, gate ? g.gateAdd : zeros],
         (batch) =>
           params([
             ['u32', batch * rowsPer],
@@ -556,17 +568,18 @@ export class WebGpuLc0Network implements Lc0Network {
       );
 
     // ffn.dense1: a → hidden; ffn.dense2: hidden → b with skip a; LN on b
-    const ffn = (label: string, a: GpuBufferLike, b: GpuBufferLike, f: GpuFfn): void => {
+    const ffn = (label: string, a: GPUBuffer, b: GPUBuffer, f: GpuFfn): void => {
       matmul(`${label} ffn1`, a, f.dense1, hidden, 64, f.activation);
       matmul(`${label} ffn2`, hidden, f.dense2, b, 64, 'none', { residual: a, alpha: f.alpha });
       layerNorm(`${label} ln2`, b, f.ln, 64);
     };
 
+    const inputCode = types + inputWgsl;
     if (g.position.kind === 'dense') {
       step(
         'position encoding input',
-        planeSliceWgsl(LC0_INPUT_PLANES, LC0_DENSE_POSITION_PLANES, precision),
-        [input, positionIn],
+        this.#pipeline(inputCode, 'plane_slice', { PLANES: LC0_INPUT_PLANES, SLICE: LC0_DENSE_POSITION_PLANES }),
+        [input, undefined, positionIn],
         (batch) => params([['u32', batch]]),
         (batch) => [...gridFor(Math.ceil((batch * 64 * LC0_DENSE_POSITION_PLANES) / LINEAR_WORKGROUP)), 1],
       );
@@ -574,9 +587,9 @@ export class WebGpuLc0Network implements Lc0Network {
     }
     step(
       'embed input',
-      embedInputWgsl(LC0_INPUT_PLANES, w.positionChannels, precision, learned),
+      this.#pipeline(inputCode, 'embed_input', { PLANES: LC0_INPUT_PLANES, POSITION_CHANNELS: w.positionChannels, PER_POSITION: learned ? 1 : 0 }),
       [input, g.position.kind === 'table' ? g.position.table : positionOut, embedIn],
-      (batch) => params([['u32', batch * 64]]),
+      (batch) => params([['u32', batch]]),
       (batch) => [...gridFor(Math.ceil((batch * 64 * w.inputEmbedding.inputs) / LINEAR_WORKGROUP)), 1],
     );
     if (g.inputLn === undefined) {
@@ -589,7 +602,9 @@ export class WebGpuLc0Network implements Lc0Network {
     }
 
     // Encoders: x → (attention + skip, LN) → y → (FFN + skip, LN) → x
-    const attentionSource = attentionWgsl(d, w.heads, precision);
+    const depth = d / w.heads;
+    if (depth % 4 !== 0 || d % 4 !== 0) throw new Error(`Unsupported attention shape: ${d} channels in ${w.heads} heads`);
+    const attend = this.#pipeline(`${types}const D4 = ${depth / 4}u;\n${attentionWgsl}`, 'attention', { HEADS: w.heads });
     g.encoders.forEach((e, i) => {
       const p = `encoder${i}`;
       matmul(`${p} qkv`, x, e.qkv, qkv, 64, 'none');
@@ -599,17 +614,7 @@ export class WebGpuLc0Network implements Lc0Network {
       matmul(`${p} smolgen dense2`, smolHidden, e.smolDense2, smolGenInput, 1, e.smolActivation);
       layerNorm(`${p} smolgen ln2`, smolGenInput, e.smolLn2, 1);
       matmul(`${p} smolgen generate`, smolGenInput, g.generator, smolLogits, w.heads, 'none');
-      step(
-        `${p} attention`,
-        attentionSource,
-        [qkv, smolLogits, attention],
-        (batch) =>
-          params([
-            ['u32', batch],
-            ['f32', e.qkScale],
-          ]),
-        (batch) => [w.heads, batch, 1],
-      );
+      step(`${p} attention`, attend, [qkv, smolLogits, attention], () => params([['f32', e.qkScale]]), (batch) => [w.heads, batch, 1]);
       matmul(`${p} out`, attention, e.out, y, 64, 'none', { residual: x, alpha: e.attentionAlpha });
       layerNorm(`${p} ln1`, y, e.ln1, 64);
       ffn(p, y, x, e.ffn);
@@ -618,10 +623,11 @@ export class WebGpuLc0Network implements Lc0Network {
     // Policy head
     matmul('policy dense1', x, g.policyDense1, attention, 64, 'mish');
     matmul('policy qk', attention, g.policyQk, qkv, 64, 'none');
+    const headsCode = types + headsWgsl;
     step(
       'policy logits',
-      policyWgsl(w.policy.dense1.outputs, LC0_POLICY_SIZE, precision),
-      [qkv, g.promotion, g.mapping, output],
+      this.#pipeline(headsCode, 'policy_logits', { POLICY_SIZE: LC0_POLICY_SIZE, DEPTH: w.policy.dense1.outputs }),
+      [output, qkv, g.promotion, g.mapping],
       (batch) =>
         params([
           ['u32', batch],
@@ -637,8 +643,23 @@ export class WebGpuLc0Network implements Lc0Network {
     matmul('mlh dense1', mlhEmbed, g.mlhDense1, mlhHidden, 1, 'mish');
     step(
       'value and mlh outputs',
-      headsWgsl(w.value.dense1.outputs, w.movesLeft.dense1.outputs, LC0_POLICY_SIZE, precision),
-      [valueHidden, g.valueDense2.weights, g.valueDense2.bias, mlhHidden, g.mlhDense2.weights, g.mlhDense2.bias, output],
+      this.#pipeline(headsCode, 'value_outputs', {
+        POLICY_SIZE: LC0_POLICY_SIZE,
+        VALUE_HIDDEN: w.value.dense1.outputs,
+        MOVES_LEFT_HIDDEN: w.movesLeft.dense1.outputs,
+      }),
+      [
+        output,
+        undefined,
+        undefined,
+        undefined,
+        valueHidden,
+        g.valueDense2.weights,
+        g.valueDense2.bias ?? zeros,
+        mlhHidden,
+        g.mlhDense2.weights,
+        g.mlhDense2.bias ?? zeros,
+      ],
       (batch) => params([['u32', batch]]),
       (batch) => [Math.ceil(batch / 64), 1, 1],
     );
@@ -651,18 +672,24 @@ export class WebGpuLc0Network implements Lc0Network {
     this.#activations = undefined;
   }
 
-  #pipeline(source: string): GpuComputePipelineLike {
-    let pipeline = this.#pipelines.get(source);
+  // Cached by code, entry point and override constants
+  #pipeline(code: string, entryPoint: string, constants: Readonly<Record<string, number>>): GPUComputePipeline {
+    const key = `${entryPoint} ${JSON.stringify(constants)}\n${code}`;
+    let pipeline = this.#pipelines.get(key);
     if (pipeline === undefined) {
-      const module = this.#device.createShaderModule({ code: source });
-      pipeline = this.#device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
-      this.#pipelines.set(source, pipeline);
+      let module = this.#modules.get(code);
+      if (module === undefined) {
+        module = this.#device.createShaderModule({ code, label: entryPoint });
+        this.#modules.set(code, module);
+      }
+      pipeline = this.#device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint, constants }, label: entryPoint });
+      this.#pipelines.set(key, pipeline);
     }
     return pipeline;
   }
 
-  #upload(label: string, data: Float32Array | Int32Array): GpuBufferLike {
-    const values = data instanceof Float32Array && this.#precision.storage === 'f16' ? toHalf(data) : data;
+  #upload(label: string, data: Float32Array | Int32Array): GPUBuffer {
+    const values = data instanceof Float32Array && this.#precision === 'f16' ? toHalf(data) : data;
     // writeBuffer needs a multiple of 4 bytes
     const bytes = new Uint8Array(Math.ceil(values.byteLength / 4) * 4);
     bytes.set(new Uint8Array(values.buffer, values.byteOffset, values.byteLength));
@@ -673,6 +700,7 @@ export class WebGpuLc0Network implements Lc0Network {
   }
 
   #dense(label: string, dense: Dense): GpuDense {
+    this.#widestDense = Math.max(this.#widestDense, dense.outputs);
     return {
       inputs: dense.inputs,
       outputs: dense.outputs,

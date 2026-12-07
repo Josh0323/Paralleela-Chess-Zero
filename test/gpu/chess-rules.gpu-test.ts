@@ -5,7 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { epCaptureLegal, inCheck, legalMoveKeys, makeMove } from '../../src/chess/mailbox/movegen.js';
 import { positionFromFen, type Position } from '../../src/chess/mailbox/position.js';
-import type { AcquiredDevice } from '../../src/gpu/device.js';
 import {
   MOVE_FLAG_EP_LEGAL,
   MOVE_FLAG_IN_CHECK,
@@ -21,19 +20,19 @@ import { createRng } from '../../src/index.js';
 import { PERFT_POSITIONS } from '../fixtures/perft-positions.js';
 import { acquire, loadDawn } from './harness.js';
 
-let acquired: AcquiredDevice | null = null;
+let device: GPUDevice | undefined;
 let rules: GpuChessRules | null = null;
 let setupError: unknown = null;
 
 beforeAll(async () => {
   try {
-    acquired = await acquire(await loadDawn());
-    rules = await GpuChessRules.create(acquired.device);
+    device = await acquire(await loadDawn());
+    rules = await GpuChessRules.create(device);
   } catch (error) {
     setupError = error;
   }
 });
-afterAll(() => acquired?.device.destroy());
+afterAll(() => device?.destroy());
 
 function gpu(): GpuChessRules {
   if (setupError !== null) throw setupError;

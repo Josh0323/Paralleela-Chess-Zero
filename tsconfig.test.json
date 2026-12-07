@@ -1,8 +1,4 @@
 {
-  // DOM is added only because Vitest's declarations reference web globals; tsconfig.json still checks src without it
   "extends": "./tsconfig.json",
-  "compilerOptions": {
-    "lib": ["ES2022", "DOM"]
-  },
   "include": ["src", "test"]
 }

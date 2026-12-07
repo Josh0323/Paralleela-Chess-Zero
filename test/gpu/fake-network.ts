@@ -1,7 +1,7 @@
 // A deterministic stand-in for the lc0 network, on the GPU and on the CPU: logits in [−2, 2) and win, draw and loss
 // probabilities, all a hash of each position's encoded planes and exact in float32, so both searches get the same outputs
 
-import { BUFFER_USAGE, compileKernels, createBuffer, dispatch, type GpuDeviceLike } from '../../src/gpu/device.js';
+import { BUFFER_USAGE, compileKernels, createBuffer, dispatch } from '../../src/gpu/device.js';
 import type { GpuPmctsNetwork } from '../../src/gpu/pmcts/search.js';
 import { LC0_INPUT_SIZE, LC0_POLICY_SIZE, hash32 } from '../../src/index.js';
 
@@ -45,14 +45,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 `;
 
 /** For GpuPmcts, with room for capacity positions per run */
-export async function fakeGpuNetwork(device: GpuDeviceLike, capacity: number): Promise<GpuPmctsNetwork> {
+export async function fakeGpuNetwork(device: GPUDevice, capacity: number): Promise<GpuPmctsNetwork> {
   const { main } = await compileKernels(device, FAKE_NETWORK_WGSL, 'pcz-fake-network', ['main'], { INPUT_SIZE: LC0_INPUT_SIZE, POLICY_SIZE: LC0_POLICY_SIZE });
   const policy = createBuffer(device, capacity * LC0_POLICY_SIZE * 4, 'pcz-fake-logits');
   const wdl = createBuffer(device, capacity * 3 * 4, 'pcz-fake-wdl');
   const batch = createBuffer(device, 16, 'pcz-fake-batch', BUFFER_USAGE.UNIFORM | BUFFER_USAGE.COPY_DST);
   return {
     async run(planes, size) {
-      device.queue.writeBuffer(batch, 0, new Uint8Array(Uint32Array.of(size, 0, 0, 0).buffer));
+      device.queue.writeBuffer(batch, 0, Uint32Array.of(size, 0, 0, 0));
       await dispatch(device, main, Math.ceil(size / 64), [[0, planes], [1, policy], [2, wdl], [3, batch]]);
       return { policy, wdl };
     },

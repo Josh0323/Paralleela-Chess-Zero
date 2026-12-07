@@ -1,7 +1,6 @@
-// PMCTS v4 Algorithm 2 on the GPU, mirroring src/pmcts/particle.ts in float32 where the CPU uses float64
-// An iteration is select_paths, expand, encode_planes (lc0.wgsl), the network, evaluate and backup; the counts stay on the GPU
-// Appended to LC0_WGSL (chess/lc0.ts), whose bindings 0–11 and functions it uses, after the host's MAX_DEPTH constant;
-// expand writes positions, which rules.wgsl binds read_write for it. Same single-exit style as chess/rules.wgsl
+// PMCTS v4 Algorithm 2 on the GPU: src/pmcts/particle.ts in float32. An iteration is select_paths, expand, encode_planes,
+// the network, evaluate and backup. The host prepends MAX_DEPTH and LC0_WGSL (chess/lc0.ts), whose bindings and functions
+// this uses; expand writes positions, which is why rules.wgsl binds them read_write
 
 // Set by the host (search.ts) from src/pmcts/config.ts
 override PARTICLE_LIMIT: u32;
@@ -15,8 +14,8 @@ override RESCALE_EPSILON: f32;
 const ERROR_SELECTION: u32 = 1u;
 const ERROR_NODE_CAPACITY: u32 = 2u;
 
-// Node i's edges are the slots [i · MAX_MOVES, i · MAX_MOVES + edge_count), in legalMoveIds() order, so new leaves sorted by
-// slot come out in ParticleMcts's node order. Values are for the side to move
+// Node i's edges are slots i · MAX_MOVES + [0, edge_count) in legalMoveIds() order, so sorting new leaves by slot gives
+// ParticleMcts's node order. Values are for the side to move
 struct Node {
   edge_count: u32,
   terminal: u32,
@@ -118,8 +117,8 @@ fn node_policy(node: u32) -> Policy {
   p.count = nodes[node].edge_count;
   let raw = nodes[node].raw;
 
-  // Eq. 46 rearranged so that equal values stay exactly equal in float32: the rescale below divides differences by
-  // RESCALE_EPSILON = 1e-8, so a rounding error in v_mix on a tie would otherwise become a full β-sized policy change
+  // Eq. 46 rearranged so ties stay exactly equal in float32: the rescale divides differences by 1e-8, which would turn a
+  // rounding error in v_mix into a β-sized policy change
   var visits = 0.0;
   var prior_sum = 0.0;
   var prior_dq = 0.0;
@@ -222,8 +221,8 @@ fn log_quantized(slot: u32, a: u32) -> f32 {
   return select(LOG_ZERO, log(f32(mass) / f32(R)), mass != 0u);
 }
 
-// Steps 4–6, one invocation per particle: a walk from the root that draws each edge by integer comparison (sampleEdge), so
-// it takes ParticleMcts's path, until an edge without a child (a new leaf) or with a terminal child
+// Steps 4–6, one invocation per particle: walks from the root, drawing edges by integer comparison as sampleEdge does,
+// until an edge with no child (a new leaf) or a terminal child
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn select_paths(@builtin(global_invocation_id) gid: vec3<u32>) {
   let n = gid.x;
@@ -279,8 +278,7 @@ var<workgroup> wg_new_slot: array<u32, PARTICLE_LIMIT>;
 var<workgroup> wg_evaluate: array<u32, PARTICLE_LIMIT>;
 var<workgroup> wg_failed: atomic<u32>;
 
-// #append for one new node: the position after the move (made in the children scratch, then copied into the tree), its legal
-// moves in key order as its edges, its status and its parent's link; returns whether it is terminal
+// #append for one new node: its position, its legal moves in key order as edges, its status and its parent's link
 fn create_node(node: u32, slot: u32, r: u32) -> bool {
   let parent = slot / MAX_MOVES;
   load_position(parent * RECORD);
@@ -306,8 +304,8 @@ fn create_node(node: u32, slot: u32, r: u32) -> bool {
   return terminal;
 }
 
-// Step 7, one workgroup: the distinct leaf slots, in ascending order, become nodes first_new, first_new + 1, …;
-// thread r creates node first_new + r, and the non-terminal new nodes become the evaluation targets in that order
+// Step 7, one workgroup: thread r makes the r-th smallest distinct leaf slot node first_new + r, and the non-terminal new
+// nodes become the evaluation targets in that order
 @compute @workgroup_size(PARTICLE_LIMIT)
 fn expand(@builtin(local_invocation_id) lid: vec3<u32>) {
   let n = lid.x;
@@ -459,11 +457,11 @@ fn update_node(node: u32, t: u32) {
   nodes[node].m = total;
 }
 
-// Steps 9–14 and the next snapshots, one workgroup:
-//   A. a particle that ended at a new leaf is reweighted with its parent's policy after expansion and before any update
-//   B. the smallest particle per final slot survives, carrying log Σ w of its group in particle order (deduplicate)
-//   C. the owner of each node on a surviving path applies Eq. 9 to it
-//   D. those nodes, when expanded, and the new expanded nodes get their next thresholds; the root summary is rewritten
+// Steps 9–14, one workgroup:
+//   A. particles that ended at a new leaf are reweighted with the parent's policy, before any update
+//   B. the smallest particle per final slot survives, with log Σ w of its group (deduplicate)
+//   C. each node on a surviving path gets Eq. 9 from its owner
+//   D. updated and new expanded nodes get their next thresholds, and the root summary is rewritten
 @compute @workgroup_size(PARTICLE_LIMIT)
 fn backup(@builtin(local_invocation_id) lid: vec3<u32>) {
   let n = lid.x;

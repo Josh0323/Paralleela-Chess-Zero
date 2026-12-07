@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { makeMove, moveKey } from '../../src/chess/mailbox/movegen.js';
 import { positionFromFen } from '../../src/chess/mailbox/position.js';
-import { createBuffer, readBuffer, upload, type AcquiredDevice } from '../../src/gpu/device.js';
+import { createBuffer, readBuffer, upload } from '../../src/gpu/device.js';
 import { MAX_MOVES, MOVE_LIST_WORDS, NONE, POSITION_WORDS, packPosition } from '../../src/gpu/chess/layout.js';
 import { GpuLc0Codec } from '../../src/gpu/chess/lc0.js';
 import { GpuChessRules, STATUS } from '../../src/gpu/chess/rules.js';
@@ -25,21 +25,21 @@ import {
 import { PERFT_POSITIONS } from '../fixtures/perft-positions.js';
 import { acquire, loadDawn } from './harness.js';
 
-let acquired: AcquiredDevice | null = null;
+let device: GPUDevice | undefined;
 let codec: GpuLc0Codec | null = null;
 let setupError: unknown = null;
 
 beforeAll(async () => {
   try {
-    acquired = await acquire(await loadDawn());
-    codec = await GpuLc0Codec.create(await GpuChessRules.create(acquired.device));
+    device = await acquire(await loadDawn());
+    codec = await GpuLc0Codec.create(await GpuChessRules.create(device));
   } catch (error) {
     setupError = error;
   }
 });
 afterAll(() => {
   codec?.dispose();
-  acquired?.device.destroy();
+  device?.destroy();
 });
 
 function gpu(): GpuLc0Codec {

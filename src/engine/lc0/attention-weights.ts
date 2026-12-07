@@ -5,10 +5,11 @@
  * Dense matrices are row-major [inputs × outputs]: y = x · W + b
  */
 
-import type { Activation } from '../../gpu/lc0/kernels.wgsl.js';
 import { LC0_INPUT_PLANES } from './encoding.js';
 import { readOnnxModel, type OnnxModel, type OnnxTensor } from './onnx.js';
 import { LC0_POLICY_SIZE } from './policy.js';
+
+export type Activation = 'none' | 'mish' | 'swish' | 'sqrrelu' | 'relu';
 
 export interface Dense {
   readonly inputs: number;
