@@ -26,7 +26,7 @@ Paste a FEN into the FEN box in the [live demo](https://euikwang.com/Paralleela-
 </details>
 
 
-## Features
+## Overview
 
 Each side has its own engine settings and a configurable time limit per move. The network, tree implementation, and the backend together set how strong the moves are and how fast the search runs.
 
@@ -93,30 +93,41 @@ AlphaZero replaces a handcrafted evaluation engine such as StockFish with a neur
 
 ## Performance Analysis
 
-> **Note on ORT CPU (WASM):** The ORT CPU backend may not run as expected on the deployed GitHub Pages site, which causes it be extremely slow. Run it from a local build to reproduce numbers shown here. ORT CPU is included only as a baseline; the comparison that matters is ORT GPU (WebGPU) against our custom WebGPU kernels.
+> **A note on ORT CPU (WASM):** GitHub Pages doesn't send the cross-origin isolation headers that WASM threads need, so on the deployed site ORT CPU falls back to a single thread and is much slower than the numbers below. Build and run it locally if you want to reproduce them. We only include ORT CPU as a baseline anyway. The comparison we actually care about is ORT GPU (WebGPU) versus our own WebGPU kernels.
 
 ### Search throughput
 
 ![Leela search throughput](docs/figures/search-throughput.png)
 
-- Both custom-kernel searches keep scaling with batch size; the ORT-backed searches level off below 200 nodes/s.
-- At batch 128, CPU PUCT on the custom kernels is about 4 times faster than on ORT WebGPU (739 vs 177 nodes/s).
-- The GPU PMCTS tree is fastest overall, reaching 934 nodes/s at 128 particles, 1.26 times CPU PUCT on the same kernels.
+Measured on an NVIDIA T1000 with the T1 256x10 network. The two searches running on our kernels keep getting faster as the batch grows, while both ORT-backed searches flatten out under 200 nodes/s. At batch 128, the same CPU PUCT search does 739 nodes/s on our kernels and 177 on ORT WebGPU, roughly 4x. The GPU-side PMCTS tree is the fastest of all at 934 nodes/s with 128 particles, about 26% ahead of CPU PUCT on the same kernels.
+
+One caveat: that PMCTS number is probably flattering. PMCTS counts a "node" for every particle trajectory, so each iteration adds the full particle count. But particles often end up on the same leaf, and duplicates get merged before evaluation, so the tree grows and the network sees fewer positions than the count says. The more particles you run, the more duplicates you get, so the real gap at 128 particles is likely smaller than 26%, and PMCTS might not be ahead at all.
 
 ### Inference throughput by model size
 
 ![Leela inference throughput at batch 32](docs/figures/inference-throughput.png)
 
-- Median of five runs.
-- The custom kernels beat ORT WebGPU on every network: 1.8 times on T1 and about 1.6 times on the larger nets.
-- Throughput drops as the models grow; T1 runs three to five times faster than the larger nets on both GPU backends.
-- ORT CPU WASM stays below 50 positions/s, so the GPU backends are roughly 18 to 49 times faster.
+Measured on an RTX 5060 Laptop GPU at batch 32; each bar is the median of five runs. Our kernels beat ORT WebGPU on every network we tried: about 1.8x on T1 and about 1.6x on the three larger nets. Bigger models are slower, as you'd expect, and T1 runs roughly 3 to 5 times faster than the others on either GPU backend. ORT CPU never gets past 50 positions/s, which puts the GPU backends somewhere between 18 and 49 times ahead of it.
+
+### Why is ORT GPU slower?
+
+![Leela inference per-kernel GPU time](docs/figures/gpu-kernel-profile.png)
+
+To find out, we timed every GPU kernel in a single forward pass (T1, batch 32). ORT uses 187.8 ms of GPU time; our kernels use 39.4 ms.
+
+Most of that gap is in the dense layers: 158.6 ms for ORT against 35.0 ms for us. ORT's graph optimizer fuses each MatMul with its bias Add into a Gemm, and ORT's WebGPU backend runs every Gemm through `GemmShared`. That's a plain 16×16 shared-memory tile with one output per thread, and no vectorized loads or register blocking. This single kernel accounts for 145 ms, around three quarters of ORT's total. If you turn ORT's graph optimization off, those layers go to its faster MatMul kernel instead and throughput at batch 32 roughly doubles, so the fused Gemm path really is the bottleneck. (The charts above use ORT's default settings.)
+
+The rest of the difference comes from launch count. ORT runs activations, residual adds and transposes as separate kernels, for 351 launches and 15.3 ms of GPU time per pass. We fold the bias, activation and residual add into the matmul itself, so we launch 162 kernels and spend only 0.5 ms outside the matmul, attention and layer norm kernels.
 
 ### Leela Madness tournament
 
 ![Leela Madness tournament bracket](docs/figures/tournament-bracket.png)
 
-Models A through D increase in capability: A is Leela T1, B is T3, C is BT3 and D is T82. Each entrant pairs a model with a search tree (CPU or GPU) and an inference backend. The sample size is very small, with only 69 games across 15 short series, so the bracket is more of a fun way to compare how each network and search tree + inference competes rather than a strength ranking.
+For fun, we ran a 16-entrant knockout bracket. Each entrant is a network paired with a search tree (CPU or GPU) and an inference backend with a search budget of 1 second (bullet style). Models A through D get stronger in order: A is Leela T1, B is T3, C is BT3 and D is T82.
+
+The winner was Model B (T3) on the GPU tree with our kernels, beating Model A on the GPU tree with our kernels in the final. Every ORT CPU entrant went out in the first round, which fits the throughput numbers: they simply search far fewer nodes in the same time. It's also interesting to see that the two models in the finals were models A and B, the two smallest models. This suggests that in this tournament format, inference throughput was potentially more important than move quality.
+
+The bracket is not an objective measure of strength beacuse of its low time control and low sample size, but it is a fun way to see how each model/tree implementation stacks against each other.
 
 ## Known limitations
 
@@ -128,10 +139,6 @@ Models A through D increase in capability: A is Leela T1, B is T3, C is BT3 and 
 - No root noise, move-temperature sampling or tree reuse.
 - lc0 networks with a 64-dimensional attention head depth are not supported.
 - Needs a browser with WebGPU for the GPU paths. TODO: list the browsers we tested.
-
-## Future work
-
-> **TODO:** for example tree reuse between moves, W/D/L for PMCTS, root noise and temperature for varied play, and more network formats.
 
 ## References
 
