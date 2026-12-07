@@ -29,7 +29,7 @@ const DEFAULT_PLAYER: PlayerSettings = {
   engineId: '',
   device: 'cpu',
   timeLimitSeconds: 5,
-  batchSize: 1,
+  batchSize: 32,
   search: 'mcts',
   autoPlay: true,
 };
