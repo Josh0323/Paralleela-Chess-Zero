@@ -5,6 +5,7 @@ Paralleela Chess Zero brings Leela Chess Zero (lc0), the open-source engine base
 Gordon Kim, Josh Kim, Ethan Yang
 
 **Try it yourself!** https://euikwang.com/Paralleela-Chess-Zero/
+https://github.com/user-attachments/assets/1d6d6988-728c-4f88-a61f-a2998174dfd8
 
 ## Background
 
